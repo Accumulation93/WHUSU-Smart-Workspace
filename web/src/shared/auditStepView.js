@@ -1,5 +1,29 @@
 // 由 scripts/sync-shared-modules.js 从唯一源生成，请勿直接修改；修改唯一源后重新运行 node scripts/sync-shared-modules.js --write
 'use strict';
+
+// 临时附件凭据齐全后才允许发起申请。缺少凭据时仍处于上传阶段。
+function auditUploadReady(result) {
+  return !!result && result.status === 'success'
+    && [result.fileId, result.fileToken].every(value => typeof value === 'string' && value.trim());
+}
+
+// 首次提交没有可供回读的申请编号。只在已知的业务拒绝下重新开放原表单。
+function classifyAuditCreateResult(result) {
+  const http = Number(result && result.statusCode);
+  if (!result || result.timedOut || http === 408 || http >= 500) return 'unknown';
+  if (result.status === 'success') {
+    return !(http >= 400) && typeof result.id === 'string' && result.id.trim() ? 'created' : 'unknown';
+  }
+  const rejected = [
+    'invalid_params', 'invalid_request', 'not_found', 'payload_too_large', 'rate_limited',
+    'forbidden', 'permission_denied', 'wrong_context', 'context_forbidden', 'assignment_required',
+    'assignment_mismatch', 'wrong_assignment', 'org_context_mismatch', 'org_context_required',
+    'org_access_denied', 'invalid_role', 'client_upgrade_required', 'unauthorized', 'need_login',
+    'auth_failed', 'session_expired'
+  ];
+  return rejected.includes(result.status) ? 'rejected' : 'unknown';
+}
+
 function presentAuditSubmitter(submission, events, unknownName) {
   const records = events || [];
   const firstSubmission = records.find(event => event.eventType === 'submit') || {};
@@ -53,6 +77,44 @@ function signingStepCurrent(detail, target) {
     && (direct || Number(step.sortOrder) === Number(detail.submission.currentStepIndex))
     && !!file && file.fileHash === target.file.fileHash;
 }
+// 写入被拒不等于步骤已处理。只用同一申请的最新详情核对，草稿只能留在原步骤、原附件。
+function reviewRejectedDecision(detail, previous) {
+  const { submission, steps, files, canApproveCurrentStep } = detail;
+  const original = previous.step;
+  if (!original || !original.id || !submission || submission.id !== previous.submissionId
+    || !Array.isArray(steps) || !Array.isArray(files) || typeof canApproveCurrentStep !== 'boolean'
+    || !['in_progress', 'withdrawn', 'approved', 'rejected'].includes(submission.status)) return 'incomplete';
+  const matches = steps.filter(step => step.id === original.id);
+  const step = matches[0];
+  const round = Number(original.round || 1);
+  if (matches.length !== 1 || Number(step.round || 1) !== round || step.sortOrder !== original.sortOrder) return 'incomplete';
+  const latest = steps.reduce((max, item) => Math.max(max, Number(item.round || 1)), 1);
+  if (submission.status === 'in_progress') {
+    const current = steps.filter(item => Number(item.round || 1) === latest && item.sortOrder === submission.currentStepIndex);
+    if (current.length !== 1 || !current[0].id || current[0].status !== 'pending') return 'incomplete';
+  }
+  if (latest !== round || submission.status === 'withdrawn' || step.status === 'superseded') return 'changed';
+  if (step.status === 'approved' || step.status === 'rejected') {
+    return presentAuditStep(submission, step, [], latest).bypassed
+      || presentAuditStep(submission, step, detail.events, latest).bypassed ? 'changed' : 'handled';
+  }
+  if (submission.status !== 'in_progress' || submission.currentStepIndex !== step.sortOrder
+    || step.status !== 'pending') return 'incomplete';
+  if (!canApproveCurrentStep) return 'denied';
+  if (!step.actionType || step.actionType !== original.actionType || files.some(file => !file.id || !file.fileHash)) return 'incomplete';
+  return previous.files.length === files.length && files.every((file, index) =>
+    file.id === previous.files[index].id && file.fileHash === previous.files[index].fileHash) ? 'editable' : 'replaced';
+}
+
+// 下一步仍由本人办理时，已处理提示须标明指的是上一个步骤。
+function reviewedStepTitle(previous, current, copy) {
+  if (!previous || !current || previous.id === current.id) return '';
+  const name = (previous.stepName || '').trim();
+  if (name && name !== (current.stepName || '').trim()) return name;
+  const order = Number(previous.sortOrder);
+  return Number.isInteger(order) && order > 0 ? copy.stepNumber(order) : copy.copy_265568fe85;
+}
+
 function materialsOfAuditDraft(draft) {
   if (!draft) return [];
   return draft.materials.concat(...Object.values(draft.files).map(file => file.exports || []))
@@ -116,8 +178,8 @@ function groupAuditRounds(submission, steps, events) {
   });
   return result;
 }
-const sharedModule = Object.freeze({ presentAuditSubmitter, presentAuditStep, signingStepCurrent, groupAuditRounds, isRevisionDraft,
+const sharedModule = Object.freeze({ auditUploadReady, classifyAuditCreateResult, presentAuditSubmitter, presentAuditStep, signingStepCurrent, reviewRejectedDecision, reviewedStepTitle, groupAuditRounds, isRevisionDraft,
   materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial });
 
-export { presentAuditSubmitter, presentAuditStep, signingStepCurrent, groupAuditRounds, isRevisionDraft, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial };
+export { auditUploadReady, classifyAuditCreateResult, presentAuditSubmitter, presentAuditStep, signingStepCurrent, reviewRejectedDecision, reviewedStepTitle, groupAuditRounds, isRevisionDraft, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial };
 export default sharedModule;

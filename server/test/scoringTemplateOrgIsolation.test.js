@@ -29,12 +29,27 @@ assert(templateRoutes.includes('FROM score_template_order template_order')
 '删除模板必须同时检查当前组织的规则引用和活动排序引用');
 assert(ruleRoutes.includes('score_question_templates WHERE id = ? AND org_id = ? FOR UPDATE'),
   '保存评分规则时必须拒绝引用其他组织模板');
-assert(scoringRoutes.includes('scoreTemplateModel.getById(id, orgId)')
-  && scoringRoutes.includes('scoreTemplateModel.getById(config.templateId, orgId)'),
+const formStart = scoringRoutes.indexOf("router.post('/getScoreFormData'");
+const submitStart = scoringRoutes.indexOf("router.post('/submitScoreRecord'");
+assert(formStart >= 0 && submitStart > formStart
+  && scoringRoutes.slice(formStart, submitStart).includes('scoreTemplateModel.getForScoring(orgId, configs)')
+  && scoringRoutes.slice(submitStart).includes('scoreTemplateModel.getForScoring(orgId, configs)')
+  && templateModel.includes('FROM score_question_templates WHERE org_id = ? AND id IN (?)')
+  && templateModel.includes('scoreQuestion.getByTemplateIds(orgId, ids, connection)'),
 '评分表单和首次提交必须按当前组织读取模板，不能把组织参数遗漏成 undefined');
-assert(resultsRoutes.includes('templateModel.getAll(orgId)')
-  && resultsRoutes.includes('questionModel.getByTemplateIds(templateIds)'),
-'评分结果解释目录不得加载其他组织模板和题目');
+assert.doesNotMatch(resultsRoutes, /require\(['"]\.\.\/models\/(?:scoreTemplate|scoreQuestion)['"]\)/,
+  '结果目录只用答卷的已验证快照，不允许再加载当前模板目录或题目');
+const budget = fs.readFileSync(path.join(root, 'src/modules/scoring/services/activityUnknownBudget.js'), 'utf8');
+const questions = fs.readFileSync(path.join(root, 'src/modules/scoring/models/scoreQuestion.js'), 'utf8');
+const batch = questions.slice(questions.indexOf('async function getByTemplateIds'), questions.indexOf('async function countEligibleByTemplate'));
+assert(batch.includes('JOIN score_question_templates t ON t.id = q.template_id')
+  && batch.includes('WHERE t.org_id = ? AND t.id IN (?)')
+  && batch.includes('[orgId, templateIds]'), '答卷批量读取题目时也要绑定当前组织');
+assert(resultsRoutes.includes('loadActivityEligiblePlan({ orgId, expectedPairs:')
+  && budget.includes('questions.countEligibleByTemplate(orgId, [...ids], connection)')
+  && questions.includes('WHERE t.org_id = ? AND t.id IN (?)')
+  && questions.includes('[orgId, templateIds]'),
+'待评额度按当前组织及规则引用的模板统计，禁止跨组织计入题目');
 assert(initSql.includes('UNIQUE INDEX idx_sqt_name (name, org_id)')
   && initSql.includes('CONSTRAINT fk_sqt_org'),
 '全新数据库必须具备模板组织唯一约束和组织外键');

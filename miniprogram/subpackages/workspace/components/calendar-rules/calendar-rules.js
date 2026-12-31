@@ -23,7 +23,7 @@ function showRuleFailure(result) {
   appToast.showModal({ title: feedback.incompleteTitle, content: text, showCancel: false });
 }
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('action askDelete close closeEditor create duplicate edit enabled load remove save select toggle'), pageKeyboardBehavior],
   options:{styleIsolation:'apply-shared'},
   properties:{options:{type:Object,value:{}}},
   lifetimes:{attached:function(){this.initialize(this.properties.options);this.resume();},detached:function(){this.dispose();}},

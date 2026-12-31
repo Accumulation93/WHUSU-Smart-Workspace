@@ -16,7 +16,7 @@ function harness(actions, respond, { enforced = true } = {}) {
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
       if (name.endsWith('/api')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/auditVerification')) return require(path.resolve(path.dirname(filename), name));
-      if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       return {};
     } };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });

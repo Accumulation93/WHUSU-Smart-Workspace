@@ -17,7 +17,7 @@ function subjectiveTemplates(data) {
 }
 
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../../../utils/operationEvents').use('addPolicy removePolicy saveActivity toggleTemplate'), pageKeyboardBehavior],
   options: {
     styleIsolation: 'apply-shared'
   },

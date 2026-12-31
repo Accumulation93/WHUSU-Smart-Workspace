@@ -1,6 +1,7 @@
 'use strict';
 
 Component({
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!')],
 options:{
 styleIsolation:'apply-shared'
 },

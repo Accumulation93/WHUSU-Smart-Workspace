@@ -14,7 +14,7 @@ const {callFunction}=require('../../../../utils/api');
 const orgSession=require('../../../../utils/orgSession');
 const frequencies=['none','daily','weekly','monthly','yearly'],scopes=['instance','following','series'],reminders=[-1,0,5,15,30,60,1440];
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!decorate dispose initialize onResize picker resume suspend targets'), pageKeyboardBehavior],
   options:{styleIsolation:'apply-shared'},
   properties:{options:{type:Object,value:{}}},
   lifetimes:{attached:function(){this.initialize(this.properties.options);this.resume();},detached:function(){this.dispose();}},

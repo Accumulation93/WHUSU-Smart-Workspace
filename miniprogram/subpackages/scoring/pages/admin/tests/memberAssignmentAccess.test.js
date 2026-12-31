@@ -9,6 +9,8 @@ const template = fs.readFileSync(path.resolve(__dirname, '../adminWorkbenchConte
 const source = fs.readFileSync(path.resolve(__dirname, '../modules/hrInfoBehavior.js'), 'utf8');
 const relation = require('../../../../../locales/zh-CN/identityNatureRelations');
 const labels = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+global.wx = { getStorageSync: () => '' };
+const orgSession = require('../../../../../utils/orgSession');
 
 function fixture() {
   const issues = [], calls = [], messages = [];
@@ -17,9 +19,9 @@ function fixture() {
     if (name.endsWith('/workGroupScope')) return require('../../../../../utils/workGroupScope');
     if (name.endsWith('/scoringExtension')) return require('../../../../../locales/zh-CN/scoringExtension');
     if (name.endsWith('/actionFeedback')) return key => issues.push(key);
-    if (name.endsWith('/orgSession')) return { beginRequest() {} };
+    if (name.endsWith('/orgSession')) return orgSession;
     if (name.endsWith('/appToast')) return { showToast() {}, showModal(message) { messages.push(message); } };
-    if (name.includes('/locales/')) return require(path.resolve(__dirname, '../modules', name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(__dirname, '../modules', name));
     return {};
   } };
   vm.runInNewContext(source, sandbox);
@@ -62,6 +64,26 @@ const pick = (page, value) => ({
   currentTarget: { dataset: { assignmentSession: page.data.assignmentPickerSession } }, detail: { value }
 });
 const event = (index,id) => ({ currentTarget: { dataset: { orgIndex: 0, assignmentIndex: index, organizationId: 'org', id } } });
+
+test('同一详情连续读取任职时仅接收最新一次，组织切换后不再更新', async () => {
+  const { page, organization } = fixture();
+  const pending = [];
+  page.callCloud = () => new Promise(resolve => pending.push(name => resolve({
+    status: 'success', organizations: [{ ...organization, organizationName: name }]
+  })));
+  const old = page.loadPersonIdentities();
+  const recent = page.loadPersonIdentities();
+  pending[1]('当前');
+  await recent;
+  pending[0]('之前');
+  await old;
+  assert.equal(page.data.personIdentityOrganizations[0].organizationName, '当前');
+  const next = page.loadPersonIdentities();
+  orgSession.invalidateRequests(page);
+  pending[2]('过期');
+  await next;
+  assert.equal(page.data.personIdentityOrganizations[0].organizationName, '当前');
+});
 
 test('新增任职缺性质、部门、身份或暂无适用身份时明确提示，修正后按当前标识保存', async () => {
   const { page, organization, messages, calls } = fixture();

@@ -40,7 +40,8 @@ function createSubmissionQueue(limit, maxWaiting, waitMs) {
 // 常规池有 20 个连接，评分预读会并行查询。给其他业务留出余量并早于客户端超时结束排队。
 const poolSize = Number.parseInt(process.env.DB_POOL_LIMIT || '20', 10);
 const limit = Math.max(1, Math.min(6, Math.floor(poolSize / 3)));
-const acquire = createSubmissionQueue(limit, 200, 8000);
+// 小程序默认 15 秒结束请求。等待最多 12 秒，预留至少 3 秒给已获准的写入和回执。
+const acquire = createSubmissionQueue(limit, 200, 12000);
 const bursts = new Map();
 
 // 只跟踪本进程同组织、同活动的请求。排队时不持有连接，取消、超时和异常都必须注销。

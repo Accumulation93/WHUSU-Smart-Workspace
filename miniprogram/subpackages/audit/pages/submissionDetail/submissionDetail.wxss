@@ -1,6 +1,14 @@
 @import '../../../main/styles/home.wxss';
 @import '../../styles/blue-polish.wxss';
 
+.flow-info .flow-actions {
+  flex-wrap: wrap;
+}
+
+.flow-actions .flow-action-btn {
+  flex: none;
+}
+
 .detail-read-error {
   display: flex;
   flex-direction: column;

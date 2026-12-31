@@ -20,6 +20,7 @@
   max-width: none;
 }
 @media (max-width: 519px) {
+  .ui-list-filter-seven .ui-list-filter-track > .ui-list-filter-chip { flex-basis: calc(25% - 4px); }
   .ui-list-filter-pairs .ui-list-filter-track > .ui-list-filter-chip { flex-basis: 45%; }
 }
 @media (max-width: 359px) {

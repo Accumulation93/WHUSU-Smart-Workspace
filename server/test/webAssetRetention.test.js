@@ -31,8 +31,12 @@ try {
   fs.writeFileSync(path.join(previous, '.release-assets.json'), JSON.stringify({ owned: ['assets/../../secret'], generations: [] }));
   assert.throws(() => retainWebAssets(bad, previous), /路径无效/);
   const deploy = fs.readFileSync(path.resolve(__dirname, '../scripts/deployProduction.sh'), 'utf8');
-  assert(deploy.indexOf('retain-web-assets.js') > deploy.indexOf('run build'));
-  assert(deploy.indexOf('retain-web-assets.js') < deploy.indexOf('chmod 711 "$NEW_RELEASE"'));
+  const commands = deploy.split(/\r?\n/).map(line => line.trim());
+  const build = commands.findIndex(line => line.startsWith('timeout ') && line.endsWith('npm --prefix "$NEW_RELEASE/web" run build'));
+  const retain = commands.findIndex(line => line.startsWith('node "$NEW_RELEASE/scripts/retain-web-assets.js" "$NEW_RELEASE/web/dist" '));
+  const finish = commands.indexOf('finish_web_build');
+  const publish = commands.indexOf('chmod 711 "$NEW_RELEASE"');
+  assert(build >= 0 && build < retain && retain < finish && finish < publish);
   console.log('网页静态保留：8 次连续发布、5 代上限、入口不覆盖、路径越界拒绝通过');
 } finally {
   // 只清理由本测试刚创建的独立临时目录。

@@ -142,6 +142,8 @@ async function applyMigrations({ directory = DEFAULT_DIRECTORY, deployedSha = ''
     const migrations = discoverMigrations(directory);
     const initialPlan = buildPlan(migrations, await readApplied(connection));
     if (!initialPlan.pendingCount) return initialPlan;
+    const { requiresLogCapacity, checkLogCapacity } = require('./preflightLogCapacity');
+    if (requiresLogCapacity(initialPlan.pending)) await checkLogCapacity(connection);
     await connection.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         name VARCHAR(255) PRIMARY KEY,
@@ -207,6 +209,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  createDatabaseConfig,
   MIGRATION_NAME_PATTERN,
   isDestructiveMigration,
   checksum,

@@ -1,7 +1,7 @@
 'use strict';
 const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
 
-const pickerList=require('../../../../../../utils/pickerList');
+const pickerList=require('../../../../../../../../../utils/pickerList');
 const scoringExtension=require('../../../../../../locales/zh-CN/scoringExtension');
 
 function normalizedPolicies(value){
@@ -17,7 +17,7 @@ return pickerList(data.templateConfigs).filter((row,index)=>
 }
 
 Component({
-behaviors:[pageKeyboardBehavior],
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('addPolicy removePolicy saveActivity toggleTemplate'),pageKeyboardBehavior],
 options:{
 styleIsolation:'apply-shared'
 },

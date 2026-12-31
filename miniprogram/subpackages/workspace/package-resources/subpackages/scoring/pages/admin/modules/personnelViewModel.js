@@ -1,93 +1,93 @@
 const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
 
-function safeText(_0){
-return String(_0==null?'':_0).trim();
+function safeText(d){
+return String(d==null?'':d).trim();
 }
 
-function buildAssignmentLabel(_1){
-const _2=_1||{};
+function buildAssignmentLabel(b){
+const a=b||{};
 return[
-safeText(_2.identityCategoryName||_2.identity),
-safeText(_2.department),
-safeText(_2.workGroup)
+safeText(a.identityCategoryName||a.identity),
+safeText(a.department),
+safeText(a.workGroup)
 ].filter(Boolean).join(' · ');
 }
 
-function assignmentDisplay(_2,personName){
-const _3=safeText(_2.identityCategoryName||_2.identity);
-const _4=roleTags({
-name:_2.name,
-assignmentNatureLabel:_2.assignmentNatureLabel,
-departmentName:_2.department||_2.departmentName,
-workGroupName:_2.workGroup||_2.workGroupName,
-identityCategoryName:_3,
-assignmentLabel:_2.assignmentLabel
+function assignmentDisplay(a,personName){
+const h=safeText(a.identityCategoryName||a.identity);
+const i=roleTags({
+name:a.name,
+assignmentNatureLabel:a.assignmentNatureLabel,
+departmentName:a.department||a.departmentName,
+workGroupName:a.workGroup||a.workGroupName,
+identityCategoryName:h,
+assignmentLabel:a.assignmentLabel
 },personName);
-const _5=_4.find(tag=>tag.kind==='workGroup');
-const _6=_4.find(tag=>tag.kind==='role');
-const _7=safeText(_2.positionName||_2.roleName||_2.assignmentName)||(_6&&_6.text)||'';
-return{displayWorkGroup:_5?_5.text:'',extraRole:_7===_3?'':_7};
+const j=i.find(tag=>tag.kind==='workGroup');
+const k=i.find(tag=>tag.kind==='role');
+const l=safeText(a.positionName||a.roleName||a.assignmentName)||(k&&k.text)||'';
+return{displayWorkGroup:j?j.text:'',extraRole:l===h?'':l};
 }
 
-function normalizeAssignments(_8,_9,enforced=false,personName=''){
+function normalizeAssignments(g,u,enforced=false,personName=''){
 
-const allowed=(_a,_b)=>_a.canEditAssignments===true
-&&(_b===true||(!enforced&&_b===undefined));
-return(_8||[]).map((_a)=>Object.assign({},_a,{
-canAddAssignment:allowed(_a,_a.canAddAssignment),
-hasAssignments:Array.isArray(_a.assignments)&&_a.assignments.length>0,
-assignments:(_a.assignments||[]).map((_1)=>Object.assign({},_1,assignmentDisplay(_1,personName),{
-canEdit:allowed(_a,_1.canEdit),
-canDelete:allowed(_a,_1.canDelete),
-assignmentNature:safeText(_1.assignmentNature||_1.assignmentKind),
-identityCategoryId:safeText(_1.identityCategoryId||_1.identityId),
-identityCategoryName:safeText(_1.identityCategoryName||_1.identity),
-assignmentLabel:safeText(_1.assignmentLabel)
-||buildAssignmentLabel(_1)
-||safeText(_9)
+const allowed=(c,m)=>c.canEditAssignments===true
+&&(m===true||(!enforced&&m===undefined));
+return(g||[]).map((c)=>Object.assign({},c,{
+canAddAssignment:allowed(c,c.canAddAssignment),
+hasAssignments:Array.isArray(c.assignments)&&c.assignments.length>0,
+assignments:(c.assignments||[]).map((b)=>Object.assign({},b,assignmentDisplay(b,personName),{
+canEdit:allowed(c,b.canEdit),
+canDelete:allowed(c,b.canDelete),
+assignmentNature:safeText(b.assignmentNature||b.assignmentKind),
+identityCategoryId:safeText(b.identityCategoryId||b.identityId),
+identityCategoryName:safeText(b.identityCategoryName||b.identity),
+assignmentLabel:safeText(b.assignmentLabel)
+||buildAssignmentLabel(b)
+||safeText(u)
 }))
 }));
 }
 
-function buildProfileComparisonRows(_c,_d,_e,_f){
-const _g=_d||{};
-const _h=_e||{};
-return(_c||[]).filter((_i)=>Object.prototype.hasOwnProperty.call(_h,_i.id))
-.map((_i)=>{
-const _j=safeText(_g[_i.id]);
-const _k=safeText(_h[_i.id]);
+function buildProfileComparisonRows(v,w,x,n){
+const y=w||{};
+const o=x||{};
+return(v||[]).filter((e)=>Object.prototype.hasOwnProperty.call(o,e.id))
+.map((e)=>{
+const p=safeText(y[e.id]);
+const q=safeText(o[e.id]);
 return{
-id:_i.id,
-label:safeText(_i.label),
-effectiveValue:_j||_f,
-pendingValue:_k||_f,
-changed:_j!==_k
+id:e.id,
+label:safeText(e.label),
+effectiveValue:p||n,
+pendingValue:q||n,
+changed:p!==q
 };
 });
 }
 
-function hasBasicIdentityChange(_l,_m){
-const _n=_l||{};
-const _o=_m||{};
-return safeText(_n.name)!==safeText(_o._name)
-||safeText(_n.studentId)!==safeText(_o._studentId);
+function hasBasicIdentityChange(z,A){
+const r=z||{};
+const s=A||{};
+return safeText(r.name)!==safeText(s._name)
+||safeText(r.studentId)!==safeText(s._studentId);
 }
 
-function decorateCorrectionPreview(_p,_q){
-const _0=_p||{};
-const _r=_q||{};
-const _s=_r.account||{};
-const decorateOrganizations=(_8)=>(_8||[]).map((_a)=>Object.assign({},_a,{
-membershipStatusText:_r[_a.membershipStatus]||safeText(_a.membershipStatus)
+function decorateCorrectionPreview(B,C){
+const d=B||{};
+const t=C||{};
+const f=t.account||{};
+const decorateOrganizations=(g)=>(g||[]).map((c)=>Object.assign({},c,{
+membershipStatusText:t[c.membershipStatus]||safeText(c.membershipStatus)
 }));
-return Object.assign({},_0,{
-accountStatusText:_s[_0.accountStatus]||_s.unbound||safeText(_0.accountStatus),
-organizations:decorateOrganizations(_0.organizations),
-conflictPerson:_0.conflictPerson?Object.assign({},_0.conflictPerson,{
-accountStatusText:_s[_0.conflictPerson.accountStatus]
-||_s.unbound
-||safeText(_0.conflictPerson.accountStatus),
-organizations:decorateOrganizations(_0.conflictPerson.organizations)
+return Object.assign({},d,{
+accountStatusText:f[d.accountStatus]||f.unbound||safeText(d.accountStatus),
+organizations:decorateOrganizations(d.organizations),
+conflictPerson:d.conflictPerson?Object.assign({},d.conflictPerson,{
+accountStatusText:f[d.conflictPerson.accountStatus]
+||f.unbound
+||safeText(d.conflictPerson.accountStatus),
+organizations:decorateOrganizations(d.conflictPerson.organizations)
 }):null
 });
 }

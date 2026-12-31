@@ -1,11 +1,20 @@
 import { expect, test } from '@playwright/test';
-import { mockApi, callsOf } from './fixtures.js';
+import { mockApi as mockWorkspaceApi, callsOf } from './fixtures.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import venueCopy from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import historyCopy from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueApprovalHistory/venueApprovalHistory.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import labels from '../../src/locales/zh-CN/shared/generated/subpackages/venue/utils/venueBookingDetail.js';
 import flowCopy from '../../src/locales/zh-CN/shared/generated/subpackages/venue/utils/flowTimeline.js';
+
+async function mockApi(page) {
+  const api = await mockWorkspaceApi(page);
+  await page.route('**/api/getCalendarParticipants', route => route.fulfill({
+    json: { status: 'success', id: null, version: 0, canEdit: false, targets: [], participants: [] }
+  }));
+  return api;
+}
+
 const booking = {
   id: 'detail-booking', title: 'Saved venue request', venueName: 'Meeting room', status: 'pending',
   orgName: 'Historical organization', userName: 'Applicant', creatorAssignmentLabel: 'Historical assignment',

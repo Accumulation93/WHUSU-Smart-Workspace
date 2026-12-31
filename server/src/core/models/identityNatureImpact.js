@@ -1,5 +1,7 @@
 'use strict';
 
+const stable = require('../../utils/sortedJsonValue');
+
 const crypto = require('node:crypto');
 
 const IDENTITY_KEYS = new Set(['identityId', 'identity_id', 'identityIds', 'identity_ids', 'identityCategoryId',
@@ -20,12 +22,11 @@ function parse(value) {
     throw Object.assign(new Error('identity_change_conflict'), { code: 'identity_change_conflict' });
   }
 }
-function stable(value) {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]));
-  return value;
-}
 function referencesCombination(value, identityId, removedNatureIds, assignmentIds) {
+  return createCombinationMatcher(identityId, removedNatureIds, assignmentIds)(value);
+}
+
+function createCombinationMatcher(identityId, removedNatureIds, assignmentIds) {
   const removed = new Set(removedNatureIds), assignments = new Set(assignmentIds);
   const visit = (node, inheritedNatures) => {
     if (Array.isArray(node)) return node.some(item => visit(item, inheritedNatures));
@@ -46,7 +47,7 @@ function referencesCombination(value, identityId, removedNatureIds, assignmentId
     return Object.entries(node).some(([key, child]) => !IDENTITY_KEYS.has(key) && !ASSIGNMENT_KEYS.has(key)
       && !NATURE_KEYS.includes(key) && visit(child, natures));
   };
-  return visit(parse(value), null);
+  return value => visit(parse(value), null);
 }
 
 // 每项是当前可修改的业务配置；历史事件、签章、评分依据和已结束轮次不参与解除阻断。
@@ -84,6 +85,7 @@ async function collect(connection, orgId, identityId, removedNatureIds, referenc
     if (!tables.has(row.table_name)) tables.set(row.table_name, new Set());
     tables.get(row.table_name).add(row.column_name);
   }
+  const matchesChange = createCombinationMatcher(identityId, removedNatureIds, affectedAssignmentIds);
   const loaded = new Map();
   async function rows(table) {
     if (!loaded.has(table)) {
@@ -100,6 +102,16 @@ async function collect(connection, orgId, identityId, removedNatureIds, referenc
       loaded.set(table, result);
     }
     return loaded.get(table);
+  }
+  // 只索引本次事务已按组织读取的配置，不改变首次加锁顺序。
+  const indexes = new Map();
+  async function byId(table, id) {
+    if (!indexes.has(table)) {
+      const index = new Map();
+      for (const row of await rows(table)) index.set(row.id, row);
+      indexes.set(table, index);
+    }
+    return indexes.get(table).get(id);
   }
   const session = reference ? await createAuthorizationSession(connection, reference, { lock: true }) : null;
   const actor = reference && session?.mode === 'enforced' ? await require('./authorizationIdentity').loadActor(connection, reference, true) : null;
@@ -126,24 +138,23 @@ async function collect(connection, orgId, identityId, removedNatureIds, referenc
     for (const row of await rows(spec.table)) {
       if (spec.active && row.status !== 'active') continue;
       const jsonValues = (spec.json || []).map(key => parse(row[key])).filter(value => value != null);
-      let matches = jsonValues.some(value => referencesCombination(value, identityId, removedNatureIds, affectedAssignmentIds));
-      if (spec.direct) matches = referencesCombination(row, identityId, removedNatureIds, affectedAssignmentIds);
+      let matches = spec.direct ? matchesChange(row) : jsonValues.some(matchesChange);
       if (spec.legacy && !jsonValues.some(value => Array.isArray(value) ? value.length : true)) {
         matches = tokens(row[spec.legacy]).includes(identityId);
       }
       if (!matches) continue;
       let owner = row;
-      if (spec.parent) owner = (await rows(spec.parent[0])).find(item => item.id === row[spec.parent[1]]) || row;
-      if (spec.table === 'audit_flow_template_step_conditions') owner = (await rows('audit_flow_templates')).find(item => item.id === owner.template_id) || owner;
-      if (spec.table === 'venue_approval_flow_step_rules') owner = (await rows('venue_approval_flows')).find(item => item.id === owner.flow_id) || owner;
+      if (spec.parent) owner = await byId(spec.parent[0], row[spec.parent[1]]) || row;
+      if (spec.table === 'audit_flow_template_step_conditions') owner = await byId('audit_flow_templates', owner.template_id) || owner;
+      if (spec.table === 'venue_approval_flow_step_rules') owner = await byId('venue_approval_flows', owner.flow_id) || owner;
       const resourceId = spec.resource ? owner[spec.resource] || row[spec.resource] : owner.id;
       let title = row.name || owner.name || '';
-      if (!title && spec.type === 'scoring.rules') title = (await rows('score_activities')).find(item => item.id === owner.activity_id)?.name || '';
+      if (!title && spec.type === 'scoring.rules') title = (await byId('score_activities', owner.activity_id))?.name || '';
       if (!title && spec.type === 'scoring.publications') {
-        const publication = (await rows('result_publications')).find(item => item.id === resourceId);
-        title = (await rows('score_activities')).find(item => item.id === publication?.activity_id)?.name || '';
+        const publication = await byId('result_publications', resourceId);
+        title = (await byId('score_activities', publication?.activity_id))?.name || '';
       }
-      if (!title && spec.type === 'audit.stamps') title = (await rows('stamps')).find(item => item.id === resourceId)?.name || '';
+      if (!title && spec.type === 'audit.stamps') title = (await byId('stamps', resourceId))?.name || '';
       let allowed = session?.mode === 'enforced' && session.check({ capability: spec.type + '.read',
         resource: { id: resourceId, type: spec.type, organizationId: orgId }, businessAllowed: true,
         requestedFields: ['audit.templates', 'audit.stamps'].includes(spec.type) ? ['name'] : [] }).allowed;
@@ -154,7 +165,7 @@ async function collect(connection, orgId, identityId, removedNatureIds, referenc
       }
       if (allowed && ['scoring.rules', 'scoring.publications'].includes(spec.type)) {
         const publication = spec.type === 'scoring.publications'
-          ? (await rows('result_publications')).find(item => item.id === resourceId) : null;
+          ? await byId('result_publications', resourceId) : null;
         const activityId = publication ? publication.activity_id : owner.activity_id;
         allowed = session.check({ capability: 'scoring.activities.read', resource: {
           id: activityId, type: 'scoring.activities', organizationId: orgId
@@ -165,14 +176,20 @@ async function collect(connection, orgId, identityId, removedNatureIds, referenc
   }
   const submissions = await rows('audit_submissions');
   const steps = await rows('audit_submission_steps');
-  for (const submission of submissions.filter(item => item.status === 'pending')) {
-    const ownSteps = steps.filter(item => item.submission_id === submission.id);
-    const currentRound = Math.max(0, ...ownSteps.map(item => Number(item.round || 1)));
-    for (const step of ownSteps.filter(item => item.status === 'pending' && Number(item.round || 1) === currentRound)) {
+  const pending = submissions.filter(item => item.status === 'pending');
+  const stepsBySubmission = new Map(pending.map(item => [item.id, []]));
+  if (pending.length) {
+    for (const step of steps) stepsBySubmission.get(step.submission_id)?.push(step);
+  }
+  for (const submission of pending) {
+    const ownSteps = stepsBySubmission.get(submission.id);
+    // 已结束的步骤也参与判断当前轮次，避免旧轮尚未处理的步骤重新生效。
+    const currentRound = ownSteps.reduce((max, step) => Math.max(max, Number(step.round || 1)), 0);
+    for (const step of ownSteps) {
+      if (step.status !== 'pending' || Number(step.round || 1) !== currentRound) continue;
       const conditions = parse(step.step_conditions_json);
       const hasConditions = Array.isArray(conditions) && conditions.length > 0;
-      const matches = hasConditions ? referencesCombination(conditions, identityId, removedNatureIds, affectedAssignmentIds)
-        : referencesCombination({ approver_identity_id: step.approver_identity_id }, identityId, removedNatureIds, affectedAssignmentIds);
+      const matches = matchesChange(hasConditions ? conditions : { approver_identity_id: step.approver_identity_id });
       if (!matches) continue;
       const allowed = session?.mode === 'enforced' && session.check({ capability: 'audit.submissions.read',
         resource: { id: submission.id, type: 'audit.submissions', organizationId: orgId }, businessAllowed: true }).allowed;

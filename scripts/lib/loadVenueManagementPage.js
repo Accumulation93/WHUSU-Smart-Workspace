@@ -24,9 +24,11 @@ module.exports = function loadVenueManagementPage(environment) {
       page = { ...combined.methods, ...definition, data: combined.data };
     },
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
       if (name === './venueManagementBehavior') {
         const child = { ...environment, module: { exports: {} }, Behavior: value => value,
           require(name) {
+            if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
             if (name.endsWith('/appToast')) return environment.wx;
             // 初始选项与界面共享同一份格式化函数，避免用空对象代替真实语言资源。
             if (name.includes('/locales/')) return require(path.resolve(base, name));

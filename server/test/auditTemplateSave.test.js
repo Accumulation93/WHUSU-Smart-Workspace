@@ -49,7 +49,8 @@ const sandbox = {
   module: { exports: {} },
   require(name) {
     if (mocks[name]) return mocks[name];
-    if (name === 'express' || name.includes('/locales/') || name.endsWith('/helpers')
+    if (name === 'express' || name === '../../../middleware/retiredEndpoint'
+      || name.includes('/locales/') || name.endsWith('/helpers')
       || name.endsWith('/auditWorkflowPolicy') || name.endsWith('/auditManagementAuthorization')
       || name.endsWith('/natureRulePolicy') || name.endsWith('/identityNatureRule')) return realRequire(name);
     return {};

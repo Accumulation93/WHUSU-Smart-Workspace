@@ -9,6 +9,7 @@ const pool = require('./config/db');
 const morgan = require('morgan');
 const { logger, createRequestLogger } = require('./utils/logger');
 const requestContext = require('./middleware/requestContext');
+const operationAudit = require('./middleware/operationAudit');
 const { authMiddleware } = require('./middleware/auth');
 const { orgContextMiddleware } = require('./middleware/orgContext');
 const { adminPermissionMiddleware } = require('./middleware/adminPermission');
@@ -20,7 +21,7 @@ const sharedRateLimitModel = require('./core/models/sharedRateLimit');
 const { verifySchemaContract } = require('./utils/schemaContract');
 const notificationOutboxModel = require('./modules/audit/models/notificationOutbox');
 const auditFileStorageMaintenance = require('./modules/audit/services/auditFileStorageMaintenance');
-const { protocolResponse } = require('./utils/publicMessage');
+const { apiResponse, unmatchedRequest } = require('./middleware/apiResponse');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -76,17 +77,9 @@ app.set('trust proxy', 1);
 
 // ---------- 请求上下文 ----------
 app.use(requestContext);
-app.use((req, res, next) => {
-  const sendJson = res.json.bind(res);
-  res.json = function(body) {
-    if (req.timedOut && res.writableEnded) return res;
-    if (body && typeof body === 'object' && !Array.isArray(body) && !body.requestId) {
-      body.requestId = req.requestId || '';
-    }
-    return sendJson(protocolResponse(body, req.get('X-Response-Format')));
-  };
-  next();
-});
+// 后注册的审计层先收到业务原始结果，只有最外层负责生成对外响应。
+app.use(apiResponse);
+app.use(operationAudit.middleware);
 
 app.use((req, res, next) => {
   const controller = new AbortController();
@@ -106,17 +99,18 @@ app.use((req, res, next) => {
 // ---------- morgan custom tokens ----------
 morgan.token('ip', req => req.ip || '-');
 morgan.token('rid', req => req.requestId || '-');
-morgan.token('ua', req => (req.get('user-agent') || '-').slice(0, 80));
-morgan.token('ref', req => (req.get('referer') || '-').slice(0, 60));
+morgan.token('operation', req => req.operation || '/api/unknown');
+morgan.token('trace', (req, res) => res.get('X-Trace-Id') || '-');
+morgan.token('ua', req => operationAudit.clientFamily(req));
 morgan.token('res-size', (req, res) => res.get('content-length') || '-');
 // 请求体大小与客户端版本用于区分“小程序是否已更新到修复版”和“上传内容是否真的到达服务端”。
 morgan.token('req-size', req => req.get('content-length') || '-');
-morgan.token('client-version', req => (req.get('X-Client-Version') || '-').slice(0, 32));
+morgan.token('client-version', req => operationAudit.clientVersion(req));
 
 // ---------- middleware ----------
-app.use(morgan(':method :url :status :response-time ms ip=:ip cv=:client-version req=:req-size size=:res-size ua=:ua ref=:ref rid=:rid', {
+app.use(morgan(':method :operation :status :response-time ms ip=:ip cv=:client-version req=:req-size size=:res-size ua=:ua rid=:rid trace=:trace', {
   stream: createRequestLogger(),
-  skip: (req) => req.path === '/api/ping' || req.path === '/api/health'
+  skip: (req) => req.operation === '/api/ping' || req.operation === '/api/health' || operationAudit.isRestricted(req.operation)
 }));
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -196,6 +190,7 @@ app.use((req, res, next) => PUBLIC_BODY_ROUTES.has(req.path) ? requestComplexity
 // Remove Express fingerprint header
 app.disable('x-powered-by');
 
+app.use(require('./middleware/messageReadQueue').createMessageReadQueue());
 app.use(authMiddleware);
 
 // 上传入口在 JWT 会话校验后再按账号使用共享桶，避免多 IP 绕过单账号边界。
@@ -251,9 +246,9 @@ app.use((req, res, next) => {
     if (body && body.status === 'error' && body.message) {
       logger.error('Route error response', {
         event: 'route.error',
-        path: req.path,
+        path: req.operation,
         method: req.method,
-        message: body.message,
+        traceId: res.getHeader('X-Trace-Id'),
         accountId: req.authAccount ? req.authAccount.id : undefined,
         requestId: req.requestId,
         stack: new Error().stack
@@ -266,6 +261,7 @@ app.use((req, res, next) => {
 
 // ---------- business routes ----------
 app.use('/api', require('./core/routes/unifiedAuth'));
+app.use('/api', require('./core/routes/operationEvents'));
 app.use('/api', require('./core/routes/auth'));
 app.use('/api', require('./core/routes/org'));
 app.use('/api', require('./core/routes/departments'));
@@ -303,19 +299,17 @@ app.use('/api', require('./modules/venue/routes/venueAdmin'));
 app.use('/api', require('./modules/venue/routes/venueUser'));
 app.use('/api', require('./modules/venue/routes/venueApprovalAdmin'));
 
-// ---------- 404 handler (fail fast for unknown routes) ----------
-app.use('/api', (req, res) => {
-  res.status(404).json({ status: 'not_found', message: localeCopy.copy_e6669be1f4 });
-});
+// 未匹配的请求与已授权用户查询不到具体记录是两种不同的结果。
+app.use(unmatchedRequest);
 
 // ---------- error handler ----------
 app.use((err, req, res, next) => {
   logger.error('Unhandled error', {
     event: 'server.error',
-    error: err.message,
-    stack: err.stack,
+    traceId: res.getHeader('X-Trace-Id'),
+    errorType: err instanceof SyntaxError ? 'syntax' : 'internal',
     method: req.method,
-    path: req.path,
+    path: req.operation,
     ip: req.ip,
     requestId: req.requestId
   });
@@ -373,7 +367,7 @@ function shutdown(signal) {
   }
   server.close(() => {
     logger.info('HTTP server closed');
-    pool.end().then(() => { process.exit(0); }).catch(() => { process.exit(0); });
+    operationAudit.drain().then(() => pool.end()).then(() => process.exit(0)).catch(() => process.exit(1));
   });
   setTimeout(() => { process.exit(1); }, 10000);
 }

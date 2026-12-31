@@ -15,6 +15,7 @@ async function main() {
   const calls=[],writes=[],removed=[],issues=[],routes=[];
   const sandbox = { Page(value){definition=value;}, wx:{env:{USER_DATA_PATH:'/private'},getAccountInfoSync:()=>({miniProgram:{envVersion:'develop'}}),getFileSystemManager:()=>({writeFile(options){writes.push(options);options.success();},unlink(options){removed.push(options.filePath);}})},
     require(name){
+      if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
       if(name.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if(name.endsWith('/identityCard')) return copy;
       if(name.endsWith('/home')) return require('../../shared/locales/zh-CN/home');

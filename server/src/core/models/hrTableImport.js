@@ -1,6 +1,8 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/models/hrTableImport');
 const { format: localeFormat } = require('../../locales/runtime');
 const pool = require('../../config/db');
+const { recordChange } = require('../../utils/operationContext');
+const profileReviewEvent = require('./hrProfileReviewEvent');
 const { safeString, generateId } = require('../../utils/helpers');
 const { nowMysqlUtc } = require('../../utils/dateTime');
 const { normalizeDateValue, normalizeDateTimeValue } = require('../../utils/dateValue');
@@ -517,22 +519,8 @@ async function writeProfileValues(conn, prepared, row, hrId, orgId, nowUtc, acto
     [auditStatus, hasPending ? record.reviewed_at : (complete ? nowUtc : null), nowUtc, record.id, orgId]
   );
   // 导入也是管理员维护：记录操作人，导出与详情才能显示“谁在什么时候提交的”。
-  await conn.query(
-    `INSERT INTO hr_profile_review_events
-       (id, record_id, action, reason, reviewer_person_id, reviewer_context_id,
-        effective_values_snapshot, pending_values_snapshot, org_id)
-     VALUES (?, ?, 'maintained', ?, ?, ?, ?, ?, ?)`,
-    [
-      generateId(),
-      record.id,
-      null,
-      safeString(actor && actor.personId) || null,
-      safeString(actor && (actor.contextId || actor.authContextId)) || null,
-      JSON.stringify(effective),
-      JSON.stringify(pending),
-      orgId
-    ]
-  );
+  await profileReviewEvent.create({ recordId: record.id, action: 'maintained', reviewerPersonId: actor?.personId,
+    reviewerContextId: actor?.contextId || actor?.authContextId, organizationId: orgId }, conn);
 }
 
 async function lockExistingImportSubjects(connection, rows, organizationId, existingHrRows) {
@@ -611,6 +599,8 @@ async function importPreparedRows(prepared, orgId, actor) {
           [id, row.departmentName, orgId, nowUtc, nowUtc]
         );
         departmentIds.set(row.departmentName, id);
+        recordChange({ entity: 'department', id, action: 'create', before: { exists: false },
+          after: { exists: true } }, conn);
       }
       if (!identityIds.has(row.identityName)) {
         const id = generateId();
@@ -619,6 +609,8 @@ async function importPreparedRows(prepared, orgId, actor) {
           [id, row.identityName, orgId, nowUtc, nowUtc]
         );
         identityIds.set(row.identityName, id);
+        recordChange({ entity: 'identity', id, action: 'create', before: { exists: false },
+          after: { exists: true } }, conn);
       }
       if (row.workGroupName) {
         const departmentId = departmentIds.get(row.departmentName);
@@ -630,6 +622,8 @@ async function importPreparedRows(prepared, orgId, actor) {
             [id, row.workGroupName, departmentId, orgId, nowUtc, nowUtc]
           );
           workGroupIds.set(key, id);
+          recordChange({ entity: 'work_group', id, action: 'create', before: { exists: false },
+            after: { exists: true, departmentId } }, conn);
         }
       }
     }

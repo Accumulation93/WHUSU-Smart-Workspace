@@ -6,7 +6,7 @@ const workGroupScope = require('../../package-resources/utils/workGroupScope');
 const { directoryGroups: workGroups } = workGroupScope;
 const showActionIssue = require('../../package-resources/utils/actionFeedback');
 
-const pickerList = require('../../package-resources/utils/pickerList');
+const pickerList = require('../../../../utils/pickerList');
 const labels = { natureId: ui.nature, departmentId: ui.department, identityCategoryId: ui.identityCategory, workGroupId: ui.workGroup };
 
 function readDimensions(source) {
@@ -28,6 +28,7 @@ function readDirectory(source) {
 }
 
 Component({
+  behaviors: [require('../../../../utils/operationEvents').use('!refresh')],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     value: { type: Object, value: {}, observer: 'refresh' },

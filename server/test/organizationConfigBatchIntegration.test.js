@@ -6,6 +6,37 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const mysql = require('mysql2/promise');
 
+async function checkDictionaryPages(connection, support) {
+  const ids = Array.from({ length: 30 }, (_, i) => 'page-' + i).reverse();
+  await connection.beginTransaction();
+  try {
+    const rows = ids.map(id => [id, 'a', id, id + '说明']);
+    for (const table of ['departments', 'assignment_natures', 'identities']) {
+      await connection.query('INSERT INTO ?? (id,org_id,name,description) VALUES ?', [table, rows]);
+    }
+    await connection.query('INSERT INTO work_groups(id,org_id,name,description,department_id) VALUES ?',
+      [rows.map(row => [...row, row[0]])]);
+    await connection.query('INSERT INTO identity_nature_links(org_id,identity_id,nature_id) VALUES ?',
+      [ids.slice(1).flatMap(id => [['a', id, id], ['a', id, 'new-nature']])]);
+    for (const kind of ['hr.departments', 'hr.assignmentNatures', 'hr.identities', 'hr.workGroups']) {
+      const adapter = support.adapter(kind);
+      let calls = 0;
+      const counted = { query(...args) { calls++; return connection.query(...args); } };
+      const page = await adapter.sourcePage(counted, 'a', ids);
+      assert.equal(calls, kind === 'hr.identities' ? 2 : 1);
+      assert.equal(page.size, ids.length);
+      for (const id of ids) {
+        const single = await adapter.source(connection, 'a', id);
+        assert.deepEqual(page.get(id), single);
+        assert.equal(support.digest(page.get(id)), support.digest(single));
+      }
+      await assert.rejects(adapter.sourcePage(connection, 'b', ids), { code: 'config_copy_missing' });
+    }
+  } finally {
+    await connection.rollback();
+  }
+}
+
 async function run() {
   const host = process.env.DEPLOY_TEST_DB_HOST || '127.0.0.1';
   const port = Number(process.env.DEPLOY_TEST_DB_PORT || 3362);
@@ -87,6 +118,8 @@ async function run() {
     assert(directory.items.some(item => item.kind==='hr.workGroups' && item.id==='group'));
     assert.equal(directory.next,''); assert.equal(directory.organizations.length,3);
     checked('来源目录一次返回跨类型完整配置及内容版本');
+    await checkDictionaryPages(admin, legacyModel.batchSupport);
+    checked('四类字典每页30项只需1至2次读取，逐项内容和版本完全一致，错组织拒绝');
     const initial = { requestId: 'share-initial', items: [await source('hr.workGroups', 'group'), await source('hr.departments', 'dep')], targetOrganizationIds: ['b','c'] };
     const shared = await post('shareOrganizationConfigurationBatch', initial);
     const retry = await post('shareOrganizationConfigurationBatch', initial);
@@ -299,8 +332,15 @@ async function run() {
       const barrier=new Promise((resolve,reject)=>{ release=resolve; timeout=setTimeout(()=>reject(new Error('copy_lock_barrier_timeout')),5000); });
       pool.withTransaction=work=>original(async connection=>{
         const query=connection.query.bind(connection);
+        const lockedOrganizations=[];
+        let lockedAccount=false;
         const wrapped=new Proxy(connection,{get(target,key){
           if(key==='query') return async (sql,args)=>{
+            if(sql==='SELECT id FROM organizations WHERE id=? FOR UPDATE') lockedOrganizations.push(args[0]);
+            if(sql==='SELECT id FROM accounts WHERE id=? FOR UPDATE') {
+              assert.deepEqual(lockedOrganizations,['a','b'],'双向复制均须先锁定两个组织，再锁定账号');
+              lockedAccount=true;
+            }
             if(sql==='SELECT id FROM organizations WHERE id IN (?) ORDER BY id') {
               connectionIds.add((await query('SELECT CONNECTION_ID() AS id'))[0][0].id);
               if(++arrivals===actions.length) release();
@@ -310,7 +350,9 @@ async function run() {
           };
           const value=target[key]; return typeof value==='function'?value.bind(target):value;
         }});
-        return work(wrapped);
+        const result=await work(wrapped);
+        assert(lockedAccount,'分享和复制均保留账号锁');
+        return result;
       });
       try {
         const result=await Promise.allSettled(actions.map(action=>action()));

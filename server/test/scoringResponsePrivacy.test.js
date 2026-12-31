@@ -31,6 +31,9 @@ const exportRecord={id:'record-a',submitted_at:now};
 const snapshot={scorer:{participantId:'assignment-a',subjectKey:'a',context:{name:'Member A'}},target:{participantId:'assignment-a',subjectKey:'a',context:{name:'Member A'}},rule:{id:'rule-a'},clause:{requiredTargets:[]},templates:[]};
 const exportAnswers=[];
 const computation={finalScoreMap:new Map([['assignment-a',{finalScore:8,hasFinalScore:true}],['assignment-b',{finalScore:null,hasFinalScore:false}]]),submittedByTarget:new Map(),expectedByCount:new Map([['assignment-a',1],['assignment-b',1]]),scorerExpectedCount:new Map(),targetSnapshots:new Map(),diagnostics:{acceptedRecords:0,totalRecords:0,skippedRecords:0,reasons:{},records:[]}};
+process.env.DB_USER ||= 'test-only';
+process.env.DB_PASSWORD ||= 'test-only';
+const { validateCalculationAnswers, calculateTemplateAnswer } = require('../src/modules/scoring/utils/scoreCalc');
 const mocks={
  '../../../core/services/adminRequestContext':{async resolveRequestAdmin(req){return req.admin;}},
  '../../../utils/orgContext':{async getCurrentOrgId(){return organization;}},
@@ -40,10 +43,10 @@ const mocks={
  '../models/activityUnknownRatioPolicy':{async getByActivity(){return null;}},
  '../../../core/models/department':emptyModel,'../../../core/models/identity':emptyModel,'../../../core/models/workGroup':emptyModel,
  '../models/scoreTemplate':emptyModel,'../models/scoreQuestion':{},'../models/rateRule':{async getByActivity(){return [];}},'../models/rateRuleClause':{async getByRuleIds(){return [];}},'../models/clauseTemplateConfig':{async getActiveWeightMapByActivity(){return new Map();},async getByClauseIds(){return [];}},
- '../models/scoreRecord':{async getByActivity(){return [exportRecord];}},'../models/scoreAnswer':{async getByRecordIds(){return exportAnswers;}},
+ '../models/scoreRecord':{async getByActivity(){return [exportRecord];}},'../models/scoreAnswer':{async getCalculationScores(){return exportAnswers;}},
  '../services/participants':{normalizeGranularity(){return 'assignment';},async listParticipants(){return participants;},buildAssignmentLabel(){return '';},resolveHistoricalParticipant(){return {};},participantRecordId(){return 'assignment-a';}},
  '../utils/sharedCache':{async versionedKey(key){return key;},async get(key){return key.startsWith('resultLookups:')?null:cache;},async set(){},async invalidateKey(){}},
- '../utils/scoreCalc':{validateCalculationSnapshot(){return {ok:true,snapshot,questionCount:exportAnswers.length};},validateCalculationAnswers(){return {ok:true};},getHistoricalSnapshotFailure(){return null;},async computeActivityScoreMap(){return computation;},async computeValidScoreMap(){return computation;},listScoreCalculationGroups(){return [];}}
+ '../utils/scoreCalc':{validateCalculationSnapshot(){return {ok:true,snapshot,questionCount:exportAnswers.length};},validateCalculationAnswers,calculateTemplateAnswer,getHistoricalSnapshotFailure(){return null;},async computeActivityScoreMap(){return computation;},async computeValidScoreMap(){return computation;},listScoreCalculationGroups(){return [];}}
 };
 const originalLoad=Module._load;
 Module._load=function(request,parent,isMain){return Object.hasOwn(mocks,request)?mocks[request]:originalLoad.call(this,request,parent,isMain);};

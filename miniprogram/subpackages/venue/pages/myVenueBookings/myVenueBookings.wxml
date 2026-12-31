@@ -10,7 +10,13 @@
 
   <view class="card">
     <view class="card-loading-overlay" wx:if="{{loading || actionPending}}"><app-loading compact="{{true}}" /></view>
-    <view class="section-title">{{localeCopy.copy_decce2c059}}<text wx:if="{{bookingsLoaded}}">（{{bookings.length}}）</text></view>
+    <view class="booking-board" wx:if="{{bookingBoard && bookingsLoaded && !loading && !errorText}}">
+      <metric-board model="{{bookingBoard}}">
+        <view class="section-title booking-board-title">{{bookingBoard.title}}</view>
+      </metric-board>
+    </view>
+    <view wx:else class="section-title">{{localeCopy.copy_decce2c059}}</view>
+    <insight-board class="insight-host" wx:if="{{bookingBoard && bookingsLoaded && !loading && !errorText}}" title="{{insightTitle}}" model="{{insights}}" bindchange="onInsightChange" />
     <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
       <view class="stack-tight" wx:if="{{errorText}}">
         <view class="booking-meta">{{errorText}}</view>

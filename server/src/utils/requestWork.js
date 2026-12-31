@@ -2,6 +2,7 @@
 
 const { AsyncLocalStorage } = require('async_hooks');
 const storage = new AsyncLocalStorage();
+const audit = require('./operationContext');
 
 // 只在一次读取请求内复用。业务事务不得复用读取前的岗位或权限结果。
 function run(work) {
@@ -33,6 +34,7 @@ function instrumentPool(pool) {
   pool.getConnection = async function() {
     const started = performance.now();
     const connection = await acquire();
+    audit.observeTransactions(connection);
     const state = storage.getStore();
     if (state) state.poolWaitMs += performance.now() - started;
     const query = connection.query.bind(connection);
@@ -41,6 +43,7 @@ function instrumentPool(pool) {
       const time = performance.now();
       try {
         const result = await query(...args);
+        if (result[0]?.affectedRows) audit.noteQuery(connection, args[0], result[0]);
         if (current && Array.isArray(result[0])) current.rows += result[0].length;
         return result;
       } finally {
@@ -55,4 +58,4 @@ function instrumentPool(pool) {
   };
 }
 
-module.exports = { run, memo, measure, instrumentPool, getState: () => storage.getStore() };
+module.exports = { run, memo, measure, instrumentPool, getState: () => storage.getStore(), detached: fn => storage.exit(fn) };

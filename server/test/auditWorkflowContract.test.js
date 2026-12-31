@@ -88,7 +88,8 @@ assert(submissionBehaviorSource.includes('editSubmissionId')
   && routeSource.includes('const sourceSteps = draftSteps.length'),
   '模板修改和重新提交必须保留审批人重新指定链路');
 assert(routeSource.includes('hasHistoricalApprovalEvent')
-  && routeSource.includes('auditEventModel.getBySubmissionId(submissionId)'),
+  && routeSource.includes('auditEventModel.getBySubmissionId(submissionId, conn)')
+  && routeSource.includes('eventMatchesAssignment(event, steps, detailAssignment && detailAssignment.assignment_id)'),
   '审批历史打开详情必须允许实际处理过审批事件的操作者查看');
 
 // A first-step override must narrow only step 1; later steps keep their own rules.

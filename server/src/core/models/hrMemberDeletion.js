@@ -1126,14 +1126,27 @@ async function collectSourceIds(connection, sql, params) {
   return uniqueStrings(rows.map((row) => row.id));
 }
 
-async function cleanupMembershipAbsoluteTimeReviews(connection, target) {
-  const orgId = safeString(target.organizationId);
-  const personId = safeString(target.personId);
-  const hrIds = uniqueStrings(target.legacyHrIds);
+// 先完整收集关联行，再依次清理，避免提前删除后影响下一次查询。
+function reviewCleanup(connection) {
   const groups = [];
   const add = async (tableName, sql, params) => {
     groups.push({ tableName, ids: await collectSourceIds(connection, sql, params) });
   };
+  async function remove() {
+    let removed = 0;
+    for (const group of groups) {
+      removed += await deleteAbsoluteTimeReviewsForRows(connection, group.tableName, group.ids);
+    }
+    return removed;
+  }
+  return { add, remove };
+}
+
+async function cleanupMembershipAbsoluteTimeReviews(connection, target) {
+  const orgId = safeString(target.organizationId);
+  const personId = safeString(target.personId);
+  const hrIds = uniqueStrings(target.legacyHrIds);
+  const { add, remove } = reviewCleanup(connection);
   if (hrIds.length) {
     const inSql = placeholders(hrIds);
     await add('hr_info', `SELECT id FROM hr_info WHERE org_id = ? AND id IN (${inSql})`, [orgId, ...hrIds]);
@@ -1199,20 +1212,13 @@ async function cleanupMembershipAbsoluteTimeReviews(connection, target) {
   );
   await add('organization_memberships', 'SELECT id FROM organization_memberships WHERE person_id = ? AND org_id = ?', [personId, orgId]);
 
-  let removed = 0;
-  for (const group of groups) {
-    removed += await deleteAbsoluteTimeReviewsForRows(connection, group.tableName, group.ids);
-  }
-  return removed;
+  return remove();
 }
 
 async function cleanupPersonAbsoluteTimeReviews(connection, target) {
   const personId = safeString(target.personId);
   const accountId = safeString(target.accountId);
-  const groups = [];
-  const add = async (tableName, sql, params) => {
-    groups.push({ tableName, ids: await collectSourceIds(connection, sql, params) });
-  };
+  const { add, remove } = reviewCleanup(connection);
   await add('identity_verification_tokens', 'SELECT id FROM identity_verification_tokens WHERE person_id = ? OR issued_by_person_id = ?', [personId, personId]);
   await add(
     'identity_verification_invites',
@@ -1267,11 +1273,7 @@ async function cleanupPersonAbsoluteTimeReviews(connection, target) {
     );
   }
   await add('persons', 'SELECT id FROM persons WHERE id = ?', [personId]);
-  let removed = 0;
-  for (const group of groups) {
-    removed += await deleteAbsoluteTimeReviewsForRows(connection, group.tableName, group.ids);
-  }
-  return removed;
+  return remove();
 }
 
 // 强制删除时的引用脱敏：业务记录（评分、评优指定、审核提交/步骤/签名/事件、场地

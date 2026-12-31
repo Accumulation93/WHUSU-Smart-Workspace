@@ -90,7 +90,7 @@ assert.match(scoring, /scoreOptions\.invalidSubmission/);
 assert.match(scoring, /SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION/);
 assert.match(results, /storedScoreOptions\(question\.scoreOptions\)/);
 const validator = vm.runInNewContext(
-  scoring.slice(scoring.indexOf('function isStepAligned'), scoring.indexOf('function addUnknownStats'))
+  scoring.slice(scoring.indexOf('function isStepAligned'), scoring.indexOf('function ratioViolation'))
     + '; validateSubmittedAnswers',
   {
     toNumber: (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback,

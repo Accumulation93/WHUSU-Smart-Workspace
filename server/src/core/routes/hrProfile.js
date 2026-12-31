@@ -1,5 +1,5 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/hrProfile');
-const retiredCopy = require('../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../middleware/retiredEndpoint');
 const personnelCopy = require('../../locales/zh-CN/core/personnel');
 const adminPersonnelCopy = require('../../locales/zh-CN/adminPersonnel');
 const authorizationCopy = require('../../locales/zh-CN/authorization');
@@ -59,17 +59,6 @@ function sendHrProfileFailure(req, res, error) {
     status: 'error',
     message: personnelCopy.hrProfileOperationFailed
   });
-}
-
-function parseJsonObject(value) {
-  if (!value) return {};
-  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
-  try {
-    const parsed = JSON.parse(String(value));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch (_) {
-    return {};
-  }
 }
 
 function parseJsonArray(value) {
@@ -132,24 +121,6 @@ async function ensureTemplatePermission(req, permissionKeys) {
   const effective = req.adminPermissions || await loadEffectivePermissions(admin, orgId);
   if (!hasAnyPermission(effective, permissionKeys)) return null;
   return { admin, orgId, effective, authorize: connection => require('../models/authorizationBusinessRoute').requireLegacyWrite(connection, orgId) };
-}
-
-function normalizeTemplateField(field) {
-  return {
-    id: safeString(field.id),
-    label: safeString(field.label),
-    type: safeString(field.type || 'text'),
-    required: field.required === true,
-    minLength: field.minLength == null ? null : Number(field.minLength),
-    maxLength: field.maxLength == null ? null : Number(field.maxLength),
-    numberRule: safeString(field.numberRule || 'value_range'),
-    allowDecimal: field.allowDecimal !== false,
-    minDigits: field.minDigits == null ? null : Number(field.minDigits),
-    maxDigits: field.maxDigits == null ? null : Number(field.maxDigits),
-    minValue: field.minValue == null ? null : Number(field.minValue),
-    maxValue: field.maxValue == null ? null : Number(field.maxValue),
-    options: Array.isArray(field.options) ? field.options.map((item) => safeString(item)).filter(Boolean) : []
-  };
 }
 
 function validateFieldValue(field, rawValue, isAdmin) {
@@ -319,6 +290,7 @@ router.post('/submitUserHrProfile', async (req, res) => {
     if (subject.status !== 'success') return res.json(subject);
     const { hr, personId, organizationId: orgId } = subject;
 
+    // 资料提交、维护和审核均锁住本人和在职关系。同人串行，跨人不锁空档案或待审字段的索引间隙。
     const result = await pool.withTransaction(async connection => {
       await unifiedIdentityModel.lockActiveBusinessSubjects(connection, [{ personId, legacyHrId: hr.id, organizationId: orgId }]);
       const template = await profileTemplateModel.getActiveSnapshot(connection, orgId, true);
@@ -359,8 +331,9 @@ router.post('/submitUserHrProfile', async (req, res) => {
       const submitStatus = editMode === 'audit' ? 'pending' : 'approved';
       const existing = await profileRecordModel.getByHrId(hr.id, connection, orgId, true);
       const recordId = existing ? existing.id : generateId();
+      let preservePending = false;
       if (existing) {
-        const preservePending = editMode !== 'audit' && existing.audit_status === 'pending'
+        preservePending = editMode !== 'audit' && existing.audit_status === 'pending'
           && (await profileValueModel.getByRecordIdAndPending(recordId, 1, connection, orgId, true))
             .some(value => !Object.hasOwn(normalizedValues, value.field_id));
         await profileRecordModel.update(existing.id, {
@@ -407,13 +380,11 @@ router.post('/submitUserHrProfile', async (req, res) => {
         action: 'submitted',
         reviewerPersonId: personId,
         reviewerContextId: req.authContext && req.authContext.contextId,
-        effectiveValues: editMode === 'audit' ? {} : normalizedValues,
-        pendingValues: editMode === 'audit' ? normalizedValues : {},
         organizationId: orgId
       }, connection);
       return { status: 'success', mode: editMode,
         message: editMode === 'audit' ? personnelCopy.profileSubmitted : personnelCopy.profileSaved };
-    });
+    }, { readCommitted: true });
     return result.status === 'forbidden' ? res.status(403).json(result) : res.json(result);
   } catch (e) {
     return sendHrProfileFailure(req, res, e);
@@ -553,11 +524,19 @@ router.post('/saveOrgHrProfileTemplateSettings', async (req, res) => {
 });
 
 // 旧快照写接口已被模板定义接口替代，必须明确退役，禁止返回可误判的业务状态。
-router.post('/saveHrProfileTemplate', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
+router.post('/saveHrProfileTemplate', retiredEndpoint);
+
+router.post('/getOrganizationPeopleOverview', async (req, res) => {
+  try {
+    const reference = req.unifiedAuthorization?.reference;
+    const orgId = await getCurrentOrgId();
+    if (!orgId || req.authContext?.organizationId !== orgId) throw authorizationError('authorization_forbidden');
+    if (!reference && (req.unifiedAuthorization || !(await ensureAdmin(req)))) throw authorizationError('authorization_forbidden');
+    const groups = await require('../models/hrAuthorization').organizationPeopleOverview(reference, orgId);
+    return res.json({ status: 'success', groups });
+  } catch (error) {
+    return sendHrProfileFailure(req, res, error);
+  }
 });
 
 // listHrProfileAdminData
@@ -592,35 +571,34 @@ router.post('/listHrProfileAdminData', async (req, res) => {
     const recordMap = new Map(records.map((r) => [safeString(r.hr_id), r]));
 
     const recordIds = records.map(r => r.id).filter(Boolean);
-    const [allCurrentValues, allPendingValues] = await Promise.all([
-      recordIds.length ? profileValueModel.getByRecordIdsAndPending(recordIds, 0) : [],
-      recordIds.length ? profileValueModel.getByRecordIdsAndPending(recordIds, 1) : []
-    ]);
-
     const currentValuesByRecord = new Map();
-    allCurrentValues.forEach(v => {
-      if (!currentValuesByRecord.has(v.record_id)) currentValuesByRecord.set(v.record_id, {});
-      currentValuesByRecord.get(v.record_id)[v.field_id] = v.field_value;
-    });
     const pendingValuesByRecord = new Map();
-    allPendingValues.forEach(v => {
-      if (!pendingValuesByRecord.has(v.record_id)) pendingValuesByRecord.set(v.record_id, {});
-      pendingValuesByRecord.get(v.record_id)[v.field_id] = v.field_value;
-    });
+    for (const value of await profileValueModel.listDirectoryValues(recordIds)) {
+      const byRecord = Number(value.is_pending) === 1 ? pendingValuesByRecord : currentValuesByRecord;
+      if (!byRecord.has(value.record_id)) byRecord.set(value.record_id, {});
+      byRecord.get(value.record_id)[value.field_id] = value.field_value;
+    }
     // 最后一次提交（时间/提交人/类别）随列表一起返回，导出直接可用。
     const lastSubmissions = await profileReviewEventModel.listLatestSubmissionsByRecordIds(recordIds, orgId);
 
     const fields = template && template.id ? await profileFieldModel.getByTemplateId(template.id) : [];
     const fieldObjs = fields.map((f) => ({
       id: f.id, label: f.label, type: f.type, required: !!f.required,
+      minLength: f.min_length, maxLength: f.max_length,
+      numberRule: f.number_rule, allowDecimal: !!f.allow_decimal,
+      minDigits: f.min_digits, maxDigits: f.max_digits,
+      minValue: f.min_value, maxValue: f.max_value,
+      hint: f.hint || '',
       options: f.options_json ? JSON.parse(f.options_json) : []
     }));
     const activeFieldIds = new Set(fieldObjs.map((field) => field.id));
+    const selectApplicableFields = profileApplicability.prepareFieldSelector(fields);
 
     const summarizeValues = (valsMap) => fieldObjs
       .map((f) => { const v = valsMap[f.id]; return v ? `${f.label}：${v}` : ''; })
       .filter(Boolean).join('；');
 
+    const visibleFieldIds = access ? new Set() : null;
     const rows = [];
     for (const item of hrRows) {
       const record = recordMap.get(item.id);
@@ -635,9 +613,15 @@ router.post('/listHrProfileAdminData', async (req, res) => {
         return result;
       }, {});
       const auditStatus = safeString(record ? record.audit_status || 'none' : 'none') || 'none';
-      const applicable = new Set(profileApplicability.applicableFields(fields,
-        assignmentSummaries.get(safeString(item.id))?.assignments || []).map(field => field.id));
-      const completeness = profileCompleteness(fieldObjs.filter(field => applicable.has(field.id)), currentValues, pendingValues, auditStatus);
+      const assignmentSummary = assignmentSummaries.get(safeString(item.id)) || {
+        count: 0,
+        departments: [],
+        identities: [],
+        workGroups: [],
+        assignmentNatures: [],
+        assignments: []
+      };
+      const completeness = profileCompleteness(selectApplicableFields(assignmentSummary.assignments || []), currentValues, pendingValues, auditStatus);
       const displayStatus = effectiveProfileStatus(auditStatus, completeness);
       const submission = profileSubmissionFields(
         record ? lastSubmissions.get(safeString(record.id)) : null,
@@ -649,15 +633,7 @@ router.post('/listHrProfileAdminData', async (req, res) => {
         userInfoId: '',
         boundOpenid: ''
       };
-      const assignmentSummary = assignmentSummaries.get(safeString(item.id)) || {
-        count: 0,
-        departments: [],
-        identities: [],
-        workGroups: [],
-        assignmentNatures: [],
-        assignments: []
-      };
-      rows.push({
+      const row = {
         id: item.id,
         personId: safeString(item.person_id),
         membershipId: safeString(item.membership_id),
@@ -673,11 +649,12 @@ router.post('/listHrProfileAdminData', async (req, res) => {
         departments: assignmentSummary.departments,
         identities: assignmentSummary.identities,
         workGroups: assignmentSummary.workGroups,
-        department: assignmentSummary.departments.join('、'),
-        identity: assignmentSummary.identities.join('、'),
-        workGroup: assignmentSummary.workGroups.join('、'),
-        currentSummary: summarizeValues(currentValues) || localeCopy.copy_4049b5c6cd,
-        pendingSummary: summarizeValues(pendingValues),
+        // 统一授权由 profileRow 根据各人可见任职和字段生成摘要。
+        department: access ? '' : assignmentSummary.departments.join('、'),
+        identity: access ? '' : assignmentSummary.identities.join('、'),
+        workGroup: access ? '' : assignmentSummary.workGroups.join('、'),
+        currentSummary: access ? '' : summarizeValues(currentValues) || localeCopy.copy_4049b5c6cd,
+        pendingSummary: access ? '' : summarizeValues(pendingValues),
         currentValues,
         pendingValues,
         auditStatus: displayStatus,
@@ -696,26 +673,20 @@ router.post('/listHrProfileAdminData', async (req, res) => {
         userInfoId: binding.userInfoId,
         boundOpenid: binding.boundOpenid ? safeString(binding.boundOpenid).slice(0, 8) + '***' : '',
         wxBindStatus: binding.status
-      });
+      };
+      rows.push(access
+        ? authorization.profileRow(row, access.members.get(row.id), fieldObjs, localeCopy.copy_4049b5c6cd, visibleFieldIds)
+        : row);
     }
-    const visibleFieldIds = access ? new Set([...access.members.values()].flatMap(member => authorization.visibleProfileFields(member, fields).map(field => field.id))) : null;
     return {
       status: 'success',
       template: template ? {
         description: template.description || '',
         editMode: template.edit_mode || 'direct',
         modeText: MODE_TEXT_MAP[template.edit_mode || 'direct'] || MODE_TEXT_MAP.direct,
-        fields: fields.filter(field => !visibleFieldIds || visibleFieldIds.has(field.id)).map((f) => ({
-          id: f.id, label: f.label, type: f.type, required: !!f.required,
-          minLength: f.min_length, maxLength: f.max_length,
-          numberRule: f.number_rule, allowDecimal: !!f.allow_decimal,
-          minDigits: f.min_digits, maxDigits: f.max_digits,
-          minValue: f.min_value, maxValue: f.max_value,
-          hint: f.hint || '',
-          options: f.options_json ? JSON.parse(f.options_json) : []
-        }))
+        fields: visibleFieldIds ? fieldObjs.filter(field => visibleFieldIds.has(field.id)) : fieldObjs
       } : null,
-      rows: access ? rows.map(row => authorization.profileRow(row, access.members.get(row.id), fieldObjs, localeCopy.copy_4049b5c6cd)) : rows,
+      rows,
       capabilities: {
         canManagePeople: access ? [...access.members.values()].some(member => member.writableFields.size > 0) : hasAnyPermission(req.adminPermissions, ['hr.people']),
         canReviewProfiles: access ? [...access.members.values()].some(member => member.reviewFields.size > 0) : hasAnyPermission(req.adminPermissions, ['hr.profile_review']),
@@ -759,7 +730,8 @@ router.post('/reviewHrProfileChange', async (req, res) => {
       }]);
       const record = await profileRecordModel.getByHrId(hrRecord.id, connection, orgId, true);
       if (!record) return { status: 'not_found' };
-      const effectiveVals = await profileValueModel.getByRecordIdAndPending(
+      // 保持先锁生效值、再锁待审值的顺序，避免与资料维护并发时反向加锁。
+      await profileValueModel.getByRecordIdAndPending(
         record.id, 0, connection, orgId, true
       );
       const pendingVals = await profileValueModel.getByRecordIdAndPending(
@@ -772,10 +744,6 @@ router.post('/reviewHrProfileChange', async (req, res) => {
       await authorize(hrRecord.id, 'hr.profileReview.approve', pendingFieldIds.map(id => 'profile:' + id));
       const submittedFields = await profileFieldModel.getByIds(pendingFieldIds, orgId, connection);
       if (submittedFields.length !== pendingFieldIds.length) return { status: 'invalid_operation' };
-      const effectiveSnapshot = {};
-      const pendingSnapshot = {};
-      effectiveVals.forEach((value) => { effectiveSnapshot[value.field_id] = value.field_value; });
-      pendingVals.forEach((value) => { pendingSnapshot[value.field_id] = value.field_value; });
       if (action === 'approve') {
         await profileValueModel.removeByRecordIdAndPendingFields(
           record.id, 0, pendingFieldIds, connection, orgId
@@ -808,12 +776,10 @@ router.post('/reviewHrProfileChange', async (req, res) => {
         reason,
         reviewerPersonId: req.authAccount && req.authAccount.personId,
         reviewerContextId: req.authContext && req.authContext.contextId,
-        effectiveValues: effectiveSnapshot,
-        pendingValues: pendingSnapshot,
         organizationId: orgId
       }, connection);
       return { status: 'success', recordId: record.id };
-    });
+    }, { readCommitted: true });
 
     if (reviewResult.status === 'not_found') {
       return res.json({ status: 'not_found', message: localeCopy.copy_8709282967 });
@@ -862,6 +828,7 @@ router.post('/getHrPersonDetail', async (req, res) => {
     const result = reference
       ? await require('../models/hrAuthorization').readDirectory(reference, { hrId }, access => build(hrId, access))
       : await build(hrId, null);
+    if (result.status === 'success') require('../../utils/operationContext').markReadTarget(result.profile.id);
     return res.json(result);
   } catch (e) {
     return sendHrProfileFailure(req, res, e);
@@ -895,26 +862,23 @@ router.post('/getHrPersonDetail', async (req, res) => {
 
     const record = await profileRecordModel.getByHrId(hrId);
     const activeFieldIds = new Set(templateData ? templateData.fields.map((field) => field.id) : []);
-    let values = {};
-    let pendingValues = {};
+    const values = {};
+    const pendingValues = {};
     let reviewablePending = false;
-    const reviewHistory = record
-      ? await profileReviewEventModel.listByRecordId(record.id, orgId)
-      : [];
-    const submissions = record
-      ? await profileReviewEventModel.getLatestSubmissions(record.id, orgId)
-      : { self: null, admin: null };
+    const showReview = !member || member.fields.has('reviewStatus');
+    const { reviewHistory, submissions } = record && showReview
+      ? await profileReviewEventModel.getReviewHistory(record.id, orgId)
+      : { reviewHistory: [], submissions: null };
     if (record) {
-      const [vals, pvals] = await Promise.all([
-        profileValueModel.getByRecordIdAndPending(record.id, 0, pool, orgId),
-        profileValueModel.getByRecordIdAndPending(record.id, 1, pool, orgId)
-      ]);
-      vals.forEach((value) => {
-        if (activeFieldIds.has(value.field_id)) values[value.field_id] = value.field_value;
-      });
-      pvals.forEach((value) => {
-        if (activeFieldIds.has(value.field_id)) pendingValues[value.field_id] = value.field_value;
-      });
+      const pvals = [];
+      for (const value of await profileValueModel.listDirectoryValues([record.id], orgId)) {
+        const pending = Number(value.is_pending) === 1;
+        // 审核仍核对全部待审字段，包括已停用或当前不可见的字段。
+        if (pending) pvals.push(value);
+        if (!activeFieldIds.has(value.field_id)) continue;
+        const target = pending ? pendingValues : values;
+        target[value.field_id] = value.field_value;
+      }
       reviewablePending = pvals.length > 0 && pvals.every(value => activeFieldIds.has(value.field_id))
         && (!member || member.reviewGrants.some(grant => pvals.every(value => grant.has('profile:' + value.field_id))));
     }
@@ -926,7 +890,6 @@ router.post('/getHrPersonDetail', async (req, res) => {
     );
     const displayStatus = effectiveProfileStatus(auditStatus, completeness);
 
-    const showReview = !member || member.fields.has('reviewStatus');
     return {
       status: 'success',
       profile: member ? authorization.basics(member) : await enrichHrWithOrg(hr),
@@ -1045,7 +1008,8 @@ router.post('/saveHrPersonFull', async (req, res) => {
           await authorize(hrId, 'hr.people.update', []);
           throw authorizationError('authorization_stale_reference');
         }
-        await authorize(hrId, 'hr.people.update', Object.keys(normalizedValues).map(id => 'profile:' + id));
+        const fieldIds = Object.keys(normalizedValues);
+        await authorize(hrId, 'hr.people.update', fieldIds.map(id => 'profile:' + id));
         const existing = await profileRecordModel.getByHrId(hrId, connection, orgId, true);
         const recordId = existing ? existing.id : generateId();
         const currentRows = existing
@@ -1055,21 +1019,17 @@ router.post('/saveHrPersonFull', async (req, res) => {
         const pendingRows = existing
           ? await profileValueModel.getByRecordIdAndPending(existing.id, 1, connection, orgId, true)
           : [];
-        const pendingSnapshot = {};
-        pendingRows.forEach((row) => {
-          if (fieldMap.has(row.field_id)) pendingSnapshot[row.field_id] = row.field_value;
-        });
         const preservePending = Boolean(
           existing
           && safeString(existing.audit_status) === 'pending'
-          && Object.keys(pendingSnapshot).length
+          && pendingRows.some(row => fieldMap.has(row.field_id))
         );
         const nextStatus = preservePending
           ? 'pending'
           : (completeness.isComplete ? 'approved' : 'none');
         if (existing) {
           await profileValueModel.removeByRecordIdAndPendingFields(
-            existing.id, 0, Object.keys(normalizedValues), connection, orgId
+            existing.id, 0, fieldIds, connection, orgId
           );
           await profileRecordModel.update(existing.id, {
             templateSnapshotId: template.id,
@@ -1096,11 +1056,9 @@ router.post('/saveHrPersonFull', async (req, res) => {
           action: 'maintained',
           reviewerPersonId: req.authAccount && req.authAccount.personId,
           reviewerContextId: req.authContext && req.authContext.contextId,
-          effectiveValues,
-          pendingValues: pendingSnapshot,
           organizationId: orgId
         }, connection);
-      });
+      }, { readCommitted: true });
     } else if (reference) {
       await pool.withTransaction(async connection => {
         const authorize = await require('../models/hrAuthorization').prepareWrite(connection, reference, await getCurrentOrgId());

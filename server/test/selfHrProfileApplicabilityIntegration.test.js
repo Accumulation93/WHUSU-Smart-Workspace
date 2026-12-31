@@ -59,11 +59,13 @@ test('本人补充资料合并本组织有效岗位，真实保存回读且保�
     const app = express();
     app.use(express.json());
     let managementPermission = false;
+    const concurrentMembers = new Map();
     let context = { role: 'user', personId: 'person-a', organizationId: 'org-main', contextId: 'context-b',
       membershipId: 'member-a', legacyHrId: 'hr-a', assignmentId: 'job-b' };
     app.use((req, res, next) => {
-      req.authContext = context;
-      req.authAccount = { id: context.personId === 'person-a' ? 'account-a' : 'account-b', personId: context.personId };
+      const member = concurrentMembers.get(req.get('x-fixture'));
+      req.authContext = member?.context || context;
+      req.authAccount = member?.account || { id: context.personId === 'person-a' ? 'account-a' : 'account-b', personId: context.personId };
       if (managementPermission) {
         req.admin = { id: 'admin-fixture' };
         req.adminPermissions = { permissions: { 'hr.profile_templates.select': true, 'hr.people': true } };
@@ -239,6 +241,35 @@ test('本人补充资料合并本组织有效岗位，真实保存回读且保�
     assert.deepEqual((await call('getHrProfileFieldApplicability')).data.fields.find(field => field.id === 'phone').rules, []);
     managementPermission = false;
     assert.deepEqual((await call('getUserHrProfile')).data.template.fields.map(field => field.id), ['phone']);
+
+    // 多人第一次提交、已生效后再次提交都可能写到同一个空的索引间隙。
+    const keys = Array.from({ length: 12 }, (_, i) => 'parallel-' + i);
+    for (const key of keys) {
+      const personId = 'person-' + key;
+      concurrentMembers.set(key, {
+        account: { id: 'account-' + key, personId },
+        context: { ...context, contextId: 'ctx-' + key, personId, membershipId: 'member-' + key, legacyHrId: 'hr-' + key }
+      });
+    }
+    await admin.query('INSERT INTO persons(id,name,student_id,normalized_student_id) VALUES ?',
+      [keys.map(key => ['person-' + key, key, key, key])]);
+    await admin.query('INSERT INTO accounts(id,person_id) VALUES ?', [keys.map(key => ['account-' + key, 'person-' + key])]);
+    await admin.query('INSERT INTO hr_info(id,name,student_id,org_id) VALUES ?',
+      [keys.map(key => ['hr-' + key, key, key, 'org-main'])]);
+    await admin.query('INSERT INTO organization_memberships(id,person_id,org_id,legacy_hr_id) VALUES ?',
+      [keys.map(key => ['member-' + key, 'person-' + key, 'org-main', 'hr-' + key])]);
+    for (const mode of ['direct', 'audit']) {
+      await admin.query("UPDATE org_hr_profile_template_snapshots SET edit_mode=? WHERE id='snapshot'", [mode]);
+      const responses = await Promise.all(keys.map(key => call('submitUserHrProfile',
+        { values: { phone: key + '-' + mode } }, { 'x-fixture': key })));
+      assert(responses.every(response => response.code === 200 && response.data.status === 'success'));
+    }
+    const profiles = await Promise.all(keys.map(key => call('getUserHrProfile', {}, { 'x-fixture': key })));
+    profiles.forEach(({ data }, i) => {
+      assert.equal(data.reviewStatus, 'pending');
+      assert.deepEqual(data.values, { phone: keys[i] + '-direct' });
+      assert.deepEqual(data.pendingValues, { phone: keys[i] + '-audit' });
+    });
   } finally {
     if (listener) await new Promise(resolve => listener.close(resolve));
     if (pool) await pool.end();

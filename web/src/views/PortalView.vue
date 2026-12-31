@@ -7,20 +7,34 @@
       :organization-name="orgName"
       @switch="go({ name: 'workRole' })"
     />
+    <section v-if="overview.visible" class="card">
+      <InsightBoard :title="insightCopy.admin.title" :model="overview.model" @change="management.change">
+        <template #actions>
+          <button v-if="overview.model && !overview.busy" type="button" class="btn-quiet" @click="management.refresh">
+            {{ overview.errors.length ? insightCopy.admin.retry : insightCopy.admin.refresh }}
+          </button>
+        </template>
+        <template #status>
+          <div v-if="overview.busy" class="muted"><AppLoading :text="insightCopy.admin.loading" /></div>
+          <p v-for="error in overview.errors" :key="error" role="alert" class="notice-line">{{ error }}</p>
+        </template>
+      </InsightBoard>
+    </section>
 
     <section class="card stack">
-      <div class="info-head">
-        <span class="section-title">{{ copy.portal.view.todoTitle }}</span>
+      <div class="info-head message-preview-head">
+        <div class="row row-wrap message-preview-with-scope">
+          <span class="section-title">{{ copy.portal.view.todoTitle }}</span>
+          <MetricBoard v-if="messageBoard?.todos" :model="messageBoard.todos" />
+          <span v-if="messageBoard?.todos" class="muted message-preview-scope">{{ messageBoard.scope }}</span>
+        </div>
         <span class="message-head-actions">
-          <span v-if="todoTotal > 0" class="todo-count ui-static-badge">
-            {{ portalCopy.view.todoCount(todoTotal > 99 ? '99+' : todoTotal) }}
-          </span>
           <button v-if="todos.length || todoTotal > 0 || todoPartial" type="button" class="message-text-action" @click="goMessages('todos')">
             {{ copy.portal.view.viewAll }}
           </button>
         </span>
       </div>
-      <div v-if="todoError" class="stack-tight"><p role="alert" class="notice-line">{{ todoError }}</p><button type="button" class="btn-quiet" @click="loadPreview">{{ copy.common.retry }}</button></div>
+      <div v-if="todoError" class="stack-tight"><p role="alert" class="notice-line">{{ todoError }}</p><button type="button" class="btn-quiet" @click="loadTodos">{{ copy.common.retry }}</button></div>
       <div v-if="todosLoading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!todos.length && !todoError" class="notification-empty">
         <span class="notification-empty-text">{{ copy.portal.view.noTodos }}</span>
@@ -37,8 +51,12 @@
     </section>
 
     <section class="card stack">
-      <div class="info-head">
-        <span class="section-title">{{ copy.portal.view.notificationTitle }}</span>
+      <div class="info-head message-preview-head">
+        <div class="row row-wrap" :class="{ 'message-preview-with-scope': messageBoard && !messageBoard.todos }">
+          <span class="section-title">{{ copy.portal.view.notificationTitle }}</span>
+          <MetricBoard v-if="messageBoard?.notifications" :model="messageBoard.notifications" />
+          <span v-if="messageBoard && !messageBoard.todos" class="muted message-preview-scope">{{ messageBoard.scope }}</span>
+        </div>
         <span class="message-head-actions">
           <button
             v-if="unreadCount > 0 && !notificationError"
@@ -49,15 +67,12 @@
           >
             {{ copy.portal.view.markAllRead }}
           </button>
-          <span v-if="unreadCount > 0" class="notification-badge">
-            {{ unreadCount > 99 ? '99+' : unreadCount }}
-          </span>
           <button v-if="canViewNotifications" type="button" class="message-text-action" @click="goMessages('notifications')">
             {{ copy.portal.view.viewAll }}
           </button>
         </span>
       </div>
-      <div v-if="notificationError" class="stack-tight"><p role="alert" class="notice-line">{{ notificationError }}</p><button type="button" class="btn-quiet" @click="loadPreview">{{ copy.common.retry }}</button></div>
+      <div v-if="notificationError" class="stack-tight"><p role="alert" class="notice-line">{{ notificationError }}</p><button type="button" class="btn-quiet" @click="loadNotifications">{{ copy.common.retry }}</button></div>
       <div v-if="notificationsLoading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!notifications.length && !notificationError" class="notification-empty">
         <span class="notification-empty-text">{{ copy.portal.view.noNotifications }}</span>
@@ -203,10 +218,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useMessageRefresh } from '@/runtime/messageRefresh.js';
 import { useRouter } from 'vue-router';
 import MessageRow from '@/components/MessageRow.vue';
+import MetricBoard from '@/components/MetricBoard.vue';
+import { messageCounts, messageOverview, shouldPollPortalMessages } from '@/shared/messageFactsView.js';
 import UiIcon from '@/components/UiIcon.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
+import InsightBoard from '@/components/InsightBoard.vue';
+import insightCopy from '@/locales/zh-CN/shared/workspaceInsights.js';
+import { createManagementInsights } from '@/shared/managementInsights.js';
+import { formatAbsoluteDate } from '@/runtime/dateTime.js';
 import copy from '@/locales/zh-CN/index.js';
-import portalCopy from '@/locales/zh-CN/shared/portal.js';
+import messagesCopy from '@/locales/zh-CN/shared/messages.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { cardsForContext, cardsForRole } from '@/runtime/modules.js';
 import { cardMatches } from '@/shared/authorizationEntryView.js';
@@ -238,12 +259,24 @@ const loadNotice = ref('');
 const todoError = ref('');
 const notificationError = ref('');
 const notificationBusy = ref(false);
-let generation = 0;
+const todoCounts = ref(null);
+const notificationCounts = ref(null);
+const messageBoard = computed(() => messageOverview(
+  todoError.value || todosLoading.value ? null : todoCounts.value,
+  notificationError.value || notificationsLoading.value || notificationBusy.value ? null : notificationCounts.value,
+  messagesCopy
+));
+const reads = { todos: 0, notifications: 0 };
 let disposed = false;
 const appViewMode = ref('grid');
 const appSearchKeyword = ref('');
 
 const portalAccess = ref(null);
+const overview = ref({ visible: false });
+const management = createManagementInsights({
+  read: callApi, dateOf: formatAbsoluteDate, copy: insightCopy,
+  publish: value => { overview.value = value; }
+});
 const portalServicesReady = ref(false);
 const shadowPermissionEntry = ref(false);
 let accessGeneration = 0;
@@ -267,11 +300,14 @@ async function loadPortalAccess() {
     shadowPermissionEntry.value = false;
     if (access?.mode === 'shadow' && session.activeRole === 'admin') {
       const profile = requireSuccess(await callApi('getMyAdminPermissions', {}));
-      if (!disposed && !document.hidden && request === accessGeneration) shadowPermissionEntry.value = profile.canAccessPermissionSystem === true;
-    }
+      if (disposed || document.hidden || request !== accessGeneration) return;
+      shadowPermissionEntry.value = profile.canAccessPermissionSystem === true;
+      management.setScope(access, profile);
+    } else management.setScope(access);
   } catch (error) {
-    if (disposed || document.hidden || request !== accessGeneration
-      || !['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
+    if (disposed || document.hidden || request !== accessGeneration) return;
+    management.clear();
+    if (!['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
     portalAccess.value = null;
     shadowPermissionEntry.value = false;
   } finally {
@@ -314,39 +350,52 @@ function openCard(card) {
   go(card.route);
 }
 
-async function loadPreview() {
-  const request = ++generation;
-  const context = session.context?.contextId;
-  const current = () => !disposed && request === generation && context === session.context?.contextId;
+function beginRead(key) {
+  const request = ++reads[key];
+  const context = session.context;
+  return () => !disposed && !document.hidden && request === reads[key] && context === session.context;
+}
+
+async function loadTodos() {
+  const current = beginRead('todos');
   todosLoading.value = !todos.value.length;
-  notificationsLoading.value = !notifications.value.length;
   if (!todos.value.length) todoError.value = '';
+  try {
+    const result = requireSuccess(await callApi('listTodos', { limit: PORTAL_PREVIEW_LIMIT }));
+    if (!current()) return;
+    todos.value = Array.isArray(result.items) ? result.items : [];
+    todoTotal.value = Number(result.total ?? todos.value.length);
+    todoCounts.value = messageCounts(result, false);
+    todoPartial.value = !!result.partial || !!result.failedOrganizations?.length;
+    todoError.value = todoPartial.value ? copy.portal.partialOrganizationLoading : '';
+  } catch (error) { if (current()) todoError.value = errorText(error, copy.portal.retryLater); }
+  finally { if (current()) todosLoading.value = false; }
+}
+
+async function loadNotifications() {
+  const current = beginRead('notifications');
+  notificationsLoading.value = !notifications.value.length;
   if (!notifications.value.length) notificationError.value = '';
-  await Promise.all([
-    (async () => {
-      try {
-        const result = requireSuccess(await callApi('listTodos', { limit: PORTAL_PREVIEW_LIMIT }));
-        if (!current()) return;
-        todos.value = Array.isArray(result.items) ? result.items : [];
-        todoTotal.value = Number(result.total ?? todos.value.length);
-        todoPartial.value = !!result.partial || !!result.failedOrganizations?.length;
-        todoError.value = todoPartial.value ? copy.portal.partialOrganizationLoading : '';
-      } catch (error) { if (current()) todoError.value = errorText(error, copy.portal.retryLater); }
-      finally { if (current()) todosLoading.value = false; }
-    })(),
-    (async () => {
-      try {
-        const result = requireSuccess(await callApi('listNotifications', { limit: PORTAL_PREVIEW_LIMIT }));
-        if (!current()) return;
-        notifications.value = Array.isArray(result.items) ? result.items : [];
-        unreadCount.value = Number(result.unreadCount || 0);
-        const partial = !!result.partial || !!result.failedOrganizations?.length;
-        canViewNotifications.value = notifications.value.length > 0 || result.total > 0 || partial;
-        notificationError.value = partial ? copy.portal.partialOrganizationLoading : '';
-      } catch (error) { if (current()) notificationError.value = errorText(error, copy.portal.retryLater); }
-      finally { if (current()) notificationsLoading.value = false; }
-    })()
-  ]);
+  try {
+    const result = requireSuccess(await callApi('listNotifications', { limit: PORTAL_PREVIEW_LIMIT }));
+    if (!current()) return;
+    notifications.value = Array.isArray(result.items) ? result.items : [];
+    unreadCount.value = Number(result.unreadCount || 0);
+    notificationCounts.value = messageCounts(result, true);
+    const partial = !!result.partial || !!result.failedOrganizations?.length;
+    canViewNotifications.value = notifications.value.length > 0 || result.total > 0 || partial;
+    notificationError.value = partial ? copy.portal.partialOrganizationLoading : '';
+  } catch (error) { if (current()) notificationError.value = errorText(error, copy.portal.retryLater); }
+  finally { if (current()) notificationsLoading.value = false; }
+}
+
+let portalTick = 0;
+function refreshPortal(periodic = false) {
+  if (document.hidden) return;
+  loadPortalAccess();
+  if (!periodic) portalTick = 0;
+  else if (!shouldPollPortalMessages(++portalTick)) return;
+  return Promise.all([loadTodos(), loadNotifications()]);
 }
 
 async function openMessage(item) {
@@ -357,32 +406,28 @@ async function openMessage(item) {
   }
 }
 
-async function markAllRead() {
-  if (notificationBusy.value) return;
+async function updateNotifications(write) {
+  if (notificationBusy.value || document.hidden) return;
   notificationBusy.value = true;
-  const context = session.context?.contextId;
+  loadNotice.value = '';
+  const context = session.context;
+  const current = () => !disposed && context === session.context;
   try {
-    const result = requireSuccess(await callApi('markAllNotificationsRead', {}));
-    if (disposed || context !== session.context?.contextId) return;
-    await loadPreview();
+    const result = requireSuccess(await write());
+    if (!current()) return;
     if (result.partial) loadNotice.value = copy.messages.partialBulkAction;
+    if (!document.hidden) await loadNotifications();
   } catch (error) {
-    loadNotice.value = errorText(error, copy.messages.messages.notificationReadFailed);
-  } finally { notificationBusy.value = false; }
+    if (current()) loadNotice.value = errorText(error, copy.messages.messages.notificationReadFailed);
+  } finally { if (current()) notificationBusy.value = false; }
 }
 
-async function removeNotification(item) {
-  // 小程序门户的删除通知是滑动即删、不再弹确认层，网页端保持同一交互语言。
-  if (notificationBusy.value) return;
-  notificationBusy.value = true;
-  const context = session.context?.contextId;
-  try {
-    requireSuccess(await callApi('deleteNotification', { id: item.id, organizationId: item.organizationId }));
-    if (disposed || context !== session.context?.contextId) return;
-    await loadPreview();
-  } catch (error) {
-    loadNotice.value = errorText(error, copy.messages.messages.notificationReadFailed);
-  } finally { notificationBusy.value = false; }
+function markAllRead() {
+  return updateNotifications(() => callApi('markAllNotificationsRead', {}));
+}
+
+function removeNotification(item) {
+  return updateNotifications(() => callApi('deleteNotification', { id: item.id, organizationId: item.organizationId }));
 }
 
 async function onLogout() {
@@ -398,20 +443,37 @@ async function onLogout() {
   router.replace({ name: 'login' });
 }
 
-onMounted(() => { loadPreview(); loadPortalAccess(); });
-useMessageRefresh(() => { loadPortalAccess(); return notificationBusy.value ? undefined : loadPreview(); }, () => { generation++; accessGeneration++; });
-watch(() => [session.user?.id, session.context?.organizationId, session.context?.contextId], () => {
+onMounted(refreshPortal);
+useMessageRefresh(refreshPortal, () => {
+  reads.todos++;
+  reads.notifications++;
+  accessGeneration++;
+  management.clear();
+}, () => refreshPortal(true));
+watch(() => [session.user?.id, session.context?.organizationId, session.context?.contextId, session.activeRole], () => {
+  management.clear();
   portalServicesReady.value = false;
   portalAccess.value = null;
   shadowPermissionEntry.value = false;
   todos.value = []; notifications.value = []; todoTotal.value = 0; unreadCount.value = 0;
+  todoCounts.value = null; notificationCounts.value = null;
   todoPartial.value = false; canViewNotifications.value = false;
-  loadPreview(); loadPortalAccess();
+  notificationBusy.value = false; loadNotice.value = '';
+  refreshPortal();
 });
-onBeforeUnmount(() => { disposed = true; generation++; accessGeneration++; portalAccess.value = null; });
+onBeforeUnmount(() => { disposed = true; portalAccess.value = null; management.clear(); });
 </script>
 
 <style scoped>
+.message-preview-head { margin-bottom: 0; }
+.message-preview-head > .message-head-actions { margin-left: auto; }
+.message-preview-with-scope { flex: 1; min-width: 0; }
+.message-preview-scope { font-size: var(--ui-type-meta); }
+.message-preview-scroll :deep(.portal-organization-meta) {
+  justify-self: start;
+  max-width: max-content;
+}
+.message-preview-scroll :deep(.portal-organization-name) { overflow-wrap: anywhere; }
 /* 列表视图里的「制作中」气泡按内容收缩，不像宫格那样固定在右上角。 */
 .app-grid-badge-inline {
   position: static;
@@ -446,9 +508,6 @@ onBeforeUnmount(() => { disposed = true; generation++; accessGeneration++; porta
   .portal-notice :deep(.message-open) {
     grid-column: 2 / -1;
     justify-self: start;
-  }
-  .portal-notice :deep(.portal-organization-meta) {
-    max-width: max-content;
   }
 }
 </style>

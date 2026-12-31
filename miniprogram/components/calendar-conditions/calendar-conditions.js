@@ -107,6 +107,7 @@ function stalePicker(data, event) {
 }
 
 Component({
+  behaviors: [require('../../utils/operationEvents').use('add editSource expand finishSource openGroups openPicker remove same toggle typeChange')],
   options:{styleIsolation:'apply-shared'},
   properties:{value:{type:Array,value:[]},metadata:{type:Object,value:{}},audience:Boolean,participants:Boolean,disabled:Boolean,allowEmpty:Boolean,embedded:Boolean},
   data:{copy,relations,rows:[],types:[],activeIndex:-1,pickerVisible:false,people:[],selected:[],

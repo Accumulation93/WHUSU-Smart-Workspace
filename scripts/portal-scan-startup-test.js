@@ -42,6 +42,7 @@ function createPage(options) {
     setInterval,
     clearInterval,
     require: (name) => {
+      if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (name.endsWith('/appToast')) return { showModal: value => calls.modal.push(value), showToast() {} };
       if (name.indexOf('/locales/') >= 0) return localRequire(name);
       if (name.endsWith('/utils/trustedNavigation')) {

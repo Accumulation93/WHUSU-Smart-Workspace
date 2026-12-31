@@ -5,7 +5,8 @@ const test = require('node:test');
 process.env.DB_USER ||= 'test-only';
 process.env.DB_PASSWORD ||= 'test-only';
 const { createScoreSum, weightedScore } = require('../src/modules/scoring/utils/scoreArithmetic');
-const { applyCalcMethod, calculateTemplateAnswer, computeValidScoreMap } = require('../src/modules/scoring/utils/scoreCalc');
+const { groupStoredAnswers, indexQuotaAnswers } = require('../src/modules/scoring/utils/storedAnswers');
+const { applyCalcMethod, calculateTemplateAnswer, computeValidScoreMap, validateCalculationAnswers } = require('../src/modules/scoring/utils/scoreCalc');
 const { canonicalizeCalculationSnapshot } = require('../src/modules/scoring/utils/calculationSnapshotSchema');
 
 test('正负边界按十进制舍入，略低于半分界时不能用浮点补偿强行进位', () => {
@@ -99,4 +100,34 @@ test('快照、当前模板权重、明细与总分采用同一舍入规则，�
   assert.equal(group.contributionScore, 28.163);
   assert.equal(result.finalScoreMap.get('target').finalScore, 86.313);
   assert.equal(result.finalScoreMap.get('other-target').finalScore, 28.163);
+});
+
+test('历史题号按答卷归一，不能为另一份答卷补题或覆盖重复题号', () => {
+  const template = { questions: [
+    { globalQuestionIndex: 1, allowUnknown: true, weight: 2, minValue: 0, maxValue: 10 },
+    { globalQuestionIndex: 2, allowUnknown: false, weight: 0.5, minValue: 0, maxValue: 10 }
+  ] };
+  const answer = (record_id, question_index, score, is_unknown = 0) => ({ record_id, question_index, score, is_unknown });
+  const grouped = groupStoredAnswers([
+    answer('old', 1, '8.00'), answer('current', 1, 0, 1),
+    answer('old', 0, 0, 1), answer('current', 2, 8)
+  ]);
+  const verify = rows => validateCalculationAnswers({ templates: [template] }, rows, 2);
+  for (const source of grouped.values()) {
+    const checked = verify(source);
+    assert.equal(checked.ok, true);
+    const stats = calculateTemplateAnswer(template, checked.answerMap, 7);
+    assert.deepEqual(stats, { score: 4, unknownCount: 1, unknownEligibleCount: 1, unknownPercent: 100 });
+    assert.deepEqual(calculateTemplateAnswer(template, indexQuotaAnswers(source), 7, true), { ...stats, score: null });
+    assert.deepEqual(verify(indexQuotaAnswers(source)).answerMap, checked.answerMap);
+  }
+  const old = grouped.get('old');
+  assert.deepEqual(old.map(row => row.questionIndex), [1, 0]);
+  assert.equal(verify([old[0], old[1], old[0]]).reason, 'answer_count_mismatch');
+  assert.equal(verify([old[1]]).reason, 'answer_count_mismatch');
+  assert.equal(verify([old[1], { ...old[0], questionIndex: 2 }]).reason, 'answer_snapshot_mismatch');
+  for (const score of [null, '', undefined, NaN, -1, 11]) {
+    assert.equal(verify([old[1], { ...old[0], score }]).reason, 'answer_snapshot_mismatch');
+  }
+  assert.equal(verify([old[1], { ...old[0], isUnknown: true }]).reason, 'answer_snapshot_mismatch');
 });

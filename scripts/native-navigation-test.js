@@ -3,6 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const { readMarkup } = require('./lib/miniprogramSource');
 
+const { behaviorLifecycle, hasRegisteredLifecycle } = require('./lib/registeredPageBehavior');
+
 const root = path.resolve(__dirname, '..');
 const miniRoot = path.join(root, 'miniprogram');
 const app = JSON.parse(fs.readFileSync(path.join(miniRoot, 'app.json'), 'utf8'));
@@ -61,10 +63,11 @@ routes.forEach((route) => {
     || /embedded\s*\?\s*''\s*:\s*'min-height: calc\(100vh - '\s*\+\s*navTopPx\s*\+\s*'px\)'/.test(wxml),
   `${route} 最外层容器必须按顶栏高度补偿 100vh，避免底部多出空白`);
 
-  const delegated = pageScript.match(/const\s+(\w+Behavior)\s*=\s*require\(['"]([^'"]+)['"]\)/);
-  if (delegated && pageScript.includes('behaviors: [' + delegated[1] + ']')) {
+  const delegated = behaviorLifecycle.get(route);
+  if (delegated) {
+    assert(hasRegisteredLifecycle(route, pageScript, delegated), route + ' 必须挂载实际提供顶栏的 Behavior');
     assert(/onResize\(\)\s*\{\s*this\.applyNavigationBarMetrics\(\)/.test(pageScript), route + '须将窗口变化转交真实Behavior');
-    pageScript += '\n' + fs.readFileSync(path.resolve(miniRoot, path.dirname(route), delegated[2] + '.js'), 'utf8');
+    pageScript += '\n' + fs.readFileSync(path.resolve(miniRoot, delegated.source + '.js'), 'utf8');
   }
   assert.ok(/utils\/navigationBarMetrics/.test(pageScript), `${route} 必须从 navigationBarMetrics 取顶栏高度`);
   assert.ok(/navTopPx\s*:/.test(pageScript), `${route} 必须在 data 里维护 navTopPx`);

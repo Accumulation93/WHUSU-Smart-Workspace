@@ -3,7 +3,6 @@ const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior');
 // Behavior: settings tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
-const utils = require('./adminUtils');
 const orgSession = require('../../../../../utils/orgSession');
 const dateTime = require('../../../../../utils/dateTime');
 const { createResultError, getErrorText } = require('../../../../../utils/api');
@@ -13,6 +12,7 @@ function canRenameOrganization(page, id) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!applySystemDefaultOrganization loadOrganizations loadSystemConfig onOrgFieldInput resolveCurrentOrganizationName')],
   data: { settingsCopy: localeCopy },
   methods: {
     applySystemDefaultOrganization(organizationId, organizationName) {

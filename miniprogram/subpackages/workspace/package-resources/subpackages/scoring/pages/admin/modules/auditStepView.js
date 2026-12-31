@@ -1,61 +1,123 @@
 'use strict';
-function presentAuditSubmitter(_0,_1,_2){
-const _3=_1||[];
-const _4=_3.find(_5=>_5.eventType==='submit')||{};
-const _6=_3.some(_5=>_5.eventType==='resubmit');
-const[eventName,submissionName]=[_4.operatorName,_0.submitterName]
-.map(_7=>typeof _7==='string'&&_7.trim()!==_2?_7.trim():'');
-const _8=eventName&&_4.operatorPersonId;
-const _9=_0.submittedPersonId||'';
+
+
+function auditUploadReady(e){
+return!!e&&e.status==='success'
+&&[e.fileId,e.fileToken].every(k=>typeof k==='string'&&k.trim());
+}
+
+
+function classifyAuditCreateResult(e){
+const v=Number(e&&e.statusCode);
+if(!e||e.timedOut||v===408||v>=500)return'unknown';
+if(e.status==='success'){
+return!(v>=400)&&typeof e.id==='string'&&e.id.trim()?'created':'unknown';
+}
+const K=[
+'invalid_params','invalid_request','not_found','payload_too_large','rate_limited',
+'forbidden','permission_denied','wrong_context','context_forbidden','assignment_required',
+'assignment_mismatch','wrong_assignment','org_context_mismatch','org_context_required',
+'org_access_denied','invalid_role','client_upgrade_required','unauthorized','need_login',
+'auth_failed','session_expired'
+];
+return K.includes(e.status)?'rejected':'unknown';
+}
+
+function presentAuditSubmitter(submission,q,L){
+const C=q||[];
+const w=C.find(f=>f.eventType==='submit')||{};
+const M=C.some(f=>f.eventType==='resubmit');
+const[eventName,submissionName]=[w.operatorName,submission.submitterName]
+.map(k=>typeof k==='string'&&k.trim()!==L?k.trim():'');
+const x=eventName&&w.operatorPersonId;
+const D=submission.submittedPersonId||'';
 return{
 name:eventName||submissionName,
-hrId:_8&&_8!==_9?'':_0.submittedBy||'',
-personId:_8||_9,
-snapshot:_4.operatorContextSnapshot||(!_6&&_0.submittedContextSnapshot)||null
+hrId:x&&x!==D?'':submission.submittedBy||'',
+personId:x||D,
+snapshot:w.operatorContextSnapshot||(!M&&submission.submittedContextSnapshot)||null
 };
 }
 
 
-function presentAuditStep(_0,_a,_1,_b){
-const round=Number(_a.round||1);
-const _c=['withdrawn','rejected','approved'].includes(_0.status);
+function presentAuditStep(submission,c,q,N){
+const round=Number(c.round||1);
+const s=['withdrawn','rejected','approved'].includes(submission.status);
 let state='future';
-if(_a.status==='approved')state='approved';
-else if(_a.status==='rejected')state='rejected';
-else if(_a.status==='superseded'||_c)state='stopped';
-else if(_0.status==='in_progress'&&round===Number(_b||round)
-&&_a.status==='pending'&&Number(_a.sortOrder)===Number(_0.currentStepIndex))state='active';
-const _d=state==='approved'?'approve':state==='rejected'?'reject':'';
-const _5=_d&&(_1||[]).find(_e=>_e.eventType===_d
-&&Number(_e.round||1)===round
-&&(_e.stepId?_e.stepId===_a.id:Number(_e.stepIndex)===Number(_a.sortOrder)));
-const _f=_5&&_5.operatorContextSnapshot||_a.processedContextSnapshot;
-let _g=_f;
-if(typeof _g==='string'){try{_g=JSON.parse(_g);}catch(_){_g=null;}}
-const _h=_5&&_5.operatorName||_g&&_g.name||'';
-return{state,actorName:_h,hasActor:Boolean(_h),snapshot:_g||null,
-directApproval:!!_g&&_g.directApproval===true,bypassed:!!_g&&_g.bypassedStep===true};
+if(c.status==='approved')state='approved';
+else if(c.status==='rejected')state='rejected';
+else if(c.status==='superseded'||s)state='stopped';
+else if(submission.status==='in_progress'&&round===Number(N||round)
+&&c.status==='pending'&&Number(c.sortOrder)===Number(submission.currentStepIndex))state='active';
+const E=state==='approved'?'approve':state==='rejected'?'reject':'';
+const f=E&&(q||[]).find(d=>d.eventType===E
+&&Number(d.round||1)===round
+&&(d.stepId?d.stepId===c.id:Number(d.stepIndex)===Number(c.sortOrder)));
+const O=f&&f.operatorContextSnapshot||c.processedContextSnapshot;
+let h=O;
+if(typeof h==='string'){try{h=JSON.parse(h);}catch(_){h=null;}}
+const n=f&&f.operatorName||h&&h.name||'';
+return{state,actorName:n,hasActor:Boolean(n),snapshot:h||null,
+directApproval:!!h&&h.directApproval===true,bypassed:!!h&&h.bypassedStep===true};
 }
-function signingStepCurrent(_i,_j){
-if(!_i|| !_j|| !_i.submission||_i.submission.status!=='in_progress')return false;
-const _k=_j.directApproval===true;
-const _l=_k?_i.canDirectApprove===true
-&&(_i.directApprovalSteps||[]).some(_e=>_e.stepId===_j.stepId&&_e.actionType!=='pass')
-:_i.canApproveCurrentStep===true;
-if(!_l)return false;
-const _m=Array.isArray(_i.steps)?_i.steps:[];
-const round=Math.max(1,..._m.map(_a=>Number(_a.round||1)));
-const _a=_m.find(_e=>_e.id===_j.stepId);
-const file=(_i.files||[]).find(_e=>_e.id===_j.file.id);
-return!!_a&&_a.status==='pending'&&Number(_a.round||1)===round
-&&Number(_a.round||1)===Number(_j.round||1)
-&&(_k||Number(_a.sortOrder)===Number(_i.submission.currentStepIndex))
-&& !!file&&file.fileHash===_j.file.fileHash;
+function signingStepCurrent(g,l){
+if(!g|| !l|| !g.submission||g.submission.status!=='in_progress')return false;
+const F=l.directApproval===true;
+const P=F?g.canDirectApprove===true
+&&(g.directApprovalSteps||[]).some(d=>d.stepId===l.stepId&&d.actionType!=='pass')
+:g.canApproveCurrentStep===true;
+if(!P)return false;
+const steps=Array.isArray(g.steps)?g.steps:[];
+const round=Math.max(1,...steps.map(c=>Number(c.round||1)));
+const c=steps.find(d=>d.id===l.stepId);
+const file=(g.files||[]).find(d=>d.id===l.file.id);
+return!!c&&c.status==='pending'&&Number(c.round||1)===round
+&&Number(c.round||1)===Number(l.round||1)
+&&(F||Number(c.sortOrder)===Number(g.submission.currentStepIndex))
+&& !!file&&file.fileHash===l.file.fileHash;
 }
-function materialsOfAuditDraft(_n){
-if(!_n)return[];
-return _n.materials.concat(...Object.values(_n.files).map(file=>file.exports||[]))
-.sort((_o,_p)=>(_o.layerOrder||0)-(_p.layerOrder||0));
+
+function reviewRejectedDecision(g,i){
+const{submission,steps,files,canApproveCurrentStep}=g;
+const o=i.step;
+if(!o|| !o.id|| !submission||submission.id!==i.submissionId
+|| !Array.isArray(steps)|| !Array.isArray(files)||typeof canApproveCurrentStep!=='boolean'
+|| !['in_progress','withdrawn','approved','rejected'].includes(submission.status))return'incomplete';
+const G=steps.filter(c=>c.id===o.id);
+const c=G[0];
+const round=Number(o.round||1);
+if(G.length!==1||Number(c.round||1)!==round||c.sortOrder!==o.sortOrder)return'incomplete';
+const t=steps.reduce((max,d)=>Math.max(max,Number(d.round||1)),1);
+if(submission.status==='in_progress'){
+const m=steps.filter(d=>Number(d.round||1)===t&&d.sortOrder===submission.currentStepIndex);
+if(m.length!==1|| !m[0].id||m[0].status!=='pending')return'incomplete';
+}
+if(t!==round||submission.status==='withdrawn'||c.status==='superseded')return'changed';
+if(c.status==='approved'||c.status==='rejected'){
+return presentAuditStep(submission,c,[],t).bypassed
+||presentAuditStep(submission,c,g.events,t).bypassed?'changed':'handled';
+}
+if(submission.status!=='in_progress'||submission.currentStepIndex!==c.sortOrder
+||c.status!=='pending')return'incomplete';
+if(!canApproveCurrentStep)return'denied';
+if(!c.actionType||c.actionType!==o.actionType||files.some(file=> !file.id|| !file.fileHash))return'incomplete';
+return i.files.length===files.length&&files.every((file,u)=>
+file.id===i.files[u].id&&file.fileHash===i.files[u].fileHash)?'editable':'replaced';
+}
+
+
+function reviewedStepTitle(i,m,H){
+if(!i|| !m||i.id===m.id)return'';
+const n=(i.stepName||'').trim();
+if(n&&n!==(m.stepName||'').trim())return n;
+const y=Number(i.sortOrder);
+return Number.isInteger(y)&&y>0?H.stepNumber(y):H.copy_265568fe85;
+}
+
+function materialsOfAuditDraft(z){
+if(!z)return[];
+return z.materials.concat(...Object.values(z.files).map(file=>file.exports||[]))
+.sort((Q,R)=>(Q.layerOrder||0)-(R.layerOrder||0));
 }
 function auditMaterialInput(material){
 return{fileId:material.fileId,signatureType:material.signatureType,
@@ -64,56 +126,56 @@ rotation:material.rotation||0,page:material.page||1,
 ...(material.widthRatio==null?{}:{widthRatio:material.widthRatio}),
 ...(material.signatureType==='stamp'?{stampId:material.stampId}:{imageData:material.imageData})};
 }
-function directAuditStampChoices(_q,_r){
-return(_q||[]).filter(_s=> !_r||_s.assignmentId===_r)
-.flatMap(_s=>(_s.stamps||[]).map(_t=>({..._t,assignmentId:_s.assignmentId,
-selectionId:_s.assignmentId+'|'+_t.id,assignmentLabel:_s.label})));
+function directAuditStampChoices(S,I){
+return(S||[]).filter(p=> !I||p.assignmentId===I)
+.flatMap(p=>(p.stamps||[]).map(J=>({...J,assignmentId:p.assignmentId,
+selectionId:p.assignmentId+'|'+J.id,assignmentLabel:p.label})));
 }
-function missingAuditMaterial(_u,_v,_w){
-if(_u==='pass')return'';
-if(!_v.length)return _u;
-const _x=new Map();
-for(const material of _w){
-const _y=_x.get(material.fileId)||{signature:false,stamp:false};
-if(material.signatureType==='signature')_y.signature=true;
-if(material.signatureType==='stamp')_y.stamp=true;
-_x.set(material.fileId,_y);
+function missingAuditMaterial(j,files,T){
+if(j==='pass')return'';
+if(!files.length)return j;
+const A=new Map();
+for(const material of T){
+const B=A.get(material.fileId)||{signature:false,stamp:false};
+if(material.signatureType==='signature')B.signature=true;
+if(material.signatureType==='stamp')B.stamp=true;
+A.set(material.fileId,B);
 }
-for(const file of _v){
-const{signature:signatures,stamp:stamps}=_x.get(file.id)||{};
-if(_u==='either'&& !signatures&& !stamps)return'either';
-if(_u==='both'&& !signatures&& !stamps)return'both';
-if((_u==='sign'||_u==='both')&& !signatures)return'sign';
-if((_u==='stamp'||_u==='estamp'||_u==='both')&& !stamps)return'stamp';
+for(const file of files){
+const{signature:signatures,stamp:stamps}=A.get(file.id)||{};
+if(j==='either'&& !signatures&& !stamps)return'either';
+if(j==='both'&& !signatures&& !stamps)return'both';
+if((j==='sign'||j==='both')&& !signatures)return'sign';
+if((j==='stamp'||j==='estamp'||j==='both')&& !stamps)return'stamp';
 }
 return'';
 }
-function isRevisionDraft(_a){
-return(_a.round===0||_a.round==='0')&&_a.status==='draft';
+function isRevisionDraft(c){
+return(c.round===0||c.round==='0')&&c.status==='draft';
 }
 
-function groupAuditRounds(_0,_m,_1){
-const _z=new Map();
-function group(_7){
-const round=Math.max(1,Number(_7)||1);
-if(!_z.has(round))_z.set(round,{round,steps:[],events:[]});
-return _z.get(round);
+function groupAuditRounds(submission,steps,q){
+const r=new Map();
+function group(k){
+const round=Math.max(1,Number(k)||1);
+if(!r.has(round))r.set(round,{round,steps:[],events:[]});
+return r.get(round);
 }
-(_m||[]).forEach(_a=>{
-if(!isRevisionDraft(_a))group(_a.round).steps.push(_a);
+(steps||[]).forEach(c=>{
+if(!isRevisionDraft(c))group(c.round).steps.push(c);
 });
-(_1||[]).forEach(_5=>group(_5.round).events.push(_5));
-if(!_z.size)return[];
-const _10=Array.from(_z.values()).sort((a,b)=>a.round-b.round);
-_10.forEach((_e,_11)=>{
-_e.current=_11===_10.length-1;
-const _c=_e.events.filter(_5=>['withdraw','reject'].includes(_5.eventType)).slice(-1)[0];
-_e.status=_e.current?_0.status:_c?(_c.eventType==='withdraw'?'withdrawn':'rejected')
-:_e.steps.some(_a=>_a.status==='rejected')?'rejected'
-:_e.steps.length&&_e.steps.every(_a=>_a.status==='approved')?'approved':'stopped';
-_e.expanded=_e.current|| !['withdrawn','rejected','stopped'].includes(_e.status);
+(q||[]).forEach(f=>group(f.round).events.push(f));
+if(!r.size)return[];
+const e=Array.from(r.values()).sort((a,b)=>a.round-b.round);
+e.forEach((d,u)=>{
+d.current=u===e.length-1;
+const s=d.events.filter(f=>['withdraw','reject'].includes(f.eventType)).slice(-1)[0];
+d.status=d.current?submission.status:s?(s.eventType==='withdraw'?'withdrawn':'rejected')
+:d.steps.some(c=>c.status==='rejected')?'rejected'
+:d.steps.length&&d.steps.every(c=>c.status==='approved')?'approved':'stopped';
+d.expanded=d.current|| !['withdrawn','rejected','stopped'].includes(d.status);
 });
-return _10;
+return e;
 }
-module.exports={presentAuditSubmitter,presentAuditStep,signingStepCurrent,groupAuditRounds,isRevisionDraft,
+module.exports={auditUploadReady,classifyAuditCreateResult,presentAuditSubmitter,presentAuditStep,signingStepCurrent,reviewRejectedDecision,reviewedStepTitle,groupAuditRounds,isRevisionDraft,
 materialsOfAuditDraft,auditMaterialInput,directAuditStampChoices,missingAuditMaterial};

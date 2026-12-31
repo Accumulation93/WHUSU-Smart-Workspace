@@ -49,12 +49,20 @@ pool.on('error', (err) => {
  * Auto-commits on success, rolls back on error, releases connection on finish.
  *
  * @param {Function} callback - async function(connection) => result
+ * @param {{readCommitted?: boolean}} [options] - 仅对本次事务使用读已提交。
  * @returns {Promise<any>} - the callback's return value
  */
-async function withTransaction(callback) {
+async function withTransaction(callback, { readCommitted = false } = {}) {
   const conn = await pool.getConnection();
   try {
+    // 不改连接的会话默认值。下一笔事务未能启动时销毁连接，避免遗留一次性设置。
+    if (readCommitted) await conn.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await conn.beginTransaction();
+  } catch (err) {
+    conn.destroy();
+    throw err;
+  }
+  try {
     const result = await callback(conn);
     await conn.commit();
     return result;

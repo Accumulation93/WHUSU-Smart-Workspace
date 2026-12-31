@@ -6,6 +6,16 @@
 </ui-navbar>
 <view class="page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{copy.appName}}" page-name="{{copy.pageName}}" tone="{{isAdminRole ? 'admin' : 'blue'}}"></workspace-hero>
+  <view class="portal-overview" wx:if="{{hasUser && overview.visible && portalAuthState !== 'unavailable'}}">
+    <insight-board class="insight-host" title="{{overviewCopy.title}}" model="{{overview.model}}" bindchange="onOverviewChange">
+      <view wx:if="{{overview.model && !overview.busy}}" slot="refresh" class="overview-refresh ui-action-compact ui-motion-chip"
+        aria-role="button" catchtap="refreshOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{overview.errors.length ? overviewCopy.retry : overviewCopy.refresh}}</view>
+      <view slot="status" wx:if="{{overview.busy || overview.errors.length}}">
+        <view wx:if="{{overview.busy}}"><app-loading text="{{overviewCopy.loading}}" /></view>
+        <view wx:for="{{overview.errors}}" wx:key="*this">{{item}}</view>
+      </view>
+    </insight-board>
+  </view>
 
   <view class="portal-auth-hint portal-auth-hint-action" wx:if="{{portalAuthState === 'unavailable'}}">
     <ui-icon name="shield" tone="primary" sizeRole="context-leading" ariaLabel="{{copy.authUnavailable}}" />
@@ -23,10 +33,13 @@
   </view>
 
   <view class="card" wx:if="{{hasUser}}">
-    <view class="info-head">
-      <view class="section-title">{{copy.todoTitle}}</view>
+    <view class="info-head message-preview-head">
+      <view class="message-preview-title message-preview-with-scope">
+        <view class="section-title">{{copy.todoTitle}}</view>
+        <metric-board wx:if="{{messageBoard.todos}}" model="{{messageBoard.todos}}" bindchoose="openMessageBoardItem" />
+        <text wx:if="{{messageBoard.todos}}" class="message-preview-scope">{{messageBoard.scope}}</text>
+      </view>
       <view class="message-head-actions">
-        <view class="todo-count ui-static-badge" wx:if="{{todoCount > 0}}">{{todoCountText}}</view>
         <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{todos.length || todoCount || todoPartial}}" data-tab="todos" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
       </view>
     </view>
@@ -72,11 +85,14 @@
   </view>
 
   <view class="card" wx:if="{{hasUser}}">
-    <view class="info-head">
-      <view class="section-title">{{copy.notificationTitle}}</view>
+    <view class="info-head message-preview-head">
+      <view class="message-preview-title {{messageBoard && !messageBoard.todos ? 'message-preview-with-scope' : ''}}">
+        <view class="section-title">{{copy.notificationTitle}}</view>
+        <metric-board wx:if="{{messageBoard.notifications}}" model="{{messageBoard.notifications}}" bindchoose="openMessageBoardItem" />
+        <text wx:if="{{messageBoard && !messageBoard.todos}}" class="message-preview-scope">{{messageBoard.scope}}</text>
+      </view>
       <view class="message-head-actions">
         <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{notificationCount > 0 && !notificationLoading && !notificationError && !notificationPartial}}" aria-disabled="{{notificationRefreshing || notificationLoadingMore}}" bindtap="markAllNotificationsRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
-        <view class="notification-badge ui-static-badge ui-static-badge--danger" wx:if="{{notificationCount > 0 && !notificationError && !notificationPartial}}">{{notificationCount > 99 ? '99+' : notificationCount}}</view>
         <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{notifications.length || notificationCount || notificationPartial}}" data-tab="notifications" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
       </view>
     </view>

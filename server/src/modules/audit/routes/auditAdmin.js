@@ -1,6 +1,6 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/audit/routes/auditAdmin');
 const governanceCopy = require('../../../locales/zh-CN/adminGovernance');
-const retiredCopy = require('../../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../../middleware/retiredEndpoint');
 const express = require('express');
 const router = express.Router();
 const { safeString, generateId } = require('../../../utils/helpers');
@@ -27,6 +27,7 @@ const {
   validateConditionShape,
   validateStepShape,
 } = require('../services/auditWorkflowPolicy');
+const { collectDisplayReferences } = require('../utils/auditConditionFacts');
 const dictionaryUsage = require('../../../core/services/dictionaryUsage');
 const { inspectAuditImageData } = require('../utils/auditImageData');
 const managementAuthorization = require('../models/auditManagementAuthorization');
@@ -90,10 +91,10 @@ router.post('/listAuditFlowTemplates', async (req, res) => {
     const result = await pool.withTransaction(async connection => {
     const activeSession = await managementAuthorization.session(connection, orgId, reference);
     const templates = await managementAuthorization.templates(connection, orgId, activeSession);
-    // Load steps for each template
+    const stepsByTemplate = await flowTemplateStepModel.getGroupedByTemplateIds(templates.map(t => t.id), connection);
     const result = [];
     for (const t of templates) {
-      const steps = await flowTemplateStepModel.getByTemplateId(t.id, connection);
+      const steps = stepsByTemplate.get(t.id);
       // Parse starter conditions JSON
       let starterConditions = [];
       if (t.starter_conditions_json) {
@@ -665,12 +666,7 @@ router.post('/saveStampAssignments', async (req, res) => {
 });
 
 // listIdentityStamps — Get stamps available for an identity
-router.post('/listIdentityStamps', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/listIdentityStamps', retiredEndpoint);
 
 // ═══════════════════════════════════════════════════
 // Verification Permissions
@@ -803,23 +799,16 @@ router.post('/listAllAuditSubmissions', async (req, res) => {
 });
 
 /**
- * Build human-readable display strings from step conditions JSON.
+ * Build human-readable display strings from step conditions.
  * Resolves all IDs to names using provided lookup maps.
- * @param {string|null} conditionsJson - Raw step_conditions_json
+ * @param {Array} conditions
  * @param {object} maps - { hrMap, identityMap, deptMap, wgMap }
  * @returns {object} { displayParts, approverDesc }
  */
-function buildStepConditionsDisplay(conditionsJson, maps) {
+function buildStepConditionsDisplay(conditions, maps) {
   const { hrMap, identityMap, deptMap, wgMap } = maps;
   let displayParts = [];
   let approverDesc = '';
-
-  if (!conditionsJson) return { displayParts, approverDesc };
-
-  let conditions;
-  try {
-    conditions = typeof conditionsJson === 'string' ? JSON.parse(conditionsJson) : conditionsJson;
-  } catch (_) { return { displayParts, approverDesc }; }
 
   if (!Array.isArray(conditions) || !conditions.length) return { displayParts, approverDesc };
 
@@ -886,47 +875,20 @@ router.post('/getAuditProgress', async (req, res) => {
     }
 
     const steps = await submissionStepModel.getBySubmissionId(submissionId, connection);
-    const files = await submissionFileModel.getBySubmissionId(submissionId, connection);
+    const files = await submissionFileModel.getCurrentMetadataBySubmissionId(submissionId, connection);
     const currentFileIds = new Set(files.map(function(file) { return safeString(file.id); }));
     const signatures = (await submissionSignatureModel.getBySubmissionId(submissionId, connection))
       .filter(function(signature) { return currentFileIds.has(safeString(signature.file_id)); });
     const events = await auditEventModel.getBySubmissionId(submissionId, connection);
 
-    // Load HR names
-    const allHrIds = new Set();
+    const { allHrIds, identityIds, deptIdSet, wgIdSet, conditionsByStep } = collectDisplayReferences(steps);
     allHrIds.add(submission.submitted_by);
-    steps.forEach((s) => { if (s.approver_hr_id) allHrIds.add(s.approver_hr_id); });
     signatures.forEach((s) => allHrIds.add(s.signer_hr_id));
     events.forEach((e) => { if (e.operator_hr_id) allHrIds.add(e.operator_hr_id); });
     const hrMap = {};
     if (allHrIds.size) {
       const hrRows = await managementAuthorization.names(connection, orgId, 'people', [...allHrIds]);
       for (const hr of hrRows) hrMap[hr.id] = safeString(hr.name);
-    }
-
-    // Load identity names
-    const identityIds = new Set(steps.map(s => s.approver_identity_id).filter(Boolean));
-    const deptIdSet = new Set(steps.map(s => s.scope_department_id).filter(Boolean));
-    const wgIdSet = new Set(steps.map(s => s.scope_work_group_id).filter(Boolean));
-    const hrIdSet = new Set();
-    for (const s of steps) {
-      if (s.step_conditions_json) {
-        try {
-          const conds = JSON.parse(s.step_conditions_json);
-          if (Array.isArray(conds)) {
-            for (const c of conds) {
-              if (c.conditionType === 'person' && c.personHrIds) {
-                c.personHrIds.split(',').forEach(function(id) { hrIdSet.add(id.trim()); });
-              } else {
-                // identity_scope or unknown type — treat as identity_scope
-                if (c.specificIdentityId) c.specificIdentityId.split(',').forEach(function(id) { identityIds.add(id.trim()); });
-                if (c.specificDepartmentId) c.specificDepartmentId.split(',').forEach(function(id) { deptIdSet.add(id.trim()); });
-                if (c.specificWorkGroupId) c.specificWorkGroupId.split(',').forEach(function(id) { wgIdSet.add(id.trim()); });
-              }
-            }
-          }
-        } catch (_) { }
-      }
     }
     const identityMap = {};
     if (identityIds.size) {
@@ -942,12 +904,6 @@ router.post('/getAuditProgress', async (req, res) => {
     if (wgIdSet.size) {
       const wgRows = await managementAuthorization.names(connection, orgId, 'workGroups', [...wgIdSet]);
       for (const w of wgRows) wgMap[w.id] = safeString(w.name);
-    }
-    if (hrIdSet.size) {
-      const hrCondRows = await managementAuthorization.names(connection, orgId, 'people', [...hrIdSet]);
-      for (const hr of hrCondRows) {
-        if (!hrMap[hr.id]) hrMap[hr.id] = safeString(hr.name);
-      }
     }
 
     return {
@@ -976,9 +932,9 @@ router.post('/getAuditProgress', async (req, res) => {
         comment: safeString(e.comment),
         createdAt: e.created_at
       })),
-      steps: steps.map((s) => {
+      steps: steps.map((s, index) => {
         const condDisplay = buildStepConditionsDisplay(
-          s.step_conditions_json,
+          conditionsByStep[index],
           { hrMap, identityMap, deptMap, wgMap }
         );
         let legacyApproverDesc = '';
@@ -1047,11 +1003,6 @@ router.post('/getAuditProgress', async (req, res) => {
   }
 });
 
-router.post('/verifyAuditFile', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/verifyAuditFile', retiredEndpoint);
 
 module.exports = router;

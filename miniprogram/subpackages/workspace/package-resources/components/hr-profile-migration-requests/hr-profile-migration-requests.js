@@ -1,5 +1,6 @@
 const showActionIssue=require('../../utils/actionFeedback');
 Component({
+behaviors:[require('../../../../../utils/operationEvents').use('!')],
 properties:{
 copy:{type:Object,value:{}},
 canRequest:{type:Boolean,value:false},

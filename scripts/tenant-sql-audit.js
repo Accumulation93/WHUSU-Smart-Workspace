@@ -25,6 +25,8 @@ for (const match of initSql.matchAll(/CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?\s*\
 // 跨组织例外必须由已认证账号自然人、已授权主键、一次性邀请或后台维护范围限定。
 // 微信不得用于业务操作者发现；旧绑定仅允许显式恢复、迁移与清理路径。
 const CROSS_ORG_ALLOWLIST = [
+  { file: 'server/src/core/models/operationLedger.js', sql: /^DELETE FROM operation_ledger WHERE kind=\? AND created_at < \? ORDER BY created_at,id LIMIT 250$/, reason: '仅后台按固定类别与保留期分批清理过期操作记录，不读取任何组织内容；每类每次限六批' },
+  { file: 'server/src/core/models/operationLedger.js', sql: /^DELETE FROM scoring_audit_history WHERE created_at < \? ORDER BY created_at,id LIMIT 250$/, reason: '仅后台按磁盘余量清理超过保留期的独立评分操作历史，至少保留七天，限六批，不涉及业务答卷和成绩' },
   { file: 'server/src/core/models/identityNatureImpact.js', sql: /SELECT d\.\*,s\.id AS source_share_id\s+FROM organization_config_copy_drafts d JOIN organization_config_shares s ON s\.id=d\.share_id\s+WHERE s\.source_org_id=\? AND s\.kind=\? AND s\.source_record_id=\? AND d\.state='draft' FOR UPDATE/i, reason: '解除来源组织身份关联前按来源记录与性质快照核对待接收草稿；目标草稿只进入内部摘要，明细另校验来源读取和分享权限且不返回目标草稿编号' },
   { file: 'server/src/core/services/dictionaryUsage.js', sql: /SELECT d\.id FROM organization_config_copy_drafts d\s+JOIN organization_config_shares s ON s\.id=d\.share_id\s+WHERE s\.source_org_id=\? AND s\.kind=\? AND s\.source_record_id=\? AND d\.state='draft'/i, reason: '字典引用检查仅按已授权来源组织、配置类型和来源记录查找接收组织的未执行草稿，只返回引用数量，不读取目标组织资料' },
   { file: 'server/src/modules/audit/models/notificationFacts.js', sql: /^SELECT m\.id,m\.status,s\.name AS source_name,t\.name AS target_name\s+FROM org_hr_profile_migrations m JOIN organizations s ON s\.id=m\.source_org_id JOIN organizations t ON t\.id=m\.target_org_id\s+WHERE \(m\.source_org_id=\? OR m\.target_org_id=\?\) AND m\.id IN \(\?\)$/i, reason: '迁移通知仅按当前页已授权收件目标读取；来源或目标组织必须等于当前组织，随后逐条核验当前角色的 hr.profileMigration.read。notificationFacts.test.js 验证双组织参数、限定目标主键及无读取权限不返回事实，不允许其他查询复用例外' },
@@ -104,6 +106,24 @@ function walk(directory, output = []) {
 
 function isAllowed(relativeFile, sql) {
   return CROSS_ORG_ALLOWLIST.some((entry) => entry.file === relativeFile && entry.sql.test(sql));
+}
+
+if (process.argv.includes('--self-test')) {
+  const assert = require('node:assert/strict');
+  const file = 'server/src/core/models/operationLedger.js';
+  for (const sql of [
+    'DELETE FROM operation_ledger WHERE kind=? AND created_at < ? ORDER BY created_at,id LIMIT 250',
+    'DELETE FROM scoring_audit_history WHERE created_at < ? ORDER BY created_at,id LIMIT 250'
+  ]) {
+    assert.equal(isAllowed(file, sql), true);
+    assert.equal(isAllowed('server/src/core/routes/operationEvents.js', sql), false);
+    for (const modified of [
+      sql.replace('DELETE', 'SELECT *'), sql.replace(' < ', ' > '), sql.replace(' < ', ' <= '),
+      sql.replace(' LIMIT 250', ''), sql.replace('250', '500'), sql + ' OFFSET 1'
+    ]) assert.equal(isAllowed(file, modified), false);
+  }
+  assert.equal(isAllowed(file, 'DELETE FROM operation_ledger WHERE created_at < ? ORDER BY created_at,id LIMIT 250'), false);
+  console.log('操作记录清理范围自测通过');
 }
 
 const findings = [];

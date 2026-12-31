@@ -2,6 +2,7 @@
 
 const { generateId } = require('../../../utils/helpers');
 const objective = require('./objectiveRule');
+const scoreAudit = require('./scoreAuditHistory');
 const { lockEntryRecords: records } = require('./rescoreImpact');
 const extension = require('./activityExtension');
 const labels = require('../../../locales/zh-CN/scoringExtension');
@@ -112,9 +113,12 @@ async function prepare(connection, orgId, ruleId, input, reject) {
 }
 
 async function remove(connection, orgId, rows) {
-  if (rows.length) await connection.query(
+  if (!rows.length) return;
+  const itemIds = rows.map(row => row.id);
+  await scoreAudit.captureObjectives(connection, orgId, { itemIds });
+  await connection.query(
     'DELETE FROM score_objective_items WHERE org_id=? AND id IN (?) AND rule_id IS NOT NULL',
-    [orgId, rows.map(row => row.id)]);
+    [orgId, itemIds]);
 }
 
 async function persist(connection, orgId, input, ruleId, clauseIds) {

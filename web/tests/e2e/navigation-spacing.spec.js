@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,7 @@ test('native navigation balances short titles and keeps the full brand clear of 
   let definition;
   vm.runInNewContext(read(base + '.js'), {
     Component: value => { definition = value; },
-    require: () => ({ brandName })
+    require: createRequire(path.join(root, base + '.js'))
   });
   const capsuleInset = 110;
   for (const width of [320, 360, 375, 390, 519, 520, 768, 900, 1280]) {

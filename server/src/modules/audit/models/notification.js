@@ -298,18 +298,6 @@ async function markReadByTarget(targetType, targetId, conn) {
   return result.affectedRows;
 }
 
-async function hasPendingApprovalNotification(targetType, targetId, hrId) {
-  const orgId = await getCurrentOrgId();
-  const [[row]] = await pool.query(
-    `SELECT COUNT(*) AS count FROM notifications
-      WHERE org_id = ? AND target_type = ? AND target_id = ?
-        AND recipient_type = 'user' AND recipient_id = ?
-        AND type = ? AND is_read = 0`,
-    [orgId, targetType, targetId, hrId, 'pending_approval']
-  );
-  return Number(row.count || 0) > 0;
-}
-
 async function deleteByTarget(targetType, targetId, conn) {
   const db = conn || pool;
   const orgId = await getCurrentOrgId();
@@ -344,7 +332,6 @@ module.exports = {
   markAllRead,
   deleteAll,
   markReadByTarget,
-  hasPendingApprovalNotification,
   deleteByTarget,
   deleteByTargetAndHrId
 };

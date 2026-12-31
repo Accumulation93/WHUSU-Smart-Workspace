@@ -31,6 +31,7 @@ function emptyPreview() {
 }
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('cancel confirm editBlockedScheme load onLoad previewVersion')],
   data: { ui, navTopPx: 0, heroTone: 'blue', loading: true, busy: false, notice: '', deleting: false, ready: false,
     targetName: '', impactText: '', cards: [], labels: [], versions: [], restoreVersion: 0, previewOnly: false, deletingDelegation: false, unified: false,
     schemeBlocked: false, blockedOperations: [], canEditScheme: false, missingTarget: false, restoreTitle: '', restoring: false },

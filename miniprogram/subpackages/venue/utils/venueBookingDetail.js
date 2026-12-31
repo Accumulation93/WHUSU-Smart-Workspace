@@ -1,17 +1,28 @@
 const localeCopy = require('../../../locales/zh-CN/generated/subpackages/venue/utils/venueBookingDetail');
+const boardCopy = require('../package-resources/locales/zh-CN/workflowBoard').venue;
+const { buildVenueBoard, venueStatusLabels, bookingInsightSource } = require('../../../utils/workflowBoard');
+const insightCopy = require('../../../locales/zh-CN/workspaceInsights');
+const { buildInsights } = require('../../../utils/workspaceInsights');
 const factsCopy = require('../../../locales/zh-CN/venueFacts');
 const { buildFlowTimeline } = require('./flowTimeline');
 const { formatAssignmentLabel } = require('./workContextPresentation');
-const { formatListTime, formatDetailTime, formatTimeRange, parseAbsoluteTime, systemDateTimeToTimestamp, addDateDays } = require('../../../utils/dateTime');
+const { formatListTime, formatDetailTime, formatTimeRange, formatAbsoluteDate, parseAbsoluteTime, systemDateTimeToTimestamp, addDateDays } = require('../../../utils/dateTime');
 
-const STATUS_LABELS = {
-  pending: localeCopy.copy_8f73640107,
-  approved: localeCopy.copy_ce171a2581,
-  inUse: localeCopy.copy_ad310c8780,
-  completed: localeCopy.copy_2220286f1c,
-  rejected: localeCopy.copy_5d5af942c5,
-  cancelled: localeCopy.copy_fd4601c1f9
-};
+const STATUS_LABELS = venueStatusLabels(localeCopy);
+
+function myBookingBoard(bookings) {
+  return buildVenueBoard(bookings, boardCopy, STATUS_LABELS);
+}
+
+function myBookingInsights(bookings, selection) {
+  if (!selection || !bookings.length) return null;
+  return buildInsights(bookingInsightSource(bookings, insightCopy, formatAbsoluteDate, STATUS_LABELS), selection, insightCopy);
+}
+
+function approvedStatusAt(start, end, now) {
+  if (start === null || end === null || now < start) return 'approved';
+  return now >= end ? 'completed' : 'inUse';
+}
 
 function computeDisplayStatus(item, now = Date.now()) {
   if (!item) return '';
@@ -19,10 +30,7 @@ function computeDisplayStatus(item, now = Date.now()) {
   if (item.status === 'approved') {
     const timeStart = parseAbsoluteTime(item.fullTimeStart || item.timeStart);
     const timeEnd = parseAbsoluteTime(item.fullTimeEnd || item.timeEnd);
-    if (timeStart === null || timeEnd === null) return 'approved';
-    if (now < timeStart) return 'approved';
-    if (now >= timeEnd) return 'completed';
-    return 'inUse';
+    return approvedStatusAt(timeStart, timeEnd, now);
   }
   return item.status || '';
 }
@@ -38,12 +46,44 @@ function prepareMyBooking(item) {
   return detail;
 }
 
+// 离开页面会作废旧回执，但已送出的取消或结束操作可能还在执行。
+// 同一页面恢复读取时只等待请求结束，不重放操作，也不把旧结果写进新页面。
+function trackBookingWrite(page, write) {
+  const clear = () => {
+    if (page._bookingWrite === pending) page._bookingWrite = null;
+  };
+  const pending = write.then(clear, clear);
+  page._bookingWrite = pending;
+  return write;
+}
+
+// 起止时刻只更新状态改变的行。列表、打开的详情与统计在同一批次写回。
+function myBookingStatusPatch(rows, field, detail, insights) {
+  const patch = {};
+  const now = Date.now();
+  let updated;
+  rows.forEach((row, index) => {
+    if (row.status !== 'approved' || computeDisplayStatus(row, now) === row.displayStatus) return;
+    const current = prepareMyBooking(row);
+    if (!updated) updated = rows.slice();
+    updated[index] = current;
+    patch[field + '[' + index + ']'] = current;
+    if (detail && detail.id === row.id) patch.bookingDetail = current;
+  });
+  if (!updated) return null;
+  patch.bookingBoard = myBookingBoard(updated);
+  if (insights) patch.insights = myBookingInsights(updated, insights.selection);
+  return patch;
+}
+
 function nextBookingStatusDelay(bookings, now = Date.now()) {
   let next = Infinity;
   for (const booking of bookings) {
     if (booking.status !== 'approved') continue;
     const start = parseAbsoluteTime(booking.fullTimeStart || booking.timeStart);
     const end = parseAbsoluteTime(booking.fullTimeEnd || booking.timeEnd);
+    // 首次渲染完成时可能已跨过起止时刻。沿用当前定时器立即补一次，不等下一个时刻。
+    if (start !== null && end !== null && booking.displayStatus && booking.displayStatus !== approvedStatusAt(start, end, now)) return 0;
     if (start > now) next = Math.min(next, start);
     if (end > now) next = Math.min(next, end);
   }
@@ -212,5 +252,6 @@ function validBookingRows(rows) {
   });
 }
 
-module.exports = { validBookingRows, computeDisplayStatus, prepareVenueBookingDetail, prepareMyBooking, nextBookingStatusDelay,
+module.exports = { validBookingRows, computeDisplayStatus, prepareVenueBookingDetail, prepareMyBooking, myBookingBoard,
+  myBookingInsights, myBookingStatusPatch, nextBookingStatusDelay, trackBookingWrite,
   watchBookingStatuses, watchScheduleBooking, buildScheduleBooking, formatActivityOccurrence, formatActivityTimeRange };

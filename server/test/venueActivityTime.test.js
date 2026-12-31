@@ -14,7 +14,7 @@ function loadPage(name) {
     require(request) {
       if (request.endsWith('/venueBookingDetail')) return detail;
       if (request.endsWith('/dateTime')) return time;
-      if (request.includes('locales/')) return require(path.resolve(base, request));
+      if (request.endsWith('/operationEvents') || request.includes('locales/')) return require(path.resolve(base, request));
       return {};
     }
   };

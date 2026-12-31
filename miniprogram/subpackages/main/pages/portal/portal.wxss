@@ -20,6 +20,18 @@ page {
   box-sizing: border-box;
 }
 
+.portal-overview {
+  min-width: 0;
+  margin-bottom: var(--ui-card-gap);
+}
+
+.overview-refresh {
+  min-height: max(34px, var(--ui-tab-min-height));
+  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
+  font-size: var(--ui-type-label);
+  line-height: var(--ui-leading-control);
+}
+
 .page::before {
   z-index: -1;
   content: "";
@@ -359,7 +371,16 @@ page {
 }
 
 /* ── 通知卡片 ── */
-.notification-badge, .todo-count { flex-shrink: 0; }
+.message-preview-head, .message-preview-title { flex-wrap: wrap; }
+.message-preview-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--ui-inline-gap);
+}
+.message-preview-with-scope { flex: 1; }
+.message-preview-scope { color: #64748b; font-size: var(--ui-type-meta); }
+.message-preview-head > .message-head-actions { margin-left: auto; }
 
 .notification-list {
   position: relative; z-index: 1;
@@ -587,8 +608,10 @@ page {
 .portal-organization-meta {
   display: flex;
   align-items: center;
+  justify-self: start;
   gap: 6rpx;
   width: 100%;
+  max-width: max-content;
   min-width: 0;
   padding: 4rpx 9rpx;
   border: 1rpx solid rgba(186,210,232,0.72);
@@ -632,7 +655,7 @@ page {
 .portal-organization-name {
   flex: 1;
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .portal-organization-current {
@@ -1076,6 +1099,7 @@ page {
 
   .page > .hero,
   .page > .workspace-hero-host,
+  .page > .portal-overview,
   .page > .portal-profile-card,
   .page > .portal-services-card,
   .page > .portal-message-partial,
@@ -1085,6 +1109,7 @@ page {
   }
 
   .page > .card,
+  .page > .portal-overview,
   .page > .hero,
   .page > .workspace-hero-host,
   .page > .portal-session-footer {

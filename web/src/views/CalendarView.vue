@@ -28,9 +28,17 @@
         <label v-if="metadata.permissions?.manage" class="field"><span class="field-label">{{ copy.viewingRange }}</span><WrappingSelect :label="managed ? copy.readableScheduleScope : copy.ownScheduleScope"><select v-model="managed" class="field-input" :aria-label="copy.viewingRange" :disabled="loading" @change="changeManaged"><option :value="false">{{ copy.ownScheduleScope }}</option><option :value="true">{{ copy.readableScheduleScope }}</option></select></WrappingSelect></label>
       </div>
     </section>
+    <InsightBoard v-if="monthCells" :title="insightCopy.calendar.title" :model="insights" @change="onInsightChange" />
     <section v-if="mode==='month'" class="card calendar-grid" :aria-label="copy.month">
+      <div v-if="listReady && month" class="calendar-month-summary">
+        <span>{{ month.summary.days }}</span>
+        <span class="muted row calendar-selected-summary"><span>{{ selected.slice(5) }}</span><span class="calendar-count">{{ countLabel(visibleItems.length) }}</span></span>
+      </div>
       <span v-for="weekday in copy.weekdays" :key="weekday" class="calendar-weekday muted">{{ weekday }}</span>
-      <button v-for="day in days" :key="day.date" class="calendar-date" :class="{'calendar-selected':day.selected,'calendar-today':day.today,'calendar-outside':day.outside}" :aria-label="dayLabel(day)" :aria-pressed="day.selected" @click="selectDate(day.date)"><strong>{{ day.label }}</strong><span class="calendar-marker-row" aria-hidden="true"><span v-if="listReady && day.items.length" class="calendar-marker"></span></span></button>
+      <button v-for="day in days" :key="day.date" class="calendar-date" :class="{'calendar-selected':day.selected,'calendar-today':day.today,'calendar-outside':day.outside}" :aria-label="listReady ? day.accessibleLabel : day.date" :aria-pressed="day.selected" @click="selectDate(day.date)">
+        <strong>{{ day.label }}</strong>
+        <span class="calendar-marker-row" aria-hidden="true"><span v-if="listReady && day.markerWidth" class="calendar-marker" :style="{width:day.markerWidth+'%'}"></span></span>
+      </button>
     </section>
     <section v-if="mode==='week' || mode==='day'" class="calendar-timeline card">
       <div class="calendar-columns" :style="{'--calendar-columns':days.length,'--calendar-rows':days[0].hours.length+1}">
@@ -51,7 +59,7 @@
       </div>
     </section>
     <section v-else class="stack">
-      <div class="calendar-results-heading"><h2 class="section-title">{{ mode==='month' ? selected : selected.slice(0,7) }}</h2><span v-if="mode==='month' && listReady" class="calendar-count muted">{{ countLabel(visibleItems.length) }}</span></div><p v-if="!visibleItems.length && listReady && !loading && !notice" class="empty-state card">{{ emptyText }}</p>
+      <div class="calendar-results-heading"><h2 class="section-title">{{ mode==='month' ? selected : selected.slice(0,7) }}</h2><span v-if="listReady && mode==='list'" class="calendar-count muted">{{ countLabel(visibleItems.length) }}</span></div><p v-if="!visibleItems.length && listReady && !loading && !notice" class="empty-state card">{{ emptyText }}</p>
       <button v-for="item in visibleItems" :key="item.id+item.occurrenceDate" class="card calendar-event" @click="open(item)"><strong class="calendar-event-title">{{ item.title }}</strong><span class="calendar-event-meta muted">{{ timeRange(item) }}</span><span v-if="item.location" class="calendar-event-meta muted">{{ item.location }}</span><span class="chip chip-sky">{{ copy[item.sourceKind] }}</span></button>
     </section>
     </template>
@@ -96,6 +104,10 @@
 import {computed,onBeforeUnmount,ref,watch} from 'vue';
 import {useRouter,useRoute} from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
+import InsightBoard from '@/components/InsightBoard.vue';
+import insightCopy from '@/locales/zh-CN/shared/workspaceInsights.js';
+import { hasMonthEvents, monthInsights } from '@/shared/directoryInsights.js';
+import { buildInsights } from '@/shared/workspaceInsights.js';
 import UiIcon from '@/components/UiIcon.vue';
 import WrappingSelect from '@/components/WrappingSelect.vue';
 import GlassDialog from '@/components/GlassDialog.vue';
@@ -112,7 +124,7 @@ import { readCurrentAuthorizationAccess } from '@/runtime/authorizationAccess.js
 import { hasCapability } from '@/shared/authorizationAccessView.js';
 import messages from '@/locales/zh-CN/index.js';
 import {roleLabelOf,session} from '@/runtime/session.js';
-import {formatDateOnly,formatAbsoluteDate,formatTimeRange,formatDisplayTime} from '@/runtime/dateTime.js';
+import {formatDateOnly,formatAbsoluteDate,formatTimeRange,formatDisplayTime,getSystemTimezoneConfig} from '@/runtime/dateTime.js';
 import {outputFile} from '@/runtime/fileIO.js';
 const router=useRouter(),route=useRoute(),modes=['month','week','day','list'];
 // A full six-week month must end within the four-digit year range used by calendarView.
@@ -122,11 +134,12 @@ function calendarDate(value){
   return date<=lastDate ? date : '';
 }
 const entryDate=calendarDate(route.query.date);
+let pendingEntry=route.query.id&&entryDate?{id:String(route.query.id),occurrenceDate:entryDate}:null;
 const dateNotice=ref(route.query.date!==undefined && !entryDate);
 const configured=ref(false),retryRead=ref(null),retryLabel=ref(copy.retry),subscriptionNotice=ref('');
 const today=ref(formatAbsoluteDate(new Date())),selected=ref(entryDate||today.value),mode=ref('month'),query=ref(''),source=ref(''),managed=ref(false),items=ref([]),metadata=ref({permissions:{},timezoneOffset:480});
 const listReady=ref(false),loading=ref(false),busy=ref(false),notice=ref(''),detail=ref(null),confirmation=ref(null),confirmationNotice=ref(''),activeTab=ref(route.query.area === 'management'||route.query.copyKind==='calendar.rules'?'rules':'calendar'),editorOptions=ref(null),panelLocked=ref(false),subscriptionData=ref(null),subscriptionAction=ref('');
-let generation=0,disposed=false,hasContext=false,loadedQuery='';
+let generation=0,disposed=false,hasContext=false,loadedQuery='',loadedTimeConfig='';
 const participantsExpanded=ref(false);
 const noticeLine=ref(null);
 watch(notice,message=>{if(message)noticeLine.value?.scrollIntoView({block:'center'});},{flush:'post'});
@@ -146,11 +159,20 @@ function ruleState(locked){panelLocked.value=locked;if(locked)clearCopyEntry();}
 watch(detail,()=>{participantsExpanded.value=false;});
 const timeRange=item=>view.timeText(item,metadata.value.timezoneOffset,{formatAbsoluteDate,formatTimeRange,formatDisplayTime},timeCopy,messageCopy);
 const countLabel=count=>copy.scheduleCount.replace('{count}',String(count));
-const dayLabel=day=>listReady.value ? copy.calendarDayLabel.replace('{date}',day.date).replace('{count}',String(day.items.length)) : day.date;
 const range=computed(()=>view.period(selected.value,mode.value,metadata.value.timezoneOffset));
 const emptyText=computed(()=>query.value.trim() || source.value ? homeCopy.text.noMatchingResults : copy.empty);
 const filtered=computed(()=>items.value.filter(item=>(!source.value||item.sourceKind===source.value)&&[item.title,item.location].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())));
-const days=computed(()=>view.days(selected.value,mode.value,metadata.value.timezoneOffset,filtered.value,today.value).map(day=>view.timeline(day,metadata.value.timezoneOffset)));
+const dates=computed(()=>view.days(selected.value,mode.value,metadata.value.timezoneOffset,filtered.value,today.value));
+const month=computed(()=>mode.value==='month'?view.monthGrid(dates.value,selected.value,copy):null);
+const monthCells=computed(()=>canRead.value&&activeTab.value==='calendar'&&listReady.value&&!loading.value&&!notice.value
+  &&month.value&&hasMonthEvents(month.value.cells)?month.value.cells:null);
+const insights=ref(null);
+function onInsightChange(selection) {
+  insights.value=selection&&monthCells.value
+    ?monthInsights(monthCells.value,selection,insightCopy,copy,buildInsights):null;
+}
+watch(monthCells,()=>{if(insights.value)onInsightChange(insights.value.selection);});
+const days=computed(()=>month.value?month.value.cells:dates.value.map(day=>view.timeline(day,metadata.value.timezoneOffset)));
 const visibleItems=computed(()=>mode.value==='month' ? (days.value.find(day=>day.date===selected.value)?.items || []) : filtered.value);
 const current=own=>own===generation&&!disposed&&!document.hidden;
 async function load(entry,refreshNotice) {
@@ -169,6 +191,7 @@ async function load(entry,refreshNotice) {
     if(!current(own))return;
     items.value=result.items;
     loadedQuery=queryKey;
+    loadedTimeConfig=JSON.stringify(getSystemTimezoneConfig());
     listReady.value=true;
     if(entry)await open(entry);
   }catch(error){
@@ -203,7 +226,7 @@ async function initialize(){
     }
     today.value=formatAbsoluteDate(new Date());
     configured.value=true;
-    await load(route.query.id && entryDate && selected.value===entryDate ? {id:String(route.query.id),occurrenceDate:entryDate} : null);
+    await load(selected.value===entryDate ? pendingEntry : null);
   }catch(error){
     if(current(own)){
       notice.value=errorText(error,copy.operationFailed);
@@ -245,6 +268,7 @@ async function open(item){
   try{
     const result=requireSuccess(await callApi('getCalendar',{...range.value,managed:managed.value,detailId:item.id,occurrenceDate:item.occurrenceDate}));
     if(current(own)){
+      pendingEntry=null;
       detail.value=result.items.find(value=>value.id===item.id&&value.occurrenceDate===item.occurrenceDate);
       if(!detail.value)notice.value=copy.unavailable;
     }
@@ -308,8 +332,15 @@ async function subscription(){
 }
 async function copySubscription(){if(subscriptionData.value)await navigator.clipboard.writeText(subscriptionData.value.url);}
 function visibility(){generation++;detail.value=null;confirmation.value=null;confirmationNotice.value='';subscriptionData.value=null;subscriptionAction.value='';if(!document.hidden)initialize();}
-function contextChanged(){access.value=null;if(hasContext){activeTab.value='calendar';clearCopyEntry();}hasContext=true;generation++;items.value=[];listReady.value=false;metadata.value={permissions:{},timezoneOffset:480};editorOptions.value=null;panelLocked.value=false;managed.value=false;visibility();}
-watch([selected,mode],()=>load());
+function contextChanged(){access.value=null;if(hasContext){pendingEntry=null;activeTab.value='calendar';clearCopyEntry();}hasContext=true;generation++;items.value=[];listReady.value=false;metadata.value={permissions:{},timezoneOffset:480};editorOptions.value=null;panelLocked.value=false;managed.value=false;visibility();}
+watch([selected,mode],([date,modeNow],[previous,modeBefore])=>{
+  if(modeNow==='month'&&modeBefore==='month'&&date.slice(0,7)===previous.slice(0,7)
+    &&!document.hidden&&activeTab.value==='calendar'&&!editorOptions.value&&!detail.value
+    &&configured.value&&canRead.value&&listReady.value&&!loading.value&&!busy.value&&!notice.value
+    &&loadedQuery===JSON.stringify({...range.value,managed:managed.value})
+    &&loadedTimeConfig===JSON.stringify(getSystemTimezoneConfig()))return;
+  load();
+});
 watch(()=>session.context,contextChanged,{immediate:true});
 document.addEventListener('visibilitychange',visibility);
 onBeforeUnmount(()=>{disposed=true;generation++;document.removeEventListener('visibilitychange',visibility);});
@@ -321,11 +352,17 @@ onBeforeUnmount(()=>{disposed=true;generation++;document.removeEventListener('vi
 .calendar-detail-actions > .btn { min-width:0;height:auto; }
 .calendar-detail-actions > .btn:only-child { grid-column:1 / -1; }
 .calendar-grid { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--ui-inline-gap); }
+.calendar-month-summary { grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--ui-inline-gap);font-size:var(--ui-type-meta);font-weight:700;line-height:var(--ui-leading-body);color:var(--ui-blue-700); }
+.calendar-selected-summary { margin-left:auto; }
+.calendar-selected-summary .calendar-count { font-size:inherit; }
 .calendar-weekday { text-align:center; }
 .calendar-date { display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:var(--ui-label-gap);line-height:var(--ui-leading-control);min-height:var(--ui-field-control-height);padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x); }
 .calendar-today strong { text-decoration:underline; }
-.calendar-marker-row { display:flex;align-items:center;justify-content:center;height:var(--ui-inline-gap); }
-.calendar-marker { width:var(--ui-inline-gap);height:var(--ui-inline-gap);border-radius:50%;background:var(--ui-blue-700); }
+.calendar-marker-row { display:flex;align-items:center;justify-content:center;height:var(--ui-inline-gap);width:100%;max-width:2em; }
+.calendar-marker { min-width:var(--ui-result-progress-inline-height);height:var(--ui-result-progress-inline-height);border-radius:var(--ui-compact-radius);background:linear-gradient(90deg,var(--ui-blue-400),var(--ui-blue-700)); }
+@media (min-width:520px) {
+  .calendar-marker-row { width:65%;max-width:6em; }
+}
 .calendar-heading > .section-title { flex:1;min-width:0; }
 .calendar-heading > .btn { width:auto;flex:none; }
 .calendar-results-heading { display:flex;align-items:center;gap:var(--ui-list-gap);flex-wrap:wrap; }
@@ -361,7 +398,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;document.removeEventListener('vi
 .calendar-filters > .field:only-child { grid-column:1 / -1; }
 .calendar-filters select { width:100%;min-width:0; }
 @media(max-width:519px){
-  .calendar-navigation { grid-template-columns:var(--ui-field-control-height) minmax(0,1fr) var(--ui-field-control-height); }
-  .calendar-navigation > button:last-child { grid-column:1 / -1; }
+  .calendar-navigation { gap:var(--ui-label-gap); }
+  .calendar-navigation > .ui-inline-control { padding-inline:var(--ui-inline-gap); }
 }
 </style>

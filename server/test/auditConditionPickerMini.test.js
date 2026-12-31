@@ -19,7 +19,7 @@ function harness() {
       if (name.endsWith('/personnelPickerModel')) return model;
       if (name.endsWith('/actionFeedback')) return message => issues.push(message);
       if (name.endsWith('/adminUtils')) return { showShortToast: message => issues.push(message) };
-      if (name.endsWith('/auditConditionView') || name.endsWith('/workGroupScope') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/auditConditionView') || name.endsWith('/workGroupScope') || name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       return {};
     }
   };

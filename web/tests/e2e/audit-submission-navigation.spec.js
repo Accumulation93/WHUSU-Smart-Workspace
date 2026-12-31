@@ -98,7 +98,9 @@ test('reject validation is visible next to its field, clears on correction, and 
   await field.fill('Missing details');
   await expect(alert).toHaveCount(0);
   await reject.click();
-  await expect(alert).toHaveText(feedback.forbidden);
+  await expect(alert).toHaveText(feedback.writeRejected);
+  await expect(reject).toBeEnabled();
+  await expect(field).toBeEditable();
   await expect(alert).toBeInViewport({ ratio: 1 });
   await expect(reject).toBeInViewport({ ratio: 1 });
   await expect(button(page, signing.retry)).toHaveCount(0);
@@ -221,4 +223,97 @@ test('a timed-out rejection only retains the reason for the same pending step', 
   await expect(field).toBeEnabled();
   await expect(field).toHaveValue('');
   expect(writes).toBe(2);
+});
+
+for (const state of ['approved', 'rejected', 'bypassed', 'withdrawn', 'denied', 'next']) {
+  test('a refused decision checks the original step once and renders ' + state, async ({ page }) => {
+    await mockApi(page);
+    const data = submissionDetail();
+    const original = data.steps[1];
+    let reads = 0, writes = 0;
+    await page.route('**/api/getSubmissionDetail', route => {
+      reads++;
+      return route.fulfill({ json: data });
+    });
+    const reject = state === 'rejected' || state === 'denied';
+    await page.route('**/api/' + (reject ? 'rejectStep' : 'approveStep'), route => {
+      writes++;
+      data.canApproveCurrentStep = state === 'next';
+      if (state === 'next') {
+        data.steps.push({ ...original, id: 'next', stepName: 'Next review', sortOrder: 2 });
+        data.submission.currentStepIndex = 2;
+        original.status = 'approved';
+      } else if (state === 'withdrawn') data.submission.status = 'withdrawn';
+      else if (state !== 'denied') {
+        data.submission.status = original.status = state === 'rejected' ? 'rejected' : 'approved';
+        if (state === 'bypassed') original.processedContextSnapshot = { bypassedStep: true };
+      }
+      return route.fulfill({ json: { status: 'forbidden' } });
+    });
+    await page.goto(detailUrl);
+    const comment = page.getByLabel(copy.audit.approveCommentLabel);
+    const reason = page.getByLabel(copy.audit.rejectReasonLabel);
+    await comment.fill('Original comment');
+    await reason.fill('Original reason');
+    await button(page, reject ? copy.audit.actionReject : copy.audit.actionApprove).click();
+    if (state === 'next') {
+      await expect(comment).toBeEnabled();
+      await expect(comment).toHaveValue('');
+      await expect(reason).toHaveValue('');
+    } else {
+      await expect(button(page, copy.audit.actionApprove)).toHaveCount(0);
+      await expect(button(page, copy.audit.actionReject)).toHaveCount(0);
+    }
+    const alert = page.getByRole('alert');
+    if (state === 'denied') await expect(alert).toHaveText(feedback.forbidden);
+    else if (state === 'withdrawn' || state === 'bypassed') await expect(alert).toHaveCount(0);
+    else if (state === 'next') {
+      await expect(alert.locator('strong')).toHaveText(original.stepName);
+      await expect(alert.locator('span')).toHaveText(nativeCopy.approvalAlreadyHandled);
+    }
+    else await expect(alert).toHaveText(nativeCopy.approvalAlreadyHandled);
+    if (state !== 'withdrawn' && state !== 'bypassed') {
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => alert.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 2));
+      })).toBe(true);
+    }
+    expect(writes).toBe(1);
+    expect(reads).toBe(2);
+  });
+}
+
+test('an inconclusive decision check retries only the read and hides detail if access is lost', async ({ page }) => {
+  await mockApi(page);
+  let reads = 0, writes = 0;
+  await page.route('**/api/getSubmissionDetail', route => {
+    reads++;
+    if (reads === 2) return route.abort('timedout');
+    if (reads === 3) return route.fulfill({ json: { status: 'forbidden' } });
+    return route.fulfill({ json: submissionDetail() });
+  });
+  await page.route('**/api/rejectStep', route => {
+    writes++;
+    return route.fulfill({ json: { status: 'forbidden' } });
+  });
+  await page.goto(detailUrl);
+  const reason = page.getByLabel(copy.audit.rejectReasonLabel);
+  await reason.fill('Original reason');
+  await button(page, copy.audit.actionReject).click();
+  await expect(page.getByRole('alert')).toContainText(copy.audit.loadFailed);
+  await expect(reason).toBeDisabled();
+  await expect(button(page, copy.audit.actionApprove)).toBeDisabled();
+  await button(page, signing.retry).click();
+  await expect(page.getByText(feedback.resourceUnavailable)).toBeVisible();
+  await expect(page.locator('.audit-number')).toHaveCount(0);
+  await expect(reason).toHaveCount(0);
+  await button(page, signing.retry).click();
+  await expect(reason).toBeEnabled();
+  await expect(reason).toHaveValue('Original reason');
+  await expect(page.getByRole('alert')).toHaveText(feedback.writeRejected);
+  await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(button(page, signing.retry)).toHaveCount(0);
+  expect(reads).toBe(4);
+  expect(writes).toBe(1);
 });

@@ -218,7 +218,8 @@ requireSourceContract('server/src/modules/audit/routes/auditSignature.js', [
 requireSourceContract('server/src/modules/audit/routes/auditUser.js', [
   {
     rule: 'audit-detail-role-confusion',
-    test: source => source.includes('const detailActorResult = await resolveCurrentActor(req)')
+    test: source => source.includes('const detailActorResult = await resolveCurrentActor(req, conn)')
+      && source.split('await readSubmissionDetail(req, conn, orgId, submissionId, authorizationReference)').length === 3
       && source.includes("const detailActor = currentActor.type === 'user'")
       && source.includes("const admin = currentActor.type === 'admin'")
       && !source.includes("req.get('X-Role')")
@@ -302,10 +303,16 @@ requireSourceContract('server/src/core/services/hrProfileTemplateLibrary.js', [
 requireSourceContract('server/src/core/routes/hrProfile.js', [
   {
     rule: 'hr-template-legacy-save-disabled',
-    test: source => source.includes("router.post('/saveHrProfileTemplate', (req, res) =>")
-      && source.includes('return res.status(410).json({')
-      && source.includes("status: 'legacy_api_retired'")
-      && !source.includes('INSERT INTO hr_profile_templates (id, template_key')
+    test: source => {
+      const handler = fs.readFileSync(path.join(ROOT, 'server/src/middleware/retiredEndpoint.js'), 'utf8');
+      return source.includes("const retiredEndpoint = require('../../middleware/retiredEndpoint');")
+        && source.includes("router.post('/saveHrProfileTemplate', retiredEndpoint);")
+        && handler.includes('module.exports = retiredEndpoint;')
+        && handler.includes('return res.status(410).json({')
+        && handler.includes("status: 'legacy_api_retired'")
+        && !source.includes('INSERT INTO hr_profile_templates (id, template_key')
+        && !handler.includes('INSERT INTO hr_profile_templates (id, template_key');
+    }
   }
 ]);
 requireSourceContract('server/src/modules/audit/utils/fileSecurity.js', [

@@ -29,16 +29,12 @@ const { CalendarError } = require('../../../core/services/calendarRecurrence');
 const { DirectoryError } = require('../../../core/services/contactDirectoryPolicy');
 const calendarCopy = require('../../../locales/zh-CN/calendar');
 const venueApprovalFlowModel = require('../models/venueApprovalFlow');
-const { createVenueBookingStatusNotification } = require('../utils/venueNotificationHelper');
-const notificationModel = require('../../audit/models/notification');
+const { createVenueBookingStatusNotification, clearPendingAfterCommit } = require('../utils/venueNotificationHelper');
 const requestDeduplication = require('../../../utils/requestDeduplication');
 const dictionaryUsage = require('../../../core/services/dictionaryUsage');
-const {
-  authorizeCurrentVenueApproval
-} = require('../services/venueApprovalAuthorization');
 const venueApprovalMultiFlow = require('../services/venueApprovalMultiFlow');
 const { normalizeBookingWindow, fromRow } = require('../services/venueBookingWindow');
-const { getActivitySlots: buildActivitySlots, ruleValidationError } = require('../services/venueActivitySchedule');
+const { getActivitySlots: buildActivitySlots, ruleValidationError, fmtLocalDate } = require('../services/venueActivitySchedule');
 const { evaluateBookingRules } = require('../services/venueBookingRuleAuthorization');
 const { effectiveBookingStart } = require('../services/venueEffectiveBookingTime');
 const { bookingQueryRange } = require('../services/venueBookingRange');
@@ -46,17 +42,11 @@ const {
   toRuleProfile,
   resolveCurrentActorAssignment,
   resolveBookingApplicantAssignment,
-  resolveBookingApplicantAssignments,
-  bookingApplicantDisplay,
   listActiveAssignmentsByLegacyHrId
 } = require('../services/venueAssignmentContext');
 
-function assignmentDisplay(assignment, booking) {
-  return bookingApplicantDisplay(booking, assignment);
-}
-
-async function canReviewVenueBooking(req, booking) {
-  const actorResult = await resolveCurrentActor(req);
+async function resolveBookingReviewer(req, orgId, conn) {
+  const actorResult = await resolveCurrentActor(req, conn);
   if (!actorResult.ok) {
     return { ok: false, admin: null, hrId: null, reason: actorResult.message };
   }
@@ -64,15 +54,24 @@ async function canReviewVenueBooking(req, booking) {
   const admin = actor.type === 'admin' ? actor.profile : null;
   const hrId = actor.type === 'user' ? actor.id : null;
   if (actor.type === 'user') {
-    const assignment = await resolveCurrentActorAssignment(actor, booking.approval_org_id);
+    const assignment = await resolveCurrentActorAssignment(actor, orgId, conn);
     if (!assignment) return { ok: false, admin, hrId, actor, reason: localeCopy.copy_6b48c1ab98 };
-    actor.assignment = assignment;
-    actor.profile = toRuleProfile(assignment);
+    return { ok: true, admin, hrId, actor: { ...actor, assignment, profile: toRuleProfile(assignment) } };
   }
+  return { ok: true, admin, hrId, actor };
+}
 
-  // 流程审批统一使用共享授权器，确保查询、待办和写操作结论一致。
+// 办理时在本次事务取到申请后重新查验，不能沿用列表中的身份或判断结果。
+async function canReviewVenueBooking(req, booking, conn) {
+  const reviewer = await resolveBookingReviewer(req, booking.approval_org_id, conn);
+  return evaluateBookingReview(booking, reviewer, undefined, conn);
+}
+
+async function evaluateBookingReview(booking, reviewer, reads, conn) {
+  if (!reviewer.ok) return reviewer;
+  const { actor, admin, hrId } = reviewer;
   if (booking.approval_flow_id && booking.approval_total_steps > 0) {
-    const authorization = await authorizeCurrentVenueApproval(booking, actor);
+    const authorization = await venueApprovalMultiFlow.evaluateActorEligibility(booking, actor, booking.approval_org_id, false, reads, conn);
     return { ...authorization, admin, hrId, actor: authorization.actor || actor };
   }
 
@@ -81,7 +80,7 @@ async function canReviewVenueBooking(req, booking) {
   if (!applicantAssignment) {
     return { ok: false, admin, hrId, actor, reason: localeCopy.historicalAssignmentMissing };
   }
-  const rules = await venueBookingRuleModel.getByVenueId(booking.venue_id);
+  const rules = await venueBookingRuleModel.getByVenueId(booking.venue_id, conn);
   const hasDirect = rules.some(function(rule) { return rule.rule_type === 'direct'; });
   if (hasDirect) return { ok: false, admin, hrId, actor, reason: localeCopy.copy_b1cd1c282b };
   return { ok: evaluateBookingRules(rules, actor), admin, hrId, actor };
@@ -101,10 +100,6 @@ function rejectLegacyFlowEndpoint(req, res) {
     message: localeCopy.copy_b71a0c7ed7,
     requestId: req.requestId
   });
-}
-
-function fmtLocalDate(d) {
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
 function parseAdminBookingDatetime(value) {
@@ -405,7 +400,6 @@ router.post('/saveVenueBookingRule', async (req, res) => {
   let conn = null;
   let transactionStarted = false;
   try {
-    conn = await pool.getConnection();
     const reference = req.unifiedAuthorization?.reference;
     const admin = reference ? null : await ensureAdmin(req);
     if (!reference && !admin) return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
@@ -431,6 +425,7 @@ router.post('/saveVenueBookingRule', async (req, res) => {
       }
     }
 
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     transactionStarted = true;
     const authorization = await venueConfigurationAuthorization.begin(conn, reference, orgId);
@@ -529,7 +524,6 @@ router.post('/deleteVenueBookingRule', async (req, res) => {
   let conn = null;
   let transactionStarted = false;
   try {
-    conn = await pool.getConnection();
     const reference = req.unifiedAuthorization?.reference;
     const admin = reference ? null : await ensureAdmin(req);
     if (!reference && !admin) return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
@@ -537,9 +531,10 @@ router.post('/deleteVenueBookingRule', async (req, res) => {
     if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_0a29a31b8e });
     const existing = await venueBookingRuleModel.getById(id);
     if (!existing) return res.json({ status: 'not_found', message: localeCopy.copy_0a29a31b8e });
+    const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     transactionStarted = true;
-    const orgId = await getCurrentOrgId();
     const authorization = await venueConfigurationAuthorization.begin(conn, reference, orgId);
     if (authorization) venueConfigurationAuthorization.requireDecision(authorization, orgId, 'venue.bookingRules', id, 'delete');
     const venue = await venueModel.getByIdForUpdate(existing.venue_id, conn);
@@ -570,7 +565,7 @@ router.post('/deleteVenueBookingRule', async (req, res) => {
 
 // createAdminVenueBooking — 管理员从排期表创建免审借用
 router.post('/createAdminVenueBooking', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const reference = req.unifiedAuthorization?.reference;
     const admin = reference ? null : await ensureAdmin(req);
@@ -587,8 +582,9 @@ router.post('/createAdminVenueBooking', async (req, res) => {
     if (!venueId || !title || !start || !end || !absoluteStart || !absoluteEnd) return res.json({ status: 'invalid_params', message: localeCopy.copy_90c32deaa9 });
     if (fmtLocalDate(start) !== fmtLocalDate(end)) return res.json({ status: 'invalid_params', message: localeCopy.copy_f450f21538 });
     if (absoluteEnd <= absoluteStart) return res.json({ status: 'invalid_params', message: localeCopy.copy_0b091cba77 });
-    await conn.beginTransaction();
     const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
     const actorKey = reference ? reference.contextId : 'admin:' + admin.id;
     const clientRequestId = requestDeduplication.normalizeClientRequestId(req.body.clientRequestId);
     const id = clientRequestId ? requestDeduplication.stableResourceId('create_admin_venue_booking',
@@ -683,7 +679,7 @@ router.post('/createAdminVenueBooking', async (req, res) => {
     await conn.commit();
     res.json(response);
   } catch (e) {
-    try { await conn.rollback(); } catch (_) {}
+    try { await conn?.rollback(); } catch (_) {}
     if (e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     if (e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT') return res.status(409).json({ status: 'conflict', code: 'venue_booking_request_changed', message: authorizationCopy.bookingRequestChanged });
     if (e && e.code === 'INVALID_CLIENT_REQUEST_ID') {
@@ -692,7 +688,7 @@ router.post('/createAdminVenueBooking', async (req, res) => {
     console.error('[venue:createAdminVenueBooking]', req.requestId || '-', e);
     res.json({ status: 'error', message: localeCopy.copy_b3614bb93e });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
@@ -721,69 +717,13 @@ router.post('/listAllVenueBookings', async (req, res) => {
     const canViewDetails = (booking) => Boolean(reference) || canViewBookingDetails(booking, viewerScope);
     // 跨组织记录不在管理端借用列表出现，只在日程图中显示占用
     const detailBookings = bookings.filter(canViewDetails);
-    const applicantAssignments = await resolveBookingApplicantAssignments(detailBookings);
+    const creators = await venueBookingModel.getBookingCreators(detailBookings);
     const orgNameMap = await resolveVenueOrgNames(
       detailBookings.map(b => safeString(b.creator_org_id) || safeString(b.approval_org_id))
     );
-    // Build user info map
-    const hrIds = [...new Set(detailBookings.map(b => b.user_hr_id).filter(Boolean))];
-    const userMap = {};
-    const adminIds = [...new Set(detailBookings.filter(b => b.creator_type === 'admin').map(b => b.creator_admin_id).filter(Boolean))];
-    const adminMap = {};
-    if (adminIds.length) {
-      const [adminRows] = await pool.query('SELECT id, name FROM admin_info WHERE id IN (?)', [adminIds]);
-      adminRows.forEach(item => { adminMap[item.id] = safeString(item.name); });
-    }
-    if (hrIds.length) {
-      try {
-        // 跨组织借用记录的人事信息按各 hr 自身所属组织解析
-        const placeholders = hrIds.map(() => '?').join(',');
-        const [hrList] = await pool.query(
-          `SELECT * FROM hr_info WHERE id IN (${placeholders})`,
-          hrIds
-        );
-        const deptIdsByOrg = {};
-        const identIdsByOrg = {};
-        const wgIdsByOrg = {};
-        (hrList || []).forEach(h => {
-          const org = safeString(h.org_id);
-          if (!deptIdsByOrg[org]) deptIdsByOrg[org] = new Set();
-          if (!identIdsByOrg[org]) identIdsByOrg[org] = new Set();
-          if (!wgIdsByOrg[org]) wgIdsByOrg[org] = new Set();
-          if (h.department_id) deptIdsByOrg[org].add(h.department_id);
-          if (h.identity_id) identIdsByOrg[org].add(h.identity_id);
-          if (h.work_group_id) wgIdsByOrg[org].add(h.work_group_id);
-        });
-        const deptMap = {};
-        const identMap = {};
-        const wgMap = {};
-        for (const org of Object.keys(deptIdsByOrg)) {
-          const deptIds = [...deptIdsByOrg[org]];
-          const identIds = [...identIdsByOrg[org]];
-          const wgIds = [...wgIdsByOrg[org]];
-          const [deptRows, identRows, wgRows] = await Promise.all([
-            deptIds.length ? pool.query('SELECT id, name FROM departments WHERE id IN (?) AND org_id = ?', [deptIds, org]) : Promise.resolve([[]]),
-            identIds.length ? pool.query('SELECT id, name FROM identities WHERE id IN (?) AND org_id = ?', [identIds, org]) : Promise.resolve([[]]),
-            wgIds.length ? pool.query('SELECT id, name FROM work_groups WHERE id IN (?) AND org_id = ?', [wgIds, org]) : Promise.resolve([[]])
-          ]);
-          (deptRows[0] || []).forEach(r => { deptMap[org + '|' + r.id] = r.name; });
-          (identRows[0] || []).forEach(r => { identMap[org + '|' + r.id] = r.name; });
-          (wgRows[0] || []).forEach(r => { wgMap[org + '|' + r.id] = r.name; });
-        }
-        (hrList || []).forEach(h => {
-          const org = safeString(h.org_id);
-          userMap[h.id] = {
-            rawName: safeString(h.name),
-            name: h.name || localeCopy.copy_de00c3e48a,
-            department: deptMap[org + '|' + h.department_id] || '',
-            identity: identMap[org + '|' + h.identity_id] || '',
-            workGroup: wgMap[org + '|' + h.work_group_id] || ''
-          };
-        });
-      } catch (_) {}
-    }
+    const flowReads = new WeakMap();
     const list = detailBookings.map(b => {
-      const applicant = assignmentDisplay(applicantAssignments.get(safeString(b.id)), b);
+      const { applicant, rawName, name } = creators.get(b.id);
       return {
       id: b.id,
       venueId: b.venue_id,
@@ -800,11 +740,11 @@ router.post('/listAllVenueBookings', async (req, res) => {
       userHrId: b.user_hr_id,
       creatorType: b.creator_type || 'user',
       displayFacts: { creatorType: b.creator_type || 'user',
-        creatorName: b.creator_type === 'admin' ? safeString(adminMap[b.creator_admin_id]) : safeString(applicant.name || userMap[b.user_hr_id] && userMap[b.user_hr_id].rawName),
+        creatorName: rawName,
         assignmentLabel: safeString(applicant.assignmentLabel), venueName: safeString(b.venue_name) },
-      creatorName: b.creator_type === 'admin' ? (adminMap[b.creator_admin_id] || localeCopy.copy_c01a9aef59) : (applicant.name || (userMap[b.user_hr_id] && userMap[b.user_hr_id].name) || localeCopy.copy_e075eae47d),
+      creatorName: name,
       creatorLabel: b.creator_type === 'admin' ? '管理员创建' : '用户申请',
-      userName: b.creator_type === 'admin' ? (adminMap[b.creator_admin_id] || localeCopy.copy_c01a9aef59) : (applicant.name || (userMap[b.user_hr_id] && userMap[b.user_hr_id].name) || localeCopy.copy_e075eae47d),
+      userName: name,
       userDept: applicant.department,
       userIdentity: applicant.identity,
       userWorkGroup: applicant.workGroup,
@@ -820,63 +760,15 @@ router.post('/listAllVenueBookings', async (req, res) => {
       approverHrId: b.approver_hr_id,
       approvalComment: b.approval_comment,
       createdAt: b.created_at,
-      approvalProgress: (b.approval_flow_id && b.approval_total_steps > 0) ? {
-        flowId: b.approval_flow_id,
-        currentStep: b.approval_current_step,
-        totalSteps: b.approval_total_steps,
-        isApproved: b.approval_current_step >= b.approval_total_steps,
-        isRejected: b.approval_current_step < 0,
-        rejectStep: b.approval_reject_step,
-        snapshots: (() => {
-          try { return b.approval_snapshots_json ? JSON.parse(b.approval_snapshots_json) : []; }
-          catch (_) { return []; }
-        })()
-      } : null
+      approvalProgress: venueApprovalMultiFlow.bookingListProgress(b,
+        b.status === 'pending' && b.approval_org_id === orgId ? flowReads : undefined)
       };
     });
 
-    // ── Batch-resolve approver names from snapshots ──
-    const allSnapshotHrIds = new Set();
-    for (const item of list) {
-      if (item.approvalProgress && item.approvalProgress.snapshots) {
-        for (const snap of item.approvalProgress.snapshots) {
-          if (snap.approverHrId) allSnapshotHrIds.add(snap.approverHrId);
-        }
-      }
-    }
-    if (allSnapshotHrIds.size) {
-      try {
-        const snapshotHrIds = [...allSnapshotHrIds];
-        const approverPlaceholders = snapshotHrIds.map(() => '?').join(',');
-        const [approverHrList] = await pool.query(
-          `SELECT id, name FROM hr_info WHERE id IN (${approverPlaceholders})`,
-          snapshotHrIds
-        );
-        const approverNameMap = {};
-        (approverHrList || []).forEach(h => { approverNameMap[h.id] = h.name || ''; });
-        for (const item of list) {
-          if (item.approvalProgress && item.approvalProgress.snapshots) {
-            for (const snap of item.approvalProgress.snapshots) {
-              snap.approverName = snap.approverName || approverNameMap[snap.approverHrId] || '';
-            }
-          }
-        }
-      } catch (_) {}
-    }
+    await venueBookingModel.fillBookingApproverNames(list);
 
-    // ── 流程型借用只读取创建时固化的流程快照 ──
     const allFlowBookings = list.filter(lb => lb.approvalProgress && lb.approvalProgress.flowId);
     const bookingMap = new Map(bookings.map(booking => [booking.id, booking]));
-    for (const listBooking of allFlowBookings) {
-      const booking = bookingMap.get(listBooking.id);
-      const flowSteps = booking ? venueApprovalMultiFlow.getSnapshotFlowSteps(
-        booking,
-        booking.approval_org_id,
-        listBooking.approvalProgress.flowId
-      ) : [];
-      listBooking.approvalProgress.flowSteps = flowSteps;
-      listBooking.approvalProgress.flowSnapshotAvailable = flowSteps.length > 0;
-    }
 
     // 管理端只按管理员身份判断，不复用同一微信的普通用户人事身份。
     const adminActor = reference ? null : {
@@ -889,6 +781,13 @@ router.post('/listAllVenueBookings', async (req, res) => {
       name: safeString(admin.name),
       profile: admin
     };
+    // 两类申请都先核对审批组织。只在本次列表内复用当前任职，按申请逐一判断。
+    let reviewer;
+    async function reviewListedBooking(booking) {
+      if (!reviewer) reviewer = await resolveBookingReviewer(req, orgId);
+      return evaluateBookingReview(booking, reviewer, flowReads);
+    }
+
     for (const listBooking of allFlowBookings) {
       if (listBooking.status !== 'pending') continue;
       const booking = bookingMap.get(listBooking.id);
@@ -897,14 +796,14 @@ router.post('/listAllVenueBookings', async (req, res) => {
         listBooking.userCanApprove = false;
         continue;
       }
-      const authorization = reference ? await canReviewVenueBooking(req, booking)
-        : await venueApprovalMultiFlow.evaluateActorEligibility(booking, adminActor, orgId);
+      const authorization = reference ? await reviewListedBooking(booking)
+        : await venueApprovalMultiFlow.evaluateActorEligibility(booking, adminActor, orgId, false, flowReads);
       listBooking.userCanApprove = authorization.ok;
       // 多条候选路线的首条不一定允许当前身份审批。展示并提交同一条已授权路线。
       if (authorization.ok) {
         const match = venueApprovalMultiFlow.selectMatchedFlow(authorization);
         if (match && match.flowId !== listBooking.approvalProgress.flowId) {
-          const flowSteps = venueApprovalMultiFlow.getSnapshotFlowSteps(booking, orgId, match.flowId);
+          const flowSteps = venueApprovalMultiFlow.getSnapshotFlowSteps(booking, orgId, match.flowId, flowReads);
           Object.assign(listBooking.approvalProgress, {
             flowId: match.flowId, currentStep: Number(match.st.stepIndex), totalSteps: flowSteps.length,
             flowSteps, flowSnapshotAvailable: flowSteps.length > 0
@@ -925,7 +824,7 @@ router.post('/listAllVenueBookings', async (req, res) => {
         if (!booking || safeString(lb.approvalOrgId) !== orgId) {
           lb.userCanApprove = false;
         } else {
-          const authorization = await canReviewVenueBooking(req, booking);
+          const authorization = await reviewListedBooking(booking);
           lb.userCanApprove = Boolean(authorization.ok);
         }
       }
@@ -942,12 +841,13 @@ router.post('/listAllVenueBookings', async (req, res) => {
 });
 
 router.post('/approveVenueBooking', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const id = safeString(req.body.id);
     if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
     const comment = safeString(req.body.comment);
     const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     const permission = await require('../models/venueApprovalPermission').prepare(conn, orgId,
       require('../../../core/services/authorizationReference').referenceFromRequest(req));
@@ -968,7 +868,7 @@ router.post('/approveVenueBooking', async (req, res) => {
       return rejectLegacyFlowEndpoint(req, res);
     }
 
-    const review = await canReviewVenueBooking(req, booking);
+    const review = await canReviewVenueBooking(req, booking, conn);
     if (!review.ok) {
       await conn.rollback();
       return res.json({ status: 'forbidden', message: review.reason || localeCopy.copy_6b48c1ab98 });
@@ -1008,28 +908,28 @@ router.post('/approveVenueBooking', async (req, res) => {
       '您申请的「' + (booking.title || localeCopy.copy_592351d93c) + '」' + (venueName ? '（' + venueName + '）' : '') + localeCopy.copy_71ff2a4a29, conn
     );
     await conn.commit();
+    conn.release();
+    conn = null;
 
-    // Clear old pending_approval notifications + notify submitter
-    await notificationModel.deleteByTarget('booking', id).catch(function(error) {
-      console.error('[venueAdmin] pending notification cleanup failed:', error.message);
-    });
+    await clearPendingAfterCommit(id, 'venueAdmin');
     res.json({ status: 'success', bookingStatus: 'approved', message: localeCopy.copy_a453f693a6 });
   } catch (e) {
-    await conn.rollback();
+    await conn?.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
 router.post('/rejectVenueBooking', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const id = safeString(req.body.id);
     if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
     const comment = safeString(req.body.comment);
     const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     const permission = await require('../models/venueApprovalPermission').prepare(conn, orgId,
       require('../../../core/services/authorizationReference').referenceFromRequest(req));
@@ -1050,7 +950,7 @@ router.post('/rejectVenueBooking', async (req, res) => {
       return rejectLegacyFlowEndpoint(req, res);
     }
 
-    const review = await canReviewVenueBooking(req, booking);
+    const review = await canReviewVenueBooking(req, booking, conn);
     if (!review.ok) {
       await conn.rollback();
       return res.json({ status: 'forbidden', message: review.reason || localeCopy.copy_6b48c1ab98 });
@@ -1071,18 +971,17 @@ router.post('/rejectVenueBooking', async (req, res) => {
         (comment ? '，原因：' + comment : ''), conn
     );
     await conn.commit();
+    conn.release();
+    conn = null;
 
-    // Clear old pending_approval notifications + notify submitter
-    await notificationModel.deleteByTarget('booking', id).catch(function(error) {
-      console.error('[venueAdmin] pending notification cleanup failed:', error.message);
-    });
+    await clearPendingAfterCommit(id, 'venueAdmin');
     res.json({ status: 'success', bookingStatus: 'rejected', message: localeCopy.copy_c7b826b0c0 });
   } catch (e) {
-    try { await conn.rollback(); } catch (_) {}
+    try { await conn?.rollback(); } catch (_) {}
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 

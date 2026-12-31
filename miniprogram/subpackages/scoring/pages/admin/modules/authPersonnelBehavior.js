@@ -1,4 +1,5 @@
 const showActionIssue = require('../../../../../utils/actionFeedback');
+const feedback = require('../../../../../locales/zh-CN/requestFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
 const { callFunction, showShortToast, getErrorText, createResultError, formatAuditTime, formatAuditDetailTime } = require('../../../../../utils/api');
 const authContext = require('../../../../../utils/authContext');
@@ -64,10 +65,10 @@ function decorateGovernanceRow(item, selected) {
     accountState = 'verified';
     accountStateText = localeCopy.copy_8e4abe3d58;
     accountStateClass = 'current-chip';
-  } else if (hasGovernance && !item.accountId) {
+  } else if (auth.status === 'pending_verification' && item.accountId === '') {
     accountState = 'unbound';
     accountStateText = localeCopy.accountNotCreated;
-  } else if (auth.status === 'pending_verification') {
+  } else if (auth.status === 'pending_verification' && typeof item.accountId === 'string' && item.accountId.trim()) {
     accountState = 'pending_verification';
     accountStateText = localeCopy.accountPendingVerification;
     accountStateClass = 'activation-chip';
@@ -85,7 +86,8 @@ function decorateGovernanceRow(item, selected) {
       ? localeCopy.copy_a2c1301ea7
       : localeCopy.copy_2f9c8ba49c;
   return Object.assign({}, item, {
-    auth,
+    // 合并人事资料时会再次整理此行，缺失的账号数据不能被空对象替代。
+    auth: hasGovernance ? auth : null,
     wxBindStatus: bindStatus,
     governanceAvailable: hasGovernance,
     selected: Boolean(selected),
@@ -259,6 +261,7 @@ function leaveMemberPassphrase() {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('approveAuthRecovery clearAuthPolicyDate closeAuthCodeDialog closeAuthMemberConfirm closeAuthRecoveryDialog confirmAuthMemberAction exportAuthIssuedCodes issueHrMemberRecoveryCode issueHrMemberVerificationCode onAuthPolicySwitch onAuthPolicyValue onHrMemberCardTap openAuthRecoveryDialog requestAuthAccountFreeze requestHrWechatUnbind requestMemberDeviceRevoke requestMemberPassphraseClear retryAuthPolicy retryDetailHrSecurity revokeHrMemberRecoveryCode revokeHrMemberVerificationCode saveAuthPolicy saveDetailMemberPassphrase toggleAuthBatchOutcome toggleDetailPassphraseForm')],
   lifetimes: { detached: leaveMemberPassphrase },
   pageLifetimes: {
     hide() {
@@ -389,11 +392,13 @@ module.exports = Behavior({
       const organizationId = orgSession.getSnapshot().orgId || '';
       const result = await callFunction({ name: 'listHrGovernance', data: { organizationId } });
       if (!orgSession.isRequestCurrent(this, request)) return new Map();
-      if (result.status !== 'success') throw createResultError(result, localeCopy.copy_e58fa637eb);
+      if (result.status !== 'success') throw createResultError(result, feedback.readFailed);
       const selected = new Set(this.data.selectedHrMemberIds || []);
       const rows = (result.rows || []).map((item) => decorateGovernanceRow(item, selected.has(String(item.hrId || item.id || ''))));
       this._hrGovernanceRows = rows;
       this._hrGovernanceByHrId = new Map(rows.map((item) => [String(item.hrId || item.id || ''), item]));
+      this._hrGovernanceRowsComplete = Array.isArray(result.rows) && !result.hasMore && this._hrGovernanceByHrId.size === rows.length
+        && (!result.totals || result.totals.total === rows.length);
       return this._hrGovernanceByHrId;
     },
 
@@ -430,13 +435,19 @@ module.exports = Behavior({
     applyHrGovernancePermissions(row) {
       const current = row || {};
       const enforced = this.data.authorizationEnforced;
-      const verify = this.data.canVerifyIdentity && (!enforced || current.canVerifyIdentity === true);
-      const globalManage = this.data.canGlobalAccountManage && (!enforced || current.canGlobalAccountManage === true);
+      const operations = current.accountOperations;
+      const profileOnly = operations && operations.read === false && !Object.values(operations).some(Boolean)
+        && !current.personId && !current.accountId && !current.canGlobalAccountManage && !current.canVerifyIdentity && !current.canRecoverAccount;
+      // 任职状态和账号操作分开授权。只有明确在职的旧目录行才沿用整页权限。
+      const legacyActive = !enforced && current.membershipStatus === 'active';
+      const verify = this.data.canVerifyIdentity && (legacyActive || current.canVerifyIdentity === true);
+      const globalManage = this.data.canGlobalAccountManage && (legacyActive || current.canGlobalAccountManage === true);
       const recover = current.accountOperations ? current.accountOperations.manageRecoveryCode === true
         : globalManage && (!enforced || (this.data.canRecoverAccounts && current.canRecoverAccount === true));
       const unbind = current.membershipStatus !== 'left' && (current.accountOperations
         ? current.accountOperations.unbindWechat === true : globalManage);
       const authorized = Object.assign({}, current, {
+        showAccountState: Boolean(current.governanceAvailable || (this.data.canReadAuthGovernance && !profileOnly)),
         canIssueVerification: Boolean(verify && current.canIssueVerification),
         canRevokeVerification: Boolean(verify && current.canRevokeVerification),
         canIssueRecovery: Boolean(recover && current.canIssueRecovery),
@@ -516,8 +527,7 @@ module.exports = Behavior({
       if (!row || !row.canSelectForAuth) return;
       const selected = new Set(this.data.selectedHrMemberIds || []);
       if (selected.has(hrId)) selected.delete(hrId); else selected.add(hrId);
-      this.setData({ selectedHrMemberIds: Array.from(selected) });
-      this.refreshHrMemberSelection();
+      this.refreshHrMemberSelection(Array.from(selected));
     },
 
     selectAllFilteredHrMembers() {
@@ -525,8 +535,7 @@ module.exports = Behavior({
         .filter((item) => item.canSelectForAuth)
         .map((item) => String(item.id || ''))
         .filter(Boolean);
-      this.setData({ selectedHrMemberIds: ids });
-      this.refreshHrMemberSelection();
+      this.refreshHrMemberSelection(ids);
     },
 
     invertFilteredHrMembers() {
@@ -536,27 +545,22 @@ module.exports = Behavior({
         .map((item) => String(item.id || ''))
         .filter(Boolean)
         .filter((id) => !selected.has(id));
-      this.setData({ selectedHrMemberIds: ids });
-      this.refreshHrMemberSelection();
+      this.refreshHrMemberSelection(ids);
     },
 
     clearHrMemberSelection() {
-      this.setData({ selectedHrMemberIds: [] });
-      this.refreshHrMemberSelection();
+      this.refreshHrMemberSelection([]);
     },
 
-    refreshHrMemberSelection() {
-      const actionState = this.buildHrMemberActionState(
-        this._hrProfileFilteredRows || [],
-        this.data.selectedHrMemberIds || []
-      );
-      const selected = new Set(actionState.selectedHrMemberIds);
-      const apply = (row) => Object.assign({}, row, { selected: selected.has(String(row.id || '')) });
-      this._hrProfileRawRows = (this._hrProfileRawRows || []).map(apply);
-      this._hrProfileFilteredRows = (this._hrProfileFilteredRows || []).map(apply);
-      this.setData(Object.assign({}, actionState, {
-        hrProfileRows: (this.data.hrProfileRows || []).map(apply)
-      }));
+    refreshHrMemberSelection(selectedIds) {
+      // 全选和反选覆盖完整筛选结果，尚未显示的成员在追加时读取最新状态。
+      const updates = this.syncHrProfileSelection(this._hrProfileFilteredRows || [], selectedIds);
+      const selected = new Set(updates.selectedHrMemberIds);
+      (this.data.hrProfileRows || []).forEach((row, index) => {
+        const checked = selected.has(String(row.id || ''));
+        if (checked !== !!row.selected) updates['hrProfileRows[' + index + '].selected'] = checked;
+      });
+      this.setData(updates);
     },
 
     getSelectedHrGovernanceRows() {
@@ -797,8 +801,7 @@ module.exports = Behavior({
         }
         this.patchHrGovernanceBatch(patches);
         const failureCount = results.reduce((sum, result) => sum + result.failures.length, 0);
-        this.setData({ selectedHrMemberIds: [] });
-        this.refreshHrMemberSelection();
+        this.clearHrMemberSelection();
         showShortToast(failureCount ? localeCopy.copy_e9798c95c0 : localeCopy.copy_8832186f8b, failureCount ? 'none' : 'success');
       } catch (error) {
         showShortToast(getErrorText(error, localeCopy.copy_8351ecc192));
@@ -867,8 +870,7 @@ module.exports = Behavior({
         if (!issued.length) return showActionIssue('unknown');
         this.setData(issuedCodesDialogData('recovery', issued));
         this.patchHrGovernanceBatch(patches);
-        this.setData({ selectedHrMemberIds: [] });
-        this.refreshHrMemberSelection();
+        this.clearHrMemberSelection();
       } catch (error) {
         showShortToast(getErrorText(error, localeCopy.copy_9662ceba48));
       } finally {
@@ -929,8 +931,7 @@ module.exports = Behavior({
           if (target) patches.push({ personId: target.personId, patch: { hasRecoveryCode: false } });
         });
         this.patchHrGovernanceBatch(patches);
-        this.setData({ selectedHrMemberIds: [] });
-        this.refreshHrMemberSelection();
+        this.clearHrMemberSelection();
         showShortToast(result.failures.length ? localeCopy.copy_5254a703ec : localeCopy.copy_42e9898395, result.failures.length ? 'none' : 'success');
       } catch (error) {
         showShortToast(getErrorText(error, localeCopy.copy_8351ecc192));

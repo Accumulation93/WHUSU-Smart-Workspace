@@ -251,6 +251,7 @@ function showActivityOpenFailure() {
 }
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('collapseKeyboard expandKeyboard focusQuestion goToNext goToPrevious loadScoringActivities onDiscreteScoreTap onLoad onQuickScoreTap retryLoadScoreForm submitScore toggleKeyboardMode toggleUnknown')],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -1147,7 +1148,16 @@ Page({
 
     const summaries = computeSummaries(nextQuestions);
     nextQuestions = summaries.questionList;
-    this.setData({ questionList: nextQuestions });
+    // 提交仍逐题校验并重算模板小计，只把变化的提示、作答标记和小计传到页面。
+    const patch = {};
+    for (let i = 0; i < nextQuestions.length; i++) {
+      const previous = this.data.questionList[i];
+      const next = nextQuestions[i];
+      for (const key of Object.keys(next)) {
+        if (!Object.is(next[key], previous[key])) patch['questionList[' + i + '].' + key] = next[key];
+      }
+    }
+    if (Object.keys(patch).length) this.setData(patch);
 
     if (hasError) {
       return { ok: false, message: firstMessage || localeCopy.copy_62b75ea5c2, firstInvalidIndex: firstInvalidIndex };

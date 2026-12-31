@@ -113,12 +113,25 @@ module.exports = async function hrAuthorizationCases(db) {
     assert.equal(reviewed.data.status, 'success', JSON.stringify(reviewed));
     assert.deepEqual((await call('getHrPersonDetail', { hrId: 'hr-target-row' })).data.values, { 'hr-phone': '888888' });
     await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='hr-policy'", [JSON.stringify({ ...policy, capabilities: ['hr.people.read','hr.people.export'] })]);
+    const templates = require('../../src/core/models/hrProfileTemplate');
+    const originalSnapshot = templates.getActiveSnapshot;
+    let reads = 0;
+    let basicExport;
+    try {
+      templates.getActiveSnapshot = (...args) => { reads++; return originalSnapshot(...args); };
+      basicExport = await call('exportHrAssignmentTable', { includeProfile: false });
+      assert.equal(basicExport.data.status, 'success');
+      assert.equal(reads, 0);
+    } finally { templates.getActiveSnapshot = originalSnapshot; }
     const exported = await call('exportHrAssignmentTable', { includeProfile: true });
     assert.equal(exported.data.status, 'success', JSON.stringify(exported));
     assert(!exported.data.headers.includes('学号'));
     assert(!JSON.stringify(exported.data).includes('private@example.test'));
     assert(!JSON.stringify(exported.data).includes('部门乙'));
     assert(exported.data.rows.some(row => row.includes('888888')));
+    assert.equal(basicExport.data.headers.length + 1, exported.data.headers.length);
+    assert.deepEqual(basicExport.data.headers, exported.data.headers.slice(0, -1));
+    assert.deepEqual(basicExport.data.rows, exported.data.rows.map(row => row.slice(0, -1)));
     const [[reviewedRecord]] = await db.query("SELECT audit_status FROM hr_profile_records WHERE id='hr-record'");
     assert.equal(reviewedRecord.audit_status, 'approved');
     const [persisted] = await db.query("SELECT field_id,field_value FROM hr_profile_record_values WHERE record_id='hr-record' AND is_pending=0");
@@ -168,6 +181,25 @@ module.exports = async function hrAuthorizationCases(db) {
     assert.equal(departed.data.status, 'success', JSON.stringify(departed));
     const [[left]] = await db.query('SELECT status FROM organization_memberships WHERE legacy_hr_id=?', [newHrId]);
     assert.equal(left.status, 'left');
+    // 资料维护可单独授权。未授权任职状态时，列表和详情仍须按真实任职状态决定可写字段。
+    const profilePolicy = { ...memberPolicy, capabilities: ['hr.people.read', 'hr.people.update'], fields: ['name', 'profile:hr-phone'] };
+    await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='hr-member-policy'", [JSON.stringify(profilePolicy)]);
+    const profiles = await call('listHrProfileAdminData');
+    assert.equal(profiles.data.status, 'success', JSON.stringify(profiles));
+    for (const [hrId, writable] of [[newHrId, []], ['hr-target-row', ['hr-phone']]]) {
+      const row = profiles.data.rows.find(item => item.id === hrId);
+      assert.ok(row);
+      assert.equal(row.membershipStatus, undefined);
+      assert.deepEqual(row.writableFieldIds, writable);
+      assert.equal(row.canManagePeople, writable.length > 0);
+      const profile = await call('getHrPersonDetail', { hrId });
+      assert.equal(profile.data.status, 'success', JSON.stringify(profile));
+      assert.equal(profile.data.membershipStatus, undefined);
+      assert.equal(profile.data.profile.membershipStatus, undefined);
+      assert.deepEqual(profile.data.template.fields.map(field => field.id), ['hr-phone']);
+      assert.deepEqual(profile.data.writableFieldIds, writable);
+    }
+    await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='hr-member-policy'", [JSON.stringify(memberPolicy)]);
     const rejoined = await call('reactivateHrMembership', { hrId: newHrId });
     assert.equal(rejoined.data.status, 'success', JSON.stringify(rejoined));
     assert.equal((await call('getHrPersonDetail', { hrId: newHrId })).data.membershipStatus, 'active');

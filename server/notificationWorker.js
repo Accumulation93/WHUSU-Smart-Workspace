@@ -18,6 +18,43 @@ const POLL_MS = 60 * 1000;
 let running = false;
 let timer = null;
 const scoring = require('./src/modules/scoring/services/scoreProjection');
+const { databaseVolume } = require('./src/core/models/logStorage');
+const { DEFAULT_BACKUP_DIR } = require('./src/utils/hourlyBackupBudget');
+const { createDiskPressure } = require('./src/utils/logDiskPressure');
+const { createLogRetention, MAX_IMPORTANT_DAYS, scheduleLogPruning, pruneApplicationLogs } = require('./src/utils/logRetention');
+
+// 只在后台进程观测容量。采样与业务请求、流水写入和备份轮换相互独立。
+let databaseDirectory;
+const diskMonitors = {
+  application: createDiskPressure({ source: 'application', destination: __dirname }),
+  backup: createDiskPressure({ source: 'backup', destination: process.env.BACKUP_DIR || DEFAULT_BACKUP_DIR }),
+  database: createDiskPressure({ source: 'database', read: async () => {
+    if (!databaseDirectory) databaseDirectory = await databaseVolume(pool, process.env.DB_HOST || 'localhost');
+    return require('./src/utils/logDiskBudget').readLogDiskBudget(databaseDirectory);
+  } })
+};
+const retentionDays = createLogRetention();
+let lastRetentionDays = MAX_IMPORTANT_DAYS;
+
+async function pruneLogs() {
+  await Promise.all(Object.values(diskMonitors).map(monitor => monitor.observe()));
+  const days = retentionDays({
+    application: diskMonitors.application.availableBytes,
+    backup: diskMonitors.backup.availableBytes,
+    database: diskMonitors.database.availableBytes
+  });
+  if (days !== lastRetentionDays) {
+    console.log('[operation-ledger] important retention days', days);
+    lastRetentionDays = days;
+  }
+  const results = await Promise.allSettled([
+    require('./src/core/models/operationLedger').pruneExpired(days),
+    require('./src/core/models/authLogRetention').pruneAuthLogs(days),
+    pruneApplicationLogs(days)
+  ]);
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
 let projectionTimer;
 let projectionWork;
 let lastMaintenanceDay = '';
@@ -57,6 +94,7 @@ async function enqueueScheduledScoringEvents() {
   }
 }
 
+let stopLogPruning;
 async function tick() {
   if (running) return;
   running = true;
@@ -98,13 +136,16 @@ async function start() {
   projectionTimer = setInterval(() => {
     projectionWork = scoring.tick();
   }, 2000);
+  stopLogPruning = scheduleLogPruning(pruneLogs, error => {
+    console.error('[operation-ledger] prune failed', error.code || error.name);
+  });
   console.log('[notification-worker] started');
 }
 
 async function shutdown() {
   if (timer) clearInterval(timer);
   if (projectionTimer) clearInterval(projectionTimer);
-  await projectionWork;
+  await Promise.all([projectionWork, stopLogPruning?.()]);
   while (running) await new Promise((resolve) => setTimeout(resolve, 100));
   await pool.end();
   process.exit(0);

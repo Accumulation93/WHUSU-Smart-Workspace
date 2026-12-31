@@ -4,6 +4,7 @@ const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('onLoad')],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });

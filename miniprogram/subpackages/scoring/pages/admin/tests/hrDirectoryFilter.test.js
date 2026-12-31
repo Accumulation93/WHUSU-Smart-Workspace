@@ -25,7 +25,7 @@ test('学号检索和排序依据完整可见目录，切换目录或卸载后�
     if (previousBehavior) global.Behavior = previousBehavior;
     else delete global.Behavior;
   }
-  const rows = [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Bravo' }];
+  const rows = [{ id: 'a', name: 'Alpha', membershipStatus: 'active' }, { id: 'b', name: 'Bravo', membershipStatus: 'active' }];
   const full = { status: 'success', rows: [rows[0], { ...rows[1], studentId: 'example' }] };
   const page = {
     ...directory.methods, ...auth.methods, _pageVisible: true,

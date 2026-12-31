@@ -8,6 +8,8 @@ const fieldMatching = require('../../../../../utils/hrFieldMatching');
 const scoreOptionsTool = require('../../../../../utils/scoringScoreOptions');
 const { getErrorText: getApiErrorText } = require('../../../../../utils/api');
 const {
+  formatDateTextOnly,
+  formatDateTimeText,
   normalizeDateLiteral,
   normalizeDateTimeInstant,
   detectColumnDateType
@@ -931,11 +933,33 @@ function emptyHrProfileFilters() {
   };
 }
 
-function hrDirectoryQueryOptions(rows) {
+// 目录可逐人省略未授权字段。只有明确的零或空岗位数组才表示没有岗位。
+function getHrAssignmentCount(row) {
+  const count = row.assignmentCount;
+  if (count === undefined && Array.isArray(row.assignments)) return row.assignments.length;
+  if (typeof count === 'string' && /^\d+$/.test(count)) return Number(count);
+  return Number.isInteger(count) && count >= 0 ? count : null;
+}
+
+function hrDirectoryQueryOptions(rows, hasPositions, hasReviews, hasMembership, hasAccountStates) {
   const hasStudentId = rows.some(row => row.studentId);
+  const hasAssignments = rows.some(row => Array.isArray(row.assignments) && row.assignments.length);
   return {
-    searchFields: hasStudentId ? HR_PROFILE_SEARCH_FIELDS : HR_PROFILE_SEARCH_FIELDS.filter(item => item.value !== 'studentId'),
-    sortModes: hasStudentId ? HR_PROFILE_SORT_OPTIONS : HR_PROFILE_SORT_OPTIONS.filter(item => item.value !== 'student_id_asc')
+    searchFields: HR_PROFILE_SEARCH_FIELDS.filter(item => {
+      if (item.value === 'studentId') return hasStudentId;
+      if (item.value === 'membershipStatus') return hasMembership;
+      if (item.value === 'accountStatus') return hasAccountStates;
+      if (item.value === 'profileStatus') return hasReviews;
+      if (['assignmentNature', 'department', 'identity', 'workGroup'].includes(item.value)) return hasAssignments;
+      return true;
+    }),
+    sortModes: HR_PROFILE_SORT_OPTIONS.filter(item => {
+      if (item.value === 'student_id_asc') return hasStudentId;
+      if (item.value === 'membership_status') return hasMembership;
+      if (item.value === 'assignment_count_desc') return hasPositions;
+      if (item.value === 'profile_status') return hasReviews;
+      return true;
+    })
   };
 }
 
@@ -959,6 +983,14 @@ function getHrProfileReviewStatus(item) {
   // 旧接口的 none 也可能是新增必填项后资料不完整，不能据此认定未提交。
   if (item.reviewStatus !== undefined) return item.reviewStatus || '';
   return item.auditStatus === 'none' ? '' : item.auditStatus || '';
+}
+
+// 只转换展示值，生效和待审资料均按字段类型处理。日期样式的文本保留原样。
+function formatHrProfileValue(type, raw) {
+  const value = raw == null ? '' : String(raw);
+  if (type === 'date') return formatDateTextOnly(value);
+  if (type === 'datetime') return formatDateTimeText(normalizeDateTimeInstant(value)) || value;
+  return value;
 }
 
 function getHrProfileStatusOrder(auditStatus) {
@@ -1005,6 +1037,11 @@ function addFilterOption(optionMap, value, label) {
 }
 
 function buildHrProfileFilterOptions(rows = []) {
+  const hasPositions = rows.length > 0 && rows.every(row => getHrAssignmentCount(row) !== null);
+  const hasMembership = rows.some(row => row.membershipStatus === 'active' || row.membershipStatus === 'left');
+  const hasAccountStates = rows.some(row => row.showAccountState !== false && row.accountState);
+  const hasReviews = rows.length > 0 && rows.every(row => ['pending', 'approved', 'rejected', 'none'].includes(getHrProfileReviewStatus(row)));
+  const hasCompleteness = rows.length > 0 && rows.every(row => typeof row.isComplete === 'boolean');
   const assignmentNatures = new Map();
   const legacyNatureLabels = { staff: localeCopy.hrNatureStaff, liaison: localeCopy.hrNatureLiaison, other: localeCopy.hrNatureOther };
   const departments = new Map();
@@ -1031,26 +1068,26 @@ function buildHrProfileFilterOptions(rows = []) {
     String(a.label).localeCompare(String(b.label), 'zh-CN') || String(a.value).localeCompare(String(b.value))
   ));
   return {
-    ...hrDirectoryQueryOptions(rows),
-    membershipStatuses: [option('active', localeCopy.hrMembershipActive), option('left', localeCopy.hrMembershipLeft)],
-    positionStates: [option('with_position', localeCopy.hrWithPosition), option('without_position', localeCopy.hrWithoutPosition)],
+    ...hrDirectoryQueryOptions(rows, hasPositions, hasReviews, hasMembership, hasAccountStates),
+    membershipStatuses: hasMembership ? [option('active', localeCopy.hrMembershipActive), option('left', localeCopy.hrMembershipLeft)] : [],
+    positionStates: hasPositions ? [option('with_position', localeCopy.hrWithPosition), option('without_position', localeCopy.hrWithoutPosition)] : [],
     assignmentNatures: sortOptions(assignmentNatures),
     departments: sortOptions(departments),
     identities: sortOptions(identities),
     workGroups: sortOptions(workGroups),
-    profileStatuses: [
+    profileStatuses: hasReviews ? [
       option('pending', localeCopy.hrProfilePending), option('approved', localeCopy.hrProfileApproved),
       option('rejected', localeCopy.hrProfileRejected), option('none', localeCopy.hrProfileNone)
-    ],
-    completenessStates: [option('complete', localeCopy.hrProfileComplete), option('incomplete', localeCopy.hrProfileIncomplete)],
-    accountStates: [
+    ] : [],
+    completenessStates: hasCompleteness ? [option('complete', localeCopy.hrProfileComplete), option('incomplete', localeCopy.hrProfileIncomplete)] : [],
+    accountStates: hasAccountStates ? [
       option('verified', localeCopy.hrAccountActive),
       option('pending_verification', localeCopy.hrAccountPendingVerification),
       option('recovery_required', localeCopy.hrAccountRecoveryRequired),
       option('frozen', localeCopy.hrAccountFrozen),
       option('unbound', localeCopy.hrAccountUnbound),
       option('unknown', localeCopy.hrAccountUnknown)
-    ],
+    ] : [],
     bindingStates: rows.some(row => row.wxBindStatus === 'bound' || row.wxBindStatus === 'unbound')
       ? [option('bound', localeCopy.hrBindingBound), option('unbound', localeCopy.hrBindingUnbound)]
       : []
@@ -1071,11 +1108,15 @@ function applyHrProfileFilters(rows = [], filters = emptyHrProfileFilters()) {
     && includesSelected('identities', tuple.identityValue)
     && includesSelected('workGroups', tuple.workGroupValue);
   const filtered = (rows || []).filter((item) => {
-    if (!includesSelected('membershipStatuses', item.membershipStatus || 'active')) return false;
-    if (!includesSelected('positionStates', Number(item.assignmentCount || 0) > 0 ? 'with_position' : 'without_position')) return false;
+    if (!includesSelected('membershipStatuses', item.membershipStatus)) return false;
+    if (selected('positionStates').length) {
+      const count = getHrAssignmentCount(item);
+      if (count === null || !includesSelected('positionStates', count > 0 ? 'with_position' : 'without_position')) return false;
+    }
     if (!includesSelected('profileStatuses', getHrProfileReviewStatus(item))) return false;
-    if (!includesSelected('completenessStates', item.isComplete ? 'complete' : 'incomplete')) return false;
-    if (!includesSelected('accountStates', item.accountState || 'unbound')) return false;
+    if (selected('completenessStates').length && (typeof item.isComplete !== 'boolean'
+      || !includesSelected('completenessStates', item.isComplete ? 'complete' : 'incomplete'))) return false;
+    if (!includesSelected('accountStates', item.showAccountState === false ? '' : item.accountState)) return false;
     if (!includesSelected('bindingStates', item.wxBindStatus)) return false;
     const assignments = Array.isArray(item.assignments) ? item.assignments : [];
     const matchingAssignments = assignmentFiltersActive
@@ -1085,7 +1126,8 @@ function applyHrProfileFilters(rows = [], filters = emptyHrProfileFilters()) {
     if (!keyword) return true;
     if (field === 'name' || field === 'studentId') return matches(item[field]);
     if (field === 'membershipStatus') return matches(item.membershipStatusText);
-    if (field === 'accountStatus') return matches(item.accountStateText);
+    const accountText = item.showAccountState === false ? '' : item.accountStateText;
+    if (field === 'accountStatus') return matches(accountText);
     if (field === 'profileStatus') return matches(item.auditStatusText);
     // 岗位字段只搜索同一批符合筛选条件的岗位，使用可见名称，不搜索内部编号。
     const assignmentText = matchingAssignments.map(assignment => {
@@ -1096,7 +1138,7 @@ function applyHrProfileFilters(rows = [], filters = emptyHrProfileFilters()) {
       return [nature, tuple.department, tuple.identity, tuple.workGroup].filter(Boolean).join(' ');
     }).join(' ');
     return field === 'all'
-      ? matches([item.name, item.studentId, assignmentText, item.membershipStatusText, item.accountStateText, item.auditStatusText].join(' '))
+      ? matches([item.name, item.studentId, assignmentText, item.membershipStatusText, accountText, item.auditStatusText].join(' '))
       : matches(assignmentText);
   });
   const dateValue = (value) => value ? new Date(value).getTime() || 0 : 0;
@@ -1634,6 +1676,8 @@ module.exports = {
   HR_PROFILE_STATUS_OPTIONS,
   emptyHrProfileFilters,
   emptyHrProfileFilterOptions,
+  getHrAssignmentCount,
+  formatHrProfileValue,
   getHrProfileReviewStatus,
   getHrProfileStatusOrder,
   buildHrProfileFilterOptions,

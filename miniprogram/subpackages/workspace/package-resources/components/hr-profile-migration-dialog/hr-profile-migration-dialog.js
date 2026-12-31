@@ -1,5 +1,6 @@
 const validationCopy=require('../../locales/zh-CN/hrValueValidation');
 Component({
+behaviors:[require('../../../../../utils/operationEvents').use('!closeMembers confirmMembers noop')],
 properties:{
 visible:{type:Boolean,value:false},
 loading:{type:Boolean,value:false},

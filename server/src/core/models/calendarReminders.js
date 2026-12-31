@@ -12,6 +12,45 @@ const copy=require('../../locales/zh-CN/calendar');
 const identity=require('./unifiedIdentity');
 const {lockOrganizationDictionaryWrites}=require('../services/dictionaryUsage');
 
+const REMINDER_BATCH_SIZE = 100;
+
+async function deliverReminder(connection, orgId, eventId, item, starts, minutes, people, hrIds, adminIds) {
+  const key = 'calendar:' + eventId + ':' + item.occurrenceDate + ':' + minutes + ':' + starts;
+  const targetUrl = '/subpackages/workspace/pages/calendarDetail/calendarDetail?id=' + encodeURIComponent(eventId)
+    + '&date=' + item.occurrenceDate;
+  const startsAt = new Date(starts);
+  let created = 0;
+  for (let i = 0; i < people.length; i += REMINDER_BATCH_SIZE) {
+    const recipients = people.slice(i, i + REMINDER_BATCH_SIZE);
+    // 组织、日程及人员已在同一事务内锁定。用当前读获取并发任务刚刚提交的回执。
+    const [sent] = await connection.query(
+      `SELECT person_id FROM calendar_reminder_receipts
+        WHERE org_id=? AND event_id=? AND person_id IN (?) AND occurrence_date=? AND minutes_before=? AND starts_at=?
+        FOR UPDATE`,
+      [orgId, eventId, recipients.map(person => person.personId), item.occurrenceDate, minutes, startsAt]);
+    const sentIds = new Set(sent.map(row => row.person_id));
+    const notices = [], receipts = [];
+    for (const { personId } of recipients) {
+      if (sentIds.has(personId)) continue;
+      const hrId = hrIds.get(personId);
+      const recipientType = hrId ? 'user' : 'admin';
+      const recipientId = hrId || adminIds.get(personId);
+      if (!recipientId) continue;
+      notices.push({ id: generateId(), orgId, recipientType, recipientId, type: 'calendar_reminder',
+        title: copy.reminderTitle, description: copy.reminderText.replace('{title}', item.title), category: 'system',
+        targetType: 'calendar', targetId: eventId, targetUrl, eventKey: key + ':' + recipientType + ':' + recipientId });
+      receipts.push([generateId(), orgId, eventId, personId, item.occurrenceDate, minutes, startsAt]);
+    }
+    if (!notices.length) continue;
+    await notifications.batchCreate(notices, connection);
+    await connection.query(
+      'INSERT INTO calendar_reminder_receipts (id,org_id,event_id,person_id,occurrence_date,minutes_before,starts_at) VALUES ?',
+      [receipts]);
+    created += receipts.length;
+  }
+  return created;
+}
+
 // 每个组织独立事务；收据和通知同事务提交，重试不会重复投递。
 async function processOrganization(orgId,now=Date.now()) {
   return orgStorage.run(orgId,()=>pool.withTransaction(async connection=>{
@@ -31,37 +70,32 @@ async function processOrganization(orgId,now=Date.now()) {
     const external=await sources.read(connection,events,orgId,offset,from,to);
     const hrIds=new Map(catalog.people.map(person=>[person.personId,person.hrId]));
     const adminIds=new Map((await connection.query("SELECT person_id,legacy_admin_id FROM admin_grants WHERE org_id=? AND status='active' ORDER BY id",[orgId]))[0].map(row=>[row.person_id,row.legacy_admin_id]));
-    const missing=events.filter(event=>event.visibility==='private'&&!hrIds.has(event.creatorPersonId)).map(event=>event.creatorPersonId);
-    catalog.privateOwners=missing.length?(await connection.query(`SELECT id AS personId,name FROM persons WHERE id IN (${missing.map(()=>'?').join(',')})`,missing))[0].map(person=>({...person,assignments:[]})):[];
+    const privateOwners = await calendar.loadPrivateOwners(connection, events, catalog);
     let created=0;
     for(const event of events) {
       const instances=event.sourceKind==='manual'?occurrences.expand(event.spec,linked.changes.get(event.id)||[],from,to):(external.get(event.sourceKind+':'+event.sourceId)||[]).map(item=>Object.assign({},event.spec,item));
-      const base=calendar.members(event,catalog,[],null).filter(person=>activeIds.has(person.personId));
-      for(const item of instances) {
-        const starts=Date.parse(item.startAt),ends=Date.parse(item.endAt);
-        const people=base.filter(person=>!policy.hasExited(linked.exits.get(event.id)||[],person.personId,item.occurrenceDate));
-        if(starts<=now&&ends>now) {
+      let base;
+      for (const item of instances) {
+        const starts = Date.parse(item.startAt), ends = Date.parse(item.endAt);
+        if (ends <= now) continue;
+        // 只补发过去 24 小时到期的提醒。无须固化名单或提醒时，不展开组织成员。
+        const due = (item.reminders || []).filter(minutes => {
+          const time = starts - minutes * 60000;
+          return time <= now && time >= now - 86400000;
+        });
+        const running = starts <= now && ends > now;
+        if (!running && !due.length) continue;
+        if (!base) base = calendar.members(event, catalog, [], null, privateOwners).filter(person => activeIds.has(person.personId));
+        const exits = linked.exits.get(event.id) || [];
+        const people = exits.length
+          ? base.filter(person => !policy.hasExited(exits, person.personId, item.occurrenceDate))
+          : base;
+        if (running) {
           await connection.query(`INSERT INTO calendar_occurrence_records (id,org_id,event_id,occurrence_date,starts_at,ends_at,spec_json,participants_json,version)
             VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id`,[generateId(),orgId,event.id,item.occurrenceDate,new Date(starts),new Date(ends),JSON.stringify(item),JSON.stringify(people),event.version]);
         }
-        for(const minutes of item.reminders||[]) {
-          const due=starts-minutes*60000;
-          // 允许短暂离线后补送；活动结束后不再发送过期提醒。
-          if(due>now||due<now-86400000||ends<=now)continue;
-          for(const person of people) {
-            const recipientType=hrIds.get(person.personId)?'user':'admin';
-            const recipientId=hrIds.get(person.personId)||adminIds.get(person.personId);
-            if(!recipientId)continue;
-            const receipt=(await connection.query('SELECT id FROM calendar_reminder_receipts WHERE org_id=? AND event_id=? AND person_id=? AND occurrence_date=? AND minutes_before=? AND starts_at=?',[orgId,event.id,person.personId,item.occurrenceDate,minutes,new Date(starts)]))[0];
-            if(receipt.length)continue;
-            const key='calendar:'+event.id+':'+item.occurrenceDate+':'+minutes+':'+starts;
-            await notifications.batchCreate([{id:generateId(),orgId,recipientType,recipientId,type:'calendar_reminder',title:copy.reminderTitle,
-              description:copy.reminderText.replace('{title}',item.title),category:'system',targetType:'calendar',targetId:event.id,
-              targetUrl:'/subpackages/workspace/pages/calendarDetail/calendarDetail?id='+encodeURIComponent(event.id)+'&date='+item.occurrenceDate,
-              eventKey:key+':'+recipientType+':'+recipientId}],connection);
-            await connection.query('INSERT INTO calendar_reminder_receipts (id,org_id,event_id,person_id,occurrence_date,minutes_before,starts_at) VALUES (?,?,?,?,?,?,?)',[generateId(),orgId,event.id,person.personId,item.occurrenceDate,minutes,new Date(starts)]);
-            created++;
-          }
+        for (const minutes of due) {
+          created += await deliverReminder(connection, orgId, event.id, item, starts, minutes, people, hrIds, adminIds);
         }
       }
     }

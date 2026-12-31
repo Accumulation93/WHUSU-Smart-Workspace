@@ -108,6 +108,7 @@ vm.runInNewContext(fs.readFileSync(behaviorFile, 'utf8'), {
   module: { exports: {} },
   Behavior(value) { behavior = value; return value; },
   require(name) {
+    if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
     if (name.endsWith('/hrTemplateSwitchDraft') || name.includes('/locales/')) return localRequire(name);
     if (name.endsWith('/adminUtils')) return { showShortToast(message) { throw new Error(message); } };
     if (name.endsWith('/orgSession')) return {

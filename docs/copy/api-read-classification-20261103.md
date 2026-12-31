@@ -188,6 +188,6 @@ manageCalendarSubscription包含创建、轮换、撤销等状态变化，不能
 - `/previewAuditSubmissionDeletion`、`/previewVenueBookingDeletion`：adminRecordDeletion.js路由明确传remove=false，直接model.preview；preview事务内authorize并readRecord，读取记录、附件、证据及步骤计算revision。没有删除记录、文件清理任务、通知或审计写入。
 - 授权旧模式内部组织状态初始化仍可能发生；正式deleteAuditSubmission/deleteVenueBooking调用remove和processPending，必须按写操作，不能因共享handler而合并分类。
 
-## 明确排除：待审批列表附带补发通知
+## 场地待审列表的历史分类
 
-`/listPendingVenueApprovals`在venueUser.js:1413起对当前可处理待办异步检查hasPendingApprovalNotification，缺少时调用createVenueApprovalNotifications。它不只是查询：可能补发通知。按本轮“发通知不能算业务只读”的约定，暂不加入公共readOnly清单，不由文案改造擅自删除补发逻辑。页面层仍须区分列表读取失败与真正成功为空，不能显示全部处理完。
+2026-11-03 将 `/listPendingVenueApprovals` 排除在公共只读清单之外，当时依据是列表附带的通知处理。2026-12-31 复核时发现，这段处理已只清理旧通知，打开列表也可能清掉其他接收人的记录。现已移除读取时的通知处理，详见 docs/message-api.md。本次保留客户端原有分类与失败提示。页面仍须区分读取失败和确实没有待办。

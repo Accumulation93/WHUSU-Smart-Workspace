@@ -76,10 +76,28 @@ function matchesScorer(row, participant) {
     && fact(participant, 'identityIds') === (row.scorerIdentityId || row.scorer_identity_id)
     && nature.matches(row.natureIds ?? row.nature_ids, participant);
 }
+function targetCriteria(row) {
+  return (row.scopeType || row.scope_type) === 'criteria'
+    ? read(row.targetCriteria || row.target_criteria) : targetFields(row).targetCriteria;
+}
+
+// 同组还要求同部门。应评计划与历史条件使用相同的关联维度。
+function isRelative(criteria, key) {
+  return criteria[key] === 'same' || (key === 'departmentIds' && criteria.workGroupIds === 'same');
+}
+
+// 只有这些维度随评分人变化。排除本人仍需逐个判断，不属于范围分组条件。
+function relativeKey(criteria) {
+  const relative = criteria ? dimensions.filter(key => isRelative(criteria, key)) : [];
+  if (!relative.length) return null;
+  return relative.length === 1
+    ? row => fact(row, relative[0])
+    : row => JSON.stringify(relative.map(key => fact(row, key)));
+}
+
 function matchesTarget(row, scorer, target) {
   const mode = row.scopeType || row.scope_type;
   if (mode === 'assignments') return (read(row.targetAssignmentIds || row.target_assignment_ids) || []).includes(assignment(target));
-  const criteria = mode === 'criteria' ? read(row.targetCriteria || row.target_criteria) : targetFields(row).targetCriteria;
-  return matchesCriteria(criteria, target, scorer);
+  return matchesCriteria(targetCriteria(row), target, scorer);
 }
-module.exports = { ids, normalize, dimensions, matchesCriteria, matchesTarget, matchesScorer, scorerFields, targetFields };
+module.exports = { ids, normalize, dimensions, assignment, fact, matchesCriteria, matchesTarget, matchesScorer, scorerFields, targetFields, targetCriteria, isRelative, relativeKey };

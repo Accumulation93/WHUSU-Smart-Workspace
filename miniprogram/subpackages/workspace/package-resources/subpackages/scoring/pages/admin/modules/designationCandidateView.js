@@ -1,42 +1,42 @@
 'use strict';
 
-const _0=[
+const i=[
 'identity_only',
 'same_department_identity',
 'same_work_group_identity'
 ];
 
-function filterCandidatesForClause(_1,_2){
-const _3=Array.isArray(_1)?_1:[];
-const _4=_2||{};
-const _5=_4.scopeType||'all_people';
-const _6=_4.granteeDepartmentId||'';
-const _7=_4.granteeIdentityId||'';
-const _8=_4.targetIdentityId||'';
-const _9=new Set();
+function filterCandidatesForClause(e,j){
+const f=Array.isArray(e)?e:[];
+const c=j||{};
+const b=c.scopeType||'all_people';
+const d=c.granteeDepartmentId||'';
+const k=c.granteeIdentityId||'';
+const g=c.targetIdentityId||'';
+const h=new Set();
 
-if(_5==='same_work_group_identity'||_5==='same_work_group_all'){
-_3.forEach(function(_a){
-if(_a.departmentId===_6
-&&_a.identityId===_7
-&&(!_4.granteeNatureIds||_4.granteeNatureIds.indexOf(_a.assignmentNature)>=0)
-&&_a.workGroupId){
-_9.add(_a.workGroupId);
+if(b==='same_work_group_identity'||b==='same_work_group_all'){
+f.forEach(function(a){
+if(a.departmentId===d
+&&a.identityId===k
+&&(!c.granteeNatureIds||c.granteeNatureIds.indexOf(a.assignmentNature)>=0)
+&&a.workGroupId){
+h.add(a.workGroupId);
 }
 });
 }
 
-return _3.filter(function(_a){
-if(_4.natureIds&&_4.natureIds.indexOf(_a.assignmentNature)<0)return false;
-if((_8||_0.includes(_5))
-&&_a.identityId!==_8)return false;
-if(_5==='all_people'||_5==='identity_only')return true;
-if(_5==='same_department_identity'||_5==='same_department_all'){
-return _a.departmentId===_6;
+return f.filter(function(a){
+if(c.natureIds&&c.natureIds.indexOf(a.assignmentNature)<0)return false;
+if((g||i.includes(b))
+&&a.identityId!==g)return false;
+if(b==='all_people'||b==='identity_only')return true;
+if(b==='same_department_identity'||b==='same_department_all'){
+return a.departmentId===d;
 }
-if(_5==='same_work_group_identity'||_5==='same_work_group_all'){
-return _a.departmentId===_6
-&&_9.has(_a.workGroupId);
+if(b==='same_work_group_identity'||b==='same_work_group_all'){
+return a.departmentId===d
+&&h.has(a.workGroupId);
 }
 return false;
 });

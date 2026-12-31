@@ -56,9 +56,9 @@ async function getAllWithDirectory() {
   return rows;
 }
 
-async function getById(id) {
+async function getById(id, connection = pool) {
   const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query(
+  const [rows] = await connection.query(
     `SELECT h.* FROM hr_info h
       WHERE h.id = ? AND h.org_id = ?
         AND EXISTS (
@@ -179,12 +179,12 @@ async function getByIdIncludingFormer(id) {
   return rows[0] || null;
 }
 
-async function getByIds(ids) {
+async function readActiveByIds(ids, namesOnly, connection = pool) {
   if (!ids.length) return [];
   const orgId = await getCurrentOrgId();
   const placeholders = ids.map(() => '?').join(',');
-  const [rows] = await pool.query(
-    `SELECT h.* FROM hr_info h
+  const [rows] = await connection.query(
+    `SELECT ${namesOnly ? 'h.id, h.name' : 'h.*'} FROM hr_info h
       WHERE h.id IN (${placeholders}) AND h.org_id = ?
         AND EXISTS (
           SELECT 1 FROM organization_memberships om
@@ -194,6 +194,14 @@ async function getByIds(ids) {
     [...ids, orgId]
   );
   return rows;
+}
+
+function getByIds(ids) {
+  return readActiveByIds(ids, false);
+}
+
+function getNamesByIds(ids, connection) {
+  return readActiveByIds(ids, true, connection);
 }
 
 async function getByScopes(scopes) {
@@ -272,6 +280,7 @@ module.exports = {
   getByIdIncludingFormer,
   getByIdInOrg,
   getByIds,
+  getNamesByIds,
   getByStudentId,
   getByStudentIdIncludingFormer,
   getByStudentIdGlobal,

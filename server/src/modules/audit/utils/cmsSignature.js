@@ -3,11 +3,13 @@
 const crypto = require('crypto');
 const forge = require('node-forge');
 const { EVIDENCE_OID, MAX_MANIFEST_BYTES, fail, sha256, equalHex, canonicalBytes, assertManifest } = require('./signingProtocol');
+const { requestTrustedTimestamp } = require('../services/signingTimestampAuthority');
 const A = forge.asn1;
 const O = { data: '1.2.840.113549.1.7.1', signedData: '1.2.840.113549.1.7.2',
   contentType: '1.2.840.113549.1.9.3', messageDigest: '1.2.840.113549.1.9.4',
   sha256: '2.16.840.1.101.3.4.2.1', rsa: '1.2.840.113549.1.1.1',
-  rsaSha256: '1.2.840.113549.1.1.11', signingCertificateV2: '1.2.840.113549.1.9.16.2.47' };
+  rsaSha256: '1.2.840.113549.1.1.11', signingCertificateV2: '1.2.840.113549.1.9.16.2.47',
+  signatureTimestampToken: '1.2.840.113549.1.9.16.2.14' };
 const MAX_CMS_BYTES = 2 * 1024 * 1024;
 const node = (type, constructed, value, tag = A.Class.UNIVERSAL) => A.create(tag, type, constructed, value);
 const seq = value => node(A.Type.SEQUENCE, true, value);
@@ -97,14 +99,18 @@ function certificateParts(certDer) {
 }
 function validateIdentity(identity) {
   const cert = new crypto.X509Certificate(identity.certificatePem);
-  const key = crypto.createPrivateKey(identity.privateKeyPem);
-  if (key.asymmetricKeyType !== 'rsa' || key.asymmetricKeyDetails.modulusLength < 2048
-    || !crypto.createPublicKey(key).export({ type: 'spki', format: 'der' }).equals(cert.publicKey.export({ type: 'spki', format: 'der' }))) fail('signing_key_invalid');
+  const externalSigner = typeof identity.signerSign === 'function';
+  const key = externalSigner ? null : crypto.createPrivateKey(identity.privateKeyPem);
+  if (cert.publicKey.asymmetricKeyType !== 'rsa' || cert.publicKey.asymmetricKeyDetails.modulusLength < 2048
+    || (!externalSigner && (key.asymmetricKeyType !== 'rsa' || key.asymmetricKeyDetails.modulusLength < 2048
+      || !crypto.createPublicKey(key).export({ type: 'spki', format: 'der' })
+        .equals(cert.publicKey.export({ type: 'spki', format: 'der' }))))) fail('signing_key_invalid');
   if (Date.now() < Date.parse(cert.validFrom) || Date.now() > Date.parse(cert.validTo)) fail('signing_certificate_expired');
   return { cert, key };
 }
-function signCms(content, identity, options = {}) {
-  const { cert, key } = validateIdentity(identity);
+function prepareCms(content, identity, options = {}) {
+  if (!Buffer.isBuffer(content)) fail('cms_content_missing');
+  const { cert } = validateIdentity(identity);
   const parts = certificateParts(cert.raw);
   const attrs = [attr(O.contentType, oid(O.data)), attr(O.messageDigest, octets(Buffer.from(sha256(content), 'hex'))),
     attr(O.signingCertificateV2, seq([seq([seq([octets(Buffer.from(sha256(cert.raw), 'hex'))])])]))];
@@ -113,9 +119,9 @@ function signCms(content, identity, options = {}) {
     attrs.push(attr(EVIDENCE_OID, octets(canonicalBytes({ manifest: options.manifest, sha256: sha256(manifestBytes) }))));
   }
   const signedAttrs = set(attrs);
-  const signature = crypto.sign('sha256', der(signedAttrs), key);
+  const signedAttributesBytes = der(signedAttrs);
   const signerInfo = seq([integer(1), seq([parts.issuer, parts.serial]), algorithm(O.sha256),
-    context(signedAttrs.value), algorithm(O.rsa), octets(signature)]);
+    context(signedAttrs.value), algorithm(O.rsa)]);
   const certNodes = [parts.cert];
   const chain = String(identity.certificateChainPem || '').match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
   chain.forEach(pem => {
@@ -123,10 +129,46 @@ function signCms(content, identity, options = {}) {
     if (!chainCert.raw.equals(cert.raw)) certNodes.push(parse(chainCert.raw));
   });
   const eContent = options.encapsulated ? [oid(O.data), context([octets(content)])] : [oid(O.data)];
+  return { cert, signedAttributesBytes, signerInfo, certNodes, eContent };
+}
+function encodeCms(prepared, signature, timestampToken) {
+  if (!Buffer.isBuffer(signature) || !signature.length) fail('cms_signature_invalid');
+  if (!crypto.verify('sha256', prepared.signedAttributesBytes, prepared.cert.publicKey, signature)) {
+    fail('cms_signature_invalid');
+  }
+  const signerInfoValues = prepared.signerInfo.value.concat([octets(signature)]);
+  if (timestampToken) {
+    if (!Buffer.isBuffer(timestampToken) || !timestampToken.length) fail('timestamp_token_invalid');
+    inspectDer(timestampToken);
+    const token = parse(timestampToken);
+    if (!universal(token, A.Type.SEQUENCE, true) || oidValue(token.value[0]) !== O.signedData) {
+      fail('timestamp_token_invalid');
+    }
+    const unsignedAttrs = set([attr(O.signatureTimestampToken, token)]);
+    signerInfoValues.push(context(unsignedAttrs.value, 1));
+  }
+  const signerInfo = seq(signerInfoValues);
   const encoded = der(seq([oid(O.signedData), context([seq([integer(1), set([algorithm(O.sha256)]),
-    seq(eContent), context(set(certNodes).value), set([signerInfo])])])]));
+    seq(prepared.eContent), context(set(prepared.certNodes).value), set([signerInfo])])])]));
   if (encoded.length > MAX_CMS_BYTES) fail('cms_size_invalid');
   return encoded;
+}
+function signCms(content, identity, options = {}) {
+  if (typeof identity.signerSign === 'function') fail('cms_external_signer_async_required');
+  if (identity.timestampAuthority) fail('cms_external_timestamp_async_required');
+  const prepared = prepareCms(content, identity, options);
+  const { key } = validateIdentity(identity);
+  return encodeCms(prepared, crypto.sign('sha256', prepared.signedAttributesBytes, key));
+}
+async function signCmsWithIdentity(content, identity, options = {}) {
+  const prepared = prepareCms(content, identity, options);
+  const signature = typeof identity.signerSign === 'function'
+    ? await identity.signerSign(prepared.signedAttributesBytes)
+    : crypto.sign('sha256', prepared.signedAttributesBytes, validateIdentity(identity).key);
+  const timestampToken = identity.timestampAuthority
+    ? await requestTrustedTimestamp(signature, identity.timestampAuthority)
+    : null;
+  return encodeCms(prepared, signature, timestampToken);
 }
 function oneAttribute(attrs, name, required = true) {
   const entries = attrs.filter(item => oidValue(item.value && item.value[0]) === name);
@@ -158,7 +200,7 @@ function verifyCms(cmsDer, detachedContent, options = {}) {
     const signers = body[body.length - 1];
     if (certContainer.length !== 1 || signers.type !== A.Type.SET || signers.value.length !== 1) fail('cms_signer_invalid');
     const si = signers.value[0].value;
-    if (si.length !== 6 || !universal(si[0], A.Type.INTEGER, false) || si[0].value !== '\x01'
+    if (![6, 7].includes(si.length) || !universal(si[0], A.Type.INTEGER, false) || si[0].value !== '\x01'
       || !validAlgorithm(si[2], [O.sha256]) || !validAlgorithm(si[4], [O.rsa, O.rsaSha256])
       || !universal(si[5], A.Type.OCTETSTRING, false)) fail('cms_algorithm_unsupported');
     const sid = si[1];
@@ -198,8 +240,28 @@ function verifyCms(cmsDer, detachedContent, options = {}) {
       if (!encoded.equals(canonicalBytes(value)) || !equalHex(value.sha256, sha256(assertManifest(value.manifest)))) fail('evidence_manifest_invalid');
       manifest = value.manifest;
     }
+    let timestampToken = null;
+    if (si.length === 7) {
+      const unsigned = si[6];
+      if (unsigned.tagClass !== A.Class.CONTEXT_SPECIFIC || unsigned.type !== 1
+        || !unsigned.constructed || !Array.isArray(unsigned.value) || unsigned.value.length !== 1) {
+        fail('cms_unsigned_attributes_invalid');
+      }
+      const unsignedAttribute = unsigned.value[0];
+      if (!universal(unsignedAttribute, A.Type.SEQUENCE, true) || unsignedAttribute.value.length !== 2
+        || oidValue(unsignedAttribute.value[0]) !== O.signatureTimestampToken
+        || !universal(unsignedAttribute.value[1], A.Type.SET, true)
+        || unsignedAttribute.value[1].value.length !== 1) fail('cms_unsigned_attributes_invalid');
+      const token = unsignedAttribute.value[1].value[0];
+      if (!universal(token, A.Type.SEQUENCE, true) || oidValue(token.value[0]) !== O.signedData) {
+        fail('timestamp_token_invalid');
+      }
+      timestampToken = der(token).toString('base64');
+    }
+    const certificateChainPems = certContainer[0].value.map(item => new crypto.X509Certificate(der(item)).toString());
     return { ok: true, reasonCode: 'cms_signature_valid', content, manifest,
       certificatePem: cert.toString(), certificateFingerprint: sha256(cert.raw), certificateBound: Boolean(binding),
+      certificateChainPems, signatureBase64: binary(si[5]).toString('base64'), timestampToken,
       certificateValidFrom: new Date(cert.validFrom).toISOString(), certificateValidTo: new Date(cert.validTo).toISOString(),
       certificateTimeValid: Date.now() >= Date.parse(cert.validFrom) && Date.now() <= Date.parse(cert.validTo),
       // 名称仅供诊断，不作为身份授权来源。旧证书学号不进入响应。
@@ -210,4 +272,4 @@ function verifyCms(cmsDer, detachedContent, options = {}) {
   }
 }
 
-module.exports = { signCms, verifyCms, MAX_CMS_BYTES, inspectDer, validateIdentity };
+module.exports = { signCms, signCmsWithIdentity, verifyCms, MAX_CMS_BYTES, inspectDer, validateIdentity };

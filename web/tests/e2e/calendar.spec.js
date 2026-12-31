@@ -4,6 +4,7 @@ import {mockApi,CURRENT_CONTEXT} from './fixtures.js';
 import feedbackCopy from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import copy from '../../src/locales/zh-CN/shared/calendar.js';
+import insights from '../../src/locales/zh-CN/shared/workspaceInsights.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 
 test('日程共享 Hero 随工作角色切换配色且只保留一份卡片间距', async ({ page }, testInfo) => {
@@ -71,6 +72,47 @@ async function setup(page){
   });
   return calls;
 }
+
+test('calendar monthly insights account for all covered days and count each occurrence only once', async ({page}, info) => {
+  await setup(page);
+  const event = (id, day, until, sourceKind) => ({
+    id, occurrenceDate: day, title: id, sourceKind,
+    startAt: day+'T10:00:00+08:00', endAt: until+'T00:00:00+08:00'
+  });
+  const items = [
+    event('off-month', '2026-10-29', '2026-10-31', 'manual'),
+    event('meet', '2026-10-31', '2026-11-03', 'manual'),
+    event('meet', '2026-11-12', '2026-11-13', 'manual'),
+    event('lecture', '2026-11-02', '2026-11-04', 'venue_booking')
+  ];
+  let reads = 0;
+  await page.route('**/api/getCalendar', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', items } });
+  });
+  await page.goto('/web/calendar?date=2026-11-02');
+  const panel = page.getByRole('region', { name: insights.calendar.title, exact: true });
+  await panel.getByRole('button', { name: insights.open }).click();
+  await expect(panel.locator('.insight-number')).toHaveText('3');
+  await expect(panel.locator('.insight-column')).toHaveCount(30);
+  await expect(panel).toContainText(insights.calendar.multiple);
+  await expect(panel.locator('dd strong')).toHaveText(['2', '1']);
+  await panel.getByRole('button', { name: insights.point('2026-11-01', 1) }).click();
+  await expect(panel.locator('.insight-reading')).toHaveText(insights.point('2026-11-01', 1));
+  await panel.screenshot({ path: info.outputPath('month-insights.png'), animations: 'disabled' });
+  await panel.getByRole('button', { name: insights.point('2026-11-30', 0) }).click();
+  await expect(panel.locator('.insight-reading')).toHaveText(insights.point('2026-11-30', 0));
+  await panel.getByRole('button', { name: copy.manual, exact: true }).click();
+  await expect(panel.locator('.insight-number')).toHaveText('2');
+  await expect(page.locator('.calendar-event')).toHaveCount(2);
+  await page.getByLabel(copy.search).fill('lecture');
+  await expect(panel.locator('.insight-number')).toHaveText('1');
+  await page.getByLabel(copy.search).clear();
+  await expect(panel.locator('.insight-number')).toHaveText('3');
+  await panel.getByRole('button', { name: insights.close }).click();
+  await expect(panel.locator('.insight-column')).toHaveCount(0);
+  expect(reads).toBe(1);
+});
 
 test('calendar rejects invalid route dates and keeps navigation working after clearing a date',async({page})=>{
   const calls=await setup(page);
@@ -214,9 +256,7 @@ test('日程四种视图和空状态可用，页面不横向溢出',async({page}
   expect(Math.max(...actions.map(item=>item.y))-Math.min(...actions.map(item=>item.y))).toBeLessThan(1);
   expect(Math.max(...actions.map(item=>item.height))-Math.min(...actions.map(item=>item.height))).toBeLessThan(1);
   const controls=await page.locator('.calendar-navigation').evaluate(element=>Array.from(element.children).map(child=>child.getBoundingClientRect().top));
-  expect(Math.max(...controls.slice(0,3))-Math.min(...controls.slice(0,3))).toBeLessThan(2);
-  if(page.viewportSize().width<520)expect(controls[3]).toBeGreaterThan(controls[0]);
-  else expect(Math.max(...controls)-Math.min(...controls)).toBeLessThan(2);
+  expect(Math.max(...controls)-Math.min(...controls)).toBeLessThan(2);
   const search=await page.locator('.search-field').evaluate(element=>{const icon=element.querySelector('svg,img'),input=element.querySelector('input');return icon ? Math.abs((icon.getBoundingClientRect().top+icon.getBoundingClientRect().height/2)-(input.getBoundingClientRect().top+input.getBoundingClientRect().height/2)) : 999;});
   expect(search).toBeLessThan(2);
   for(const mode of ['month','week','day','list']){

@@ -1,7 +1,7 @@
 'use strict';
 const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
 Component({
-behaviors:[pageKeyboardBehavior],
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!noop onIdentityFieldInput'),pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 activeTab:{type:String,value:''},

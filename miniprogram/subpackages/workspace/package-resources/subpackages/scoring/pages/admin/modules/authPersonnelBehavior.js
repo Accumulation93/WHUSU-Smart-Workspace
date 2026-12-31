@@ -1,138 +1,140 @@
-const _0=require('../../../../../utils/actionFeedback');
-const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
+const f=require('../../../../../utils/actionFeedback');
+const _1s=require('../../../../../../../../locales/zh-CN/requestFeedback');
+const b=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
 const{callFunction,showShortToast,getErrorText,createResultError,formatAuditTime,formatAuditDetailTime}=require('../../../../../../../../utils/api');
-const _2=require('../../../../../../../../utils/authContext');
-const _3=require('../../../../../../../../utils/orgSession');
+const _1t=require('../../../../../../../../utils/authContext');
+const d=require('../../../../../../../../utils/orgSession');
 const appToast=require('../../../../../../../../utils/appToast');
-const _4=require('../../../../../../../../utils/dialogFocus');
-const _5=require('../../../../../../../../utils/dateTime');
+const _1=require('../../../../../../../../utils/dialogFocus');
+const _q=require('../../../../../../../../utils/dateTime');
 const{describeProfile}=require('../../../../../utils/hrProfileStatusView');
-const _6=require('../../../../../../../../locales/zh-CN/home').text;
-const _7=require('../../../../../../../../locales/zh-CN/authorization');
-const _8=_7.unified;
-const _9=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+const _1u=require('../../../../../../../../locales/zh-CN/home').text;
+const K=require('../../../../../../../../locales/zh-CN/authorization');
+const j=K.unified;
+const _f=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const{buildCsv,saveAndShareFile}=require('../../../../../utils/tableFile');
 
-const _a=2000;
+const _g=2000;
 
 function splitPolicyDateTime(value){
-return value?_5.splitSystemDateTime(value):{date:'',time:''};
+return value?_q.splitSystemDateTime(value):{date:'',time:''};
 }
 
-function combinePolicyDateTime(_b,_c){
-return _b?_5.systemDateTimeToIsoUtc(_b,_c||'00:00'):'';
+function combinePolicyDateTime(_r,_1v){
+return _r?_q.systemDateTimeToIsoUtc(_r,_1v||'00:00'):'';
 }
 
-function decorateClaim(_d){
-return Object.assign({},_d,{
+function decorateClaim(a){
+return Object.assign({},a,{
 selected:false,
-createdText:formatAuditTime(String(_d.createdAt||''),_d.createdAtReviewStatus),
-expiresText:formatAuditTime(String(_d.expiresAt||''),_d.expiresAtReviewStatus)
+createdText:formatAuditTime(String(a.createdAt||''),a.createdAtReviewStatus),
+expiresText:formatAuditTime(String(a.expiresAt||''),a.expiresAtReviewStatus)
 });
 }
 
-function decorateAccount(_d){
-const _e={
-verified:_1.copy_8e4abe3d58,
-frozen:_1.copy_ddaba44b59,
-recovery_required:_1.copy_16399ef078
+function decorateAccount(a){
+const L={
+verified:b.copy_8e4abe3d58,
+frozen:b.copy_ddaba44b59,
+recovery_required:b.copy_16399ef078
 };
-return Object.assign({},_d,{
+return Object.assign({},a,{
 selected:false,
-statusLabel:_e[_d.accountStatus]||_1.accountStateUnknown
+statusLabel:L[a.accountStatus]||b.accountStateUnknown
 });
 }
 
-function decorateGovernanceRow(_d,_f){
-const _g=Boolean(_d&&_d.auth);
-const auth=Object.assign({},_d&&_d.auth||{});
-const _h=typeof auth.hasActiveBinding==='boolean'
-?(auth.hasActiveBinding?'bound':'unbound'):'unknown';
-const _i=String(_d&&_d.wxBindStatus||_h);
+function decorateGovernanceRow(a,g){
+const w=Boolean(a&&a.auth);
+const h=Object.assign({},a&&a.auth||{});
+const _1w=typeof h.hasActiveBinding==='boolean'
+?(h.hasActiveBinding?'bound':'unbound'):'unknown';
+const _s=String(a&&a.wxBindStatus||_1w);
 let accountState='unknown';
-let accountStateText=_1.accountStateUnknown;
+let accountStateText=b.accountStateUnknown;
 let accountStateClass='unbound-chip';
-if(auth.status==='frozen'){
+if(h.status==='frozen'){
 accountState='frozen';
-accountStateText=_1.copy_f6eb285e87;
+accountStateText=b.copy_f6eb285e87;
 accountStateClass='frozen-chip';
-}else if(auth.status==='recovery_required'){
+}else if(h.status==='recovery_required'){
 accountState='recovery_required';
-accountStateText=_1.copy_16399ef078;
+accountStateText=b.copy_16399ef078;
 accountStateClass='activation-chip';
-}else if(auth.status==='verified'){
+}else if(h.status==='verified'){
 accountState='verified';
-accountStateText=_1.copy_8e4abe3d58;
+accountStateText=b.copy_8e4abe3d58;
 accountStateClass='current-chip';
-}else if(_g&& !_d.accountId){
+}else if(h.status==='pending_verification'&&a.accountId===''){
 accountState='unbound';
-accountStateText=_1.accountNotCreated;
-}else if(auth.status==='pending_verification'){
+accountStateText=b.accountNotCreated;
+}else if(h.status==='pending_verification'&&typeof a.accountId==='string'&&a.accountId.trim()){
 accountState='pending_verification';
-accountStateText=_1.accountPendingVerification;
+accountStateText=b.accountPendingVerification;
 accountStateClass='activation-chip';
 }
-const verificationText=auth.hasActiveClaimCode||auth.hasActiveInvite
-?_1.copy_ddd0a0c28a
-:auth.hasPendingClaim
-?_1.copy_2b6803bda1
-:auth.hasBindingHistory
-?_1.copy_4c36a79f14
-:_1.copy_202391487f;
-const recoveryText=auth.hasRecoveryCode
-?_1.copy_2e5c18ad5a
-:_d&&_d.accountId
-?_1.copy_a2c1301ea7
-:_1.copy_2f9c8ba49c;
-return Object.assign({},_d,{
-auth,
-wxBindStatus:_i,
-governanceAvailable:_g,
-selected:Boolean(_f),
+const verificationText=h.hasActiveClaimCode||h.hasActiveInvite
+?b.copy_ddd0a0c28a
+:h.hasPendingClaim
+?b.copy_2b6803bda1
+:h.hasBindingHistory
+?b.copy_4c36a79f14
+:b.copy_202391487f;
+const recoveryText=h.hasRecoveryCode
+?b.copy_2e5c18ad5a
+:a&&a.accountId
+?b.copy_a2c1301ea7
+:b.copy_2f9c8ba49c;
+return Object.assign({},a,{
+
+auth:w?h:null,
+wxBindStatus:_s,
+governanceAvailable:w,
+selected:Boolean(g),
 accountState,
 accountStateText,
 accountStateClass,
 verificationText,
 recoveryText,
 showVerificationStatus:accountState==='unbound'||accountState==='pending_verification',
-canIssueVerification:Boolean(_g&&auth.status==='pending_verification'
-&&(auth.hasPendingClaim|| !auth.hasBindingHistory)),
-canRevokeVerification:Boolean(_g&&(auth.hasActiveClaimCode||auth.hasActiveInvite)),
-canIssueRecovery:Boolean(_g&&_d&&_d.accountId&&auth.status!=='frozen'),
-canRevokeRecovery:Boolean(_g&&_d&&_d.accountId&&auth.hasRecoveryCode&&auth.status!=='frozen'),
-canUnbindWechat:Boolean(_g&&_d&&_d.personId&&(_i==='bound'||auth.hasActiveBinding)),
-canSelectForAuth:Boolean(_g&&(
-(auth.hasPendingClaim|| !auth.hasBindingHistory)
-||(_d&&_d.accountId&&auth.status!=='frozen')
+canIssueVerification:Boolean(w&&h.status==='pending_verification'
+&&(h.hasPendingClaim|| !h.hasBindingHistory)),
+canRevokeVerification:Boolean(w&&(h.hasActiveClaimCode||h.hasActiveInvite)),
+canIssueRecovery:Boolean(w&&a&&a.accountId&&h.status!=='frozen'),
+canRevokeRecovery:Boolean(w&&a&&a.accountId&&h.hasRecoveryCode&&h.status!=='frozen'),
+canUnbindWechat:Boolean(w&&a&&a.personId&&(_s==='bound'||h.hasActiveBinding)),
+canSelectForAuth:Boolean(w&&(
+(h.hasPendingClaim|| !h.hasBindingHistory)
+||(a&&a.accountId&&h.status!=='frozen')
 ))
 });
 }
 
-function matchesKeyword(_d,_j){
-if(!_j)return true;
-const _k=[_d.name,_d.studentId,_d.organizationName,
-_d.requestedOrganizationName,_d.departmentName,_d.identityName,
-_d.workGroupName].filter(Boolean).join(' ').toLowerCase();
-return _k.indexOf(_j.toLowerCase())>=0;
+function matchesKeyword(a,D){
+if(!D)return true;
+const _1x=[a.name,a.studentId,a.organizationName,
+a.requestedOrganizationName,a.departmentName,a.identityName,
+a.workGroupName].filter(Boolean).join(' ').toLowerCase();
+return _1x.indexOf(D.toLowerCase())>=0;
 }
 
 function uniquePeople(rows){
-const _l=new Set();
-return(rows||[]).filter(function(_d){
-const id=String(_d.personId||'');
-if(!id||_l.has(id))return false;
-_l.add(id);
+const _t=new Set();
+return(rows||[]).filter(function(a){
+const id=String(a.personId||'');
+if(!id||_t.has(id))return false;
+_t.add(id);
 return true;
 });
 }
 
-function splitIntoBatches(ids,_m){
+function splitIntoBatches(ids,_u){
 const rows=Array.from(new Set((ids||[]).map(String).filter(Boolean)));
-const _n=[];
-for(let index=0;index<rows.length;index+=_m){
-_n.push(rows.slice(index,index+_m));
+const M=[];
+for(let index=0;index<rows.length;index+=_u){
+M.push(rows.slice(index,index+_u));
 }
-return _n;
+return M;
 }
 
 async function runBatchedAuthAction(options){
@@ -143,51 +145,51 @@ error.silent=true;
 throw error;
 }
 };
-const _n=splitIntoBatches(options.ids,options.batchSize);
+const M=splitIntoBatches(options.ids,options.batchSize);
 const results=[];
 const completedIds=[];
 const failures=[];
-for(let index=0;index<_n.length;index+=1){
+for(let index=0;index<M.length;index+=1){
 assertCurrent();
 if(options.isCurrent&& !options.isCurrent())break;
-const _o=_n[index];
+const x=M[index];
 try{
 const data=Object.assign({},options.extraData||{},{
 action:options.action,
-[options.idField]:_o
+[options.idField]:x
 });
-const _p=await callFunction({name:options.name,data});
+const c=await callFunction({name:options.name,data});
 assertCurrent();
-if(_p.status!=='success'){
-const _q=['invalid_params','forbidden','permission_denied','auth_failed','not_found'].indexOf(_p.code||_p.status)!== -1;
-failures.push({ids:_o,state:_q?'rejected':'unknown'});
-if(options.onOutcome)options.onOutcome(_o,_q?'rejected':'unknown');
+if(c.status!=='success'){
+const _v=['invalid_params','forbidden','permission_denied','auth_failed','not_found'].indexOf(c.code||c.status)!== -1;
+failures.push({ids:x,state:_v?'rejected':'unknown'});
+if(options.onOutcome)options.onOutcome(x,_v?'rejected':'unknown');
 continue;
 }
-results.push(_p);
-const _r=options.idField==='claimIds'?'claimId':options.idField==='personIds'?'personId':'accountId';
-const _s=options.action.indexOf('issue')===0
-?new Set((_p.issued||[]).filter(_d=>_d.code||_d.verificationCode).map(_d=>String(_d[_r]||''))):null;
-const _t=_s?_o.filter(id=>_s.has(id)):_o;
-const _u=_s?_o.filter(id=> !_s.has(id)):[];
-completedIds.push.apply(completedIds,_t);
-if(options.onOutcome)options.onOutcome(_t,'confirmed');
-if(_u.length){
-failures.push({ids:_u,state:'unknown'});
-if(options.onOutcome)options.onOutcome(_u,'unknown');
+results.push(c);
+const _1y=options.idField==='claimIds'?'claimId':options.idField==='personIds'?'personId':'accountId';
+const _2=options.action.indexOf('issue')===0
+?new Set((c.issued||[]).filter(a=>a.code||a.verificationCode).map(a=>String(a[_1y]||''))):null;
+const _w=_2?x.filter(id=>_2.has(id)):x;
+const _h=_2?x.filter(id=> !_2.has(id)):[];
+completedIds.push.apply(completedIds,_w);
+if(options.onOutcome)options.onOutcome(_w,'confirmed');
+if(_h.length){
+failures.push({ids:_h,state:'unknown'});
+if(options.onOutcome)options.onOutcome(_h,'unknown');
 }
 }catch(error){
 assertCurrent();
-failures.push({ids:_o,state:'unknown'});
-if(options.onOutcome)options.onOutcome(_o,'unknown');
+failures.push({ids:x,state:'unknown'});
+if(options.onOutcome)options.onOutcome(x,'unknown');
 }
 }
 return{results,completedIds,failures};
 }
 
-function flattenIssued(_v){
-return(_v.results||[]).reduce(function(rows,_p){
-return rows.concat(_p.issued||[]);
+function flattenIssued(o){
+return(o.results||[]).reduce(function(rows,c){
+return rows.concat(c.issued||[]);
 },[]);
 }
 
@@ -196,53 +198,53 @@ return rows.concat(_p.issued||[]);
  * 号码只在生成时展示一次，弹窗必须同时带上号码种类，
  * 标题、导出列名和导出文件名都按种类区分，避免恢复码被当成认证码。
  */
-function issuedCodesDialogData(_w,rows,_x){
+function issuedCodesDialogData(N,rows,_1z){
 return Object.assign({
 authIssuedCodes:rows,
-authIssuedCodeKind:_w==='recovery'?'recovery':'verification'
-},_x||{},{showAuthCodeDialog:rows.length>0});
+authIssuedCodeKind:N==='recovery'?'recovery':'verification'
+},_1z||{},{showAuthCodeDialog:rows.length>0});
 }
 
-function issuedCodeTexts(_w){
-const _y=_w==='recovery';
+function issuedCodeTexts(N){
+const _3=N==='recovery';
 return{
-codeLabel:_y?_1.credentialExportColumnRecoveryCode:_1.credentialExportColumnVerificationCode,
-fileName:_y?_1.credentialExportFileRecovery:_1.credentialExportFileVerification,
-sheetName:_y?_1.credentialExportSheetRecovery:_1.credentialExportSheetVerification,
-emptyText:_y?_1.credentialExportEmptyRecovery:_1.credentialExportEmptyVerification
+codeLabel:_3?b.credentialExportColumnRecoveryCode:b.credentialExportColumnVerificationCode,
+fileName:_3?b.credentialExportFileRecovery:b.credentialExportFileVerification,
+sheetName:_3?b.credentialExportSheetRecovery:b.credentialExportSheetVerification,
+emptyText:_3?b.credentialExportEmptyRecovery:b.credentialExportEmptyVerification
 };
 }
 
-function mapPolicy(_z){
-const _10=_z||{};
-const _11=splitPolicyDateTime(_10.claim_starts_at||_10.claimStartsAt);
-const _12=splitPolicyDateTime(_10.claim_ends_at||_10.claimEndsAt);
+function mapPolicy(v){
+const q=v||{};
+const _x=splitPolicyDateTime(q.claim_starts_at||q.claimStartsAt);
+const _y=splitPolicyDateTime(q.claim_ends_at||q.claimEndsAt);
 return{
-initialClaimEnabled:Boolean(_10.initial_claim_enabled!==undefined
-?_10.initial_claim_enabled:_10.initialClaimEnabled),
-allowRecoveryCode:Boolean(_10.allow_recovery_code!==undefined
-?_10.allow_recovery_code:_10.allowRecoveryCode),
-allowPassphrase:Boolean(_10.allow_passphrase!==undefined
-?_10.allow_passphrase:_10.allowPassphrase),
-claimStartsDate:_11.date,
-claimStartsTime:_11.time,
-claimEndsDate:_12.date,
-claimEndsTime:_12.time
+initialClaimEnabled:Boolean(q.initial_claim_enabled!==undefined
+?q.initial_claim_enabled:q.initialClaimEnabled),
+allowRecoveryCode:Boolean(q.allow_recovery_code!==undefined
+?q.allow_recovery_code:q.allowRecoveryCode),
+allowPassphrase:Boolean(q.allow_passphrase!==undefined
+?q.allow_passphrase:q.allowPassphrase),
+claimStartsDate:_x.date,
+claimStartsTime:_x.time,
+claimEndsDate:_y.date,
+claimEndsTime:_y.time
 };
 }
 
 function freezeCredentialTargets(rows){
 return Object.freeze((rows||[]).map(function(row){
-const auth=row&&row.auth||{};
+const h=row&&row.auth||{};
 return Object.freeze({
 hrId:String(row&&row.id||''),
 personId:String(row&&row.personId||''),
 accountId:String(row&&row.accountId||''),
 organizationId:String(row&&row.organizationId||''),
-name:String(row&&row.name||_1.copy_b04a71edad),
-pendingClaimId:String(auth.pendingClaimId||''),
-hasActiveClaimCode:Boolean(auth.hasActiveClaimCode),
-hasActiveInvite:Boolean(auth.hasActiveInvite)
+name:String(row&&row.name||b.copy_b04a71edad),
+pendingClaimId:String(h.pendingClaimId||''),
+hasActiveClaimCode:Boolean(h.hasActiveClaimCode),
+hasActiveInvite:Boolean(h.hasActiveInvite)
 });
 }));
 }
@@ -259,6 +261,7 @@ this._memberPassphraseNotice=null;
 }
 
 module.exports=Behavior({
+behaviors:[require('../../../../../../../../utils/operationEvents').use('approveAuthRecovery clearAuthPolicyDate closeAuthCodeDialog closeAuthMemberConfirm closeAuthRecoveryDialog confirmAuthMemberAction exportAuthIssuedCodes issueHrMemberRecoveryCode issueHrMemberVerificationCode onAuthPolicySwitch onAuthPolicyValue onHrMemberCardTap openAuthRecoveryDialog requestAuthAccountFreeze requestHrWechatUnbind requestMemberDeviceRevoke requestMemberPassphraseClear retryAuthPolicy retryDetailHrSecurity revokeHrMemberRecoveryCode revokeHrMemberVerificationCode saveAuthPolicy saveDetailMemberPassphrase toggleAuthBatchOutcome toggleDetailPassphraseForm')],
 lifetimes:{detached:leaveMemberPassphrase},
 pageLifetimes:{
 hide(){
@@ -301,7 +304,7 @@ authPolicy:null,
 authPolicyLoading:false,
 authPolicyLoadFailed:false,
 authBatchOutcome:null,
-authOutcomeCopy:{title:_1.batchResultTitle,help:_1.batchUnconfirmedHelp},
+authOutcomeCopy:{title:b.batchResultTitle,help:b.batchUnconfirmedHelp},
 authIssuedCodes:[],
 authIssuedCodeKind:'verification',
 showAuthCodeDialog:false,
@@ -319,10 +322,10 @@ authMemberConfirmDeviceRowKey:'',
 authMemberConfirmActionLabel:'',
 detailHrSecurity:null,
 detailHrSecurityFailed:false,
-detailSecurityFailureText:_1.copy_e58fa637eb,
-detailSecurityRetryText:_7.retry,
-detailResetPassphraseText:_7.capabilityNames['auth.accounts.resetPassphrase'],
-saveMemberProfileText:_8.saveMemberProfile,
+detailSecurityFailureText:b.copy_e58fa637eb,
+detailSecurityRetryText:K.retry,
+detailResetPassphraseText:K.capabilityNames['auth.accounts.resetPassphrase'],
+saveMemberProfileText:j.saveMemberProfile,
 memberPassphraseNoticeVisible:false,
 memberPassphraseSession:0,
 detailPassphraseError:'',
@@ -332,76 +335,78 @@ showDetailPassphraseForm:false
 
 methods:{
 beginAuthBatchOperation(key){
-this._authBatchRequest=_3.beginRequest(this,'authBatchOutcome');
+this._authBatchRequest=d.beginRequest(this,'authBatchOutcome');
 this.setData({authActionLoadingKey:key,authBatchOutcome:null});
 return this._authBatchRequest;
 },
 runBatchedAuthAction(options){
-const request=this._authBatchRequest||_3.beginRequest(this,'authBatchOutcome');
-const _13=(this._hrProfileRawRows||[]).concat(this._authPendingClaimsRaw||[],this._authEligiblePeopleRaw||[],this._authAccountsRaw||[]);
-const _14=new Map();
-_13.forEach(row=>{
-[row.id,row.hrId,row.personId,row.accountId,row.claimId,row.auth&&row.auth.pendingClaimId].filter(Boolean).forEach(id=>_14.set(String(id),row.name||_1.copy_6e1cafa10a));
+const request=this._authBatchRequest||d.beginRequest(this,'authBatchOutcome');
+const _20=(this._hrProfileRawRows||[]).concat(this._authPendingClaimsRaw||[],this._authEligiblePeopleRaw||[],this._authAccountsRaw||[]);
+const _4=new Map();
+_20.forEach(row=>{
+[row.id,row.hrId,row.personId,row.accountId,row.claimId,row.auth&&row.auth.pendingClaimId].filter(Boolean).forEach(id=>_4.set(String(id),row.name||b.copy_6e1cafa10a));
 });
-return runBatchedAuthAction(Object.assign({},options,{isCurrent:()=>_3.isRequestCurrent(this,request),onOutcome:(ids,state)=>{
-if(!_3.isRequestCurrent(this,request)|| !ids.length)return;
-const _15=this.data.authBatchOutcome||{rows:[]};
-const _e={confirmed:_1.batchCompleted,rejected:_1.batchRejected,unknown:_1.batchUnconfirmed};
-const rows=_15.rows.concat(ids.map(id=>({key:options.idField+':'+id,name:_14.get(String(id))||_1.copy_6e1cafa10a,state,label:_e[state]})));
-const counts=Object.keys(_e).map(_16=>({key:_16,label:_e[_16],count:rows.filter(row=>row.state===_16).length}));
-this.setData({authBatchOutcome:{rows,counts,expanded:_15.expanded===true,hasUnknown:rows.some(row=>row.state==='unknown')}});
+return runBatchedAuthAction(Object.assign({},options,{isCurrent:()=>d.isRequestCurrent(this,request),onOutcome:(ids,state)=>{
+if(!d.isRequestCurrent(this,request)|| !ids.length)return;
+const O=this.data.authBatchOutcome||{rows:[]};
+const L={confirmed:b.batchCompleted,rejected:b.batchRejected,unknown:b.batchUnconfirmed};
+const rows=O.rows.concat(ids.map(id=>({key:options.idField+':'+id,name:_4.get(String(id))||b.copy_6e1cafa10a,state,label:L[state]})));
+const counts=Object.keys(L).map(_i=>({key:_i,label:L[_i],count:rows.filter(row=>row.state===_i).length}));
+this.setData({authBatchOutcome:{rows,counts,expanded:O.expanded===true,hasUnknown:rows.some(row=>row.state==='unknown')}});
 }}));
 },
 toggleAuthBatchOutcome(){
 if(this.data.authBatchOutcome)this.setData({'authBatchOutcome.expanded':!this.data.authBatchOutcome.expanded});
 },
 initializeAuthPersonnel(){
-const _17=[];
-if(this.data.canManageAuthPolicy)_17.push({key:'policy',label:_1.copy_aef40f4a64});
-const _18=_2.getOrganizations();
-const _19=_3.getSnapshot();
-const _1a=_19.orgId||'';
-const _1b=_19.orgName||'';
-const _1c=this.data.isSuperAdmin
-?[{id:'',name:_1.copy_d337157f74}].concat(_18)
-:[{id:_1a,name:_1b||_1.copy_2b8b8bf904}];
-const _1d=_17.some((_d)=>_d.key===this.data.activeAuthPersonnelTab)
+const P=[];
+if(this.data.canManageAuthPolicy)P.push({key:'policy',label:b.copy_aef40f4a64});
+const _21=_1t.getOrganizations();
+const _z=d.getSnapshot();
+const _j=_z.orgId||'';
+const _10=_z.orgName||'';
+const _5=this.data.isSuperAdmin
+?[{id:'',name:b.copy_d337157f74}].concat(_21)
+:[{id:_j,name:_10||b.copy_2b8b8bf904}];
+const _11=P.some((a)=>a.key===this.data.activeAuthPersonnelTab)
 ?this.data.activeAuthPersonnelTab
-:(_17[0]?_17[0].key:'');
-const _1e=_1c.find((_d)=>_d.id===this.data.authScopeOrganizationId)
-||_1c.find((_d)=>_d.id===_1a)
-||_1c[0]
-||{id:_1a,name:_1b};
+:(P[0]?P[0].key:'');
+const _12=_5.find((a)=>a.id===this.data.authScopeOrganizationId)
+||_5.find((a)=>a.id===_j)
+||_5[0]
+||{id:_j,name:_10};
 this.setData({
-authPersonnelTabs:_17,
-activeAuthPersonnelTab:_1d,
-authScopeOptions:_1c,
-authScopeOrganizationId:_1e.id||'',
-authScopeOrganizationName:_1e.name||'',
+authPersonnelTabs:P,
+activeAuthPersonnelTab:_11,
+authScopeOptions:_5,
+authScopeOrganizationId:_12.id||'',
+authScopeOrganizationName:_12.name||'',
 authPersonnelLoaded:{}
 });
-return _1d;
+return _11;
 },
 
 async loadHrGovernanceRows(){
 if(!this.data.canReadAuthGovernance)return new Map();
-const request=_3.beginRequest(this,'hrGovernanceRows');
-const organizationId=_3.getSnapshot().orgId||'';
-const _p=await callFunction({name:'listHrGovernance',data:{organizationId}});
-if(!_3.isRequestCurrent(this,request))return new Map();
-if(_p.status!=='success')throw createResultError(_p,_1.copy_e58fa637eb);
-const _f=new Set(this.data.selectedHrMemberIds||[]);
-const rows=(_p.rows||[]).map((_d)=>decorateGovernanceRow(_d,_f.has(String(_d.hrId||_d.id||''))));
+const request=d.beginRequest(this,'hrGovernanceRows');
+const organizationId=d.getSnapshot().orgId||'';
+const c=await callFunction({name:'listHrGovernance',data:{organizationId}});
+if(!d.isRequestCurrent(this,request))return new Map();
+if(c.status!=='success')throw createResultError(c,_1s.readFailed);
+const g=new Set(this.data.selectedHrMemberIds||[]);
+const rows=(c.rows||[]).map((a)=>decorateGovernanceRow(a,g.has(String(a.hrId||a.id||''))));
 this._hrGovernanceRows=rows;
-this._hrGovernanceByHrId=new Map(rows.map((_d)=>[String(_d.hrId||_d.id||''),_d]));
+this._hrGovernanceByHrId=new Map(rows.map((a)=>[String(a.hrId||a.id||''),a]));
+this._hrGovernanceRowsComplete=Array.isArray(c.rows)&& !c.hasMore&&this._hrGovernanceByHrId.size===rows.length
+&&(!c.totals||c.totals.total===rows.length);
 return this._hrGovernanceByHrId;
 },
 
-mergeHrGovernanceRows(_1f,_1g){
-const _f=new Set(this.data.selectedHrMemberIds||[]);
-return(_1f||[]).map((row)=>{
-const _1h=_1g&&_1g.get(String(row.id||''));
-const _1i=_1h?Object.assign({},row,_1h,{
+mergeHrGovernanceRows(_22,_13){
+const g=new Set(this.data.selectedHrMemberIds||[]);
+return(_22||[]).map((row)=>{
+const _14=_13&&_13.get(String(row.id||''));
+const _23=_14?Object.assign({},row,_14,{
 id:row.id,
 hrId:row.id,
 name:row.name,
@@ -420,85 +425,91 @@ auditStatus:row.auditStatus,
 reviewStatus:row.reviewStatus,
 isComplete:row.isComplete
 }):row;
-const _1j=decorateGovernanceRow(_1i,_f.has(String(row.id||'')));
+const _15=decorateGovernanceRow(_23,g.has(String(row.id||'')));
 
-_1j.auditStatusText=describeProfile(row,_6).statusText;
-return this.applyHrGovernancePermissions(_1j);
+_15.auditStatusText=describeProfile(row,_1u).statusText;
+return this.applyHrGovernancePermissions(_15);
 });
 },
 
 applyHrGovernancePermissions(row){
 const current=row||{};
-const _1k=this.data.authorizationEnforced;
-const _1l=this.data.canVerifyIdentity&&(!_1k||current.canVerifyIdentity===true);
-const _1m=this.data.canGlobalAccountManage&&(!_1k||current.canGlobalAccountManage===true);
-const _1n=current.accountOperations?current.accountOperations.manageRecoveryCode===true
-:_1m&&(!_1k||(this.data.canRecoverAccounts&&current.canRecoverAccount===true));
-const _1o=current.membershipStatus!=='left'&&(current.accountOperations
-?current.accountOperations.unbindWechat===true:_1m);
-const _1p=Object.assign({},current,{
-canIssueVerification:Boolean(_1l&&current.canIssueVerification),
-canRevokeVerification:Boolean(_1l&&current.canRevokeVerification),
-canIssueRecovery:Boolean(_1n&&current.canIssueRecovery),
-canRevokeRecovery:Boolean(_1n&&current.canRevokeRecovery),
-canUnbindWechat:Boolean(_1o&&current.canUnbindWechat),
-wechatBindingText:_1o&&current.accountId
-?current.wxBindStatus==='bound'?_1.copy_171e9799a7
-:current.wxBindStatus==='unbound'?_1.copy_ba9b0425fd:_1.bindingStatusUnknown
+const _16=this.data.authorizationEnforced;
+const t=current.accountOperations;
+const _24=t&&t.read===false&& !Object.values(t).some(Boolean)
+&& !current.personId&& !current.accountId&& !current.canGlobalAccountManage&& !current.canVerifyIdentity&& !current.canRecoverAccount;
+
+const _17= !_16&&current.membershipStatus==='active';
+const _18=this.data.canVerifyIdentity&&(_17||current.canVerifyIdentity===true);
+const _19=this.data.canGlobalAccountManage&&(_17||current.canGlobalAccountManage===true);
+const _1a=current.accountOperations?current.accountOperations.manageRecoveryCode===true
+:_19&&(!_16||(this.data.canRecoverAccounts&&current.canRecoverAccount===true));
+const _1b=current.membershipStatus!=='left'&&(current.accountOperations
+?current.accountOperations.unbindWechat===true:_19);
+const Q=Object.assign({},current,{
+showAccountState:Boolean(current.governanceAvailable||(this.data.canReadAuthGovernance&& !_24)),
+canIssueVerification:Boolean(_18&&current.canIssueVerification),
+canRevokeVerification:Boolean(_18&&current.canRevokeVerification),
+canIssueRecovery:Boolean(_1a&&current.canIssueRecovery),
+canRevokeRecovery:Boolean(_1a&&current.canRevokeRecovery),
+canUnbindWechat:Boolean(_1b&&current.canUnbindWechat),
+wechatBindingText:_1b&&current.accountId
+?current.wxBindStatus==='bound'?b.copy_171e9799a7
+:current.wxBindStatus==='unbound'?b.copy_ba9b0425fd:b.bindingStatusUnknown
 :''
 });
-const _1q=Boolean(row&&row.membershipStatus!=='left'&&(
-_1p.canIssueVerification||_1p.canRevokeVerification
-||_1p.canIssueRecovery||_1p.canRevokeRecovery
+const _25=Boolean(row&&row.membershipStatus!=='left'&&(
+Q.canIssueVerification||Q.canRevokeVerification
+||Q.canIssueRecovery||Q.canRevokeRecovery
 ));
-return Object.assign(_1p,{canSelectForAuth:_1q});
+return Object.assign(Q,{canSelectForAuth:_25});
 },
 
-canOperateHrAccount(_1r,_1s){
-const row=_1s||this.data.detailHrGovernance;
-const _1t=this.data.detailHrSecurity;
+canOperateHrAccount(m,_26){
+const row=_26||this.data.detailHrGovernance;
+const k=this.data.detailHrSecurity;
 if(row&&row.accountOperations){
-return row.accountOperations[_1r]===true&&(!_1t|| !_1t.accountOperations||_1t.accountOperations[_1r]===true);
+return row.accountOperations[m]===true&&(!k|| !k.accountOperations||k.accountOperations[m]===true);
 }
-return this.data.canGlobalAccountManage&&(_1r!=='approveRecovery'|| !this.data.authorizationEnforced||this.data.canRecoverAccounts);
+return this.data.canGlobalAccountManage&&(m!=='approveRecovery'|| !this.data.authorizationEnforced||this.data.canRecoverAccounts);
 },
 
 canLoadHrAccountSecurity(row){
 if(!row|| !row.personId)return false;
-const _1u=row.accountOperations;
-return _1u?['read','resetPassphrase','revokeSession'].some(_1r=>_1u[_1r]===true)
+const t=row.accountOperations;
+return t?['read','resetPassphrase','revokeSession'].some(m=>t[m]===true)
 :this.data.canGlobalAccountManage;
 },
 
-buildHrMemberActionState(rows,_1v){
-const _1w=Array.isArray(rows)?rows:[];
-const _1x=new Set(_1w
-.filter((_d)=>_d.canSelectForAuth)
-.map((_d)=>String(_d.id||''))
+buildHrMemberActionState(rows,_k){
+const _1c=Array.isArray(rows)?rows:[];
+const R=new Set(_1c
+.filter((a)=>a.canSelectForAuth)
+.map((a)=>String(a.id||''))
 .filter(Boolean));
-const _f=Array.from(new Set((_1v||this.data.selectedHrMemberIds||[])
+const g=Array.from(new Set((_k||this.data.selectedHrMemberIds||[])
 .map(String)
-.filter((id)=>_1x.has(id))));
-const _1y=new Set(_f);
-const _1z=_1w.filter((_d)=>_1y.has(String(_d.id||'')));
+.filter((id)=>R.has(id))));
+const _27=new Set(g);
+const _6=_1c.filter((a)=>_27.has(String(a.id||'')));
 return{
-selectedHrMemberIds:_f,
-hrMemberSelectionCount:_f.length,
-hrFilteredSelectableCount:_1x.size,
-hrCanSelectAll:_1x.size>0&&_f.length<_1x.size,
-hrCanInvertSelection:_1x.size>0,
-hrCanClearSelection:_f.length>0,
-hrCanIssueVerification:_1z.some((_d)=>_d.canIssueVerification),
-hrCanRevokeVerification:_1z.some((_d)=>_d.canRevokeVerification),
-hrCanIssueRecovery:_1z.some((_d)=>_d.canIssueRecovery),
-hrCanRevokeRecovery:_1z.some((_d)=>_d.canRevokeRecovery)
+selectedHrMemberIds:g,
+hrMemberSelectionCount:g.length,
+hrFilteredSelectableCount:R.size,
+hrCanSelectAll:R.size>0&&g.length<R.size,
+hrCanInvertSelection:R.size>0,
+hrCanClearSelection:g.length>0,
+hrCanIssueVerification:_6.some((a)=>a.canIssueVerification),
+hrCanRevokeVerification:_6.some((a)=>a.canRevokeVerification),
+hrCanIssueRecovery:_6.some((a)=>a.canIssueRecovery),
+hrCanRevokeRecovery:_6.some((a)=>a.canRevokeRecovery)
 };
 },
 
 getHrGovernanceRow(hrId){
-const _20=String(hrId||this.data.detailHrId||'');
-if(!_20)return null;
-return(this._hrProfileRawRows||[]).find((_d)=>String(_d.id||'')===_20)||null;
+const i=String(hrId||this.data.detailHrId||'');
+if(!i)return null;
+return(this._hrProfileRawRows||[]).find((a)=>String(a.id||'')===i)||null;
 },
 
 onHrMemberCardTap(e){
@@ -514,365 +525,356 @@ const hrId=String(e.currentTarget.dataset.hrId||'');
 if(!hrId)return;
 const row=this.getHrGovernanceRow(hrId);
 if(!row|| !row.canSelectForAuth)return;
-const _f=new Set(this.data.selectedHrMemberIds||[]);
-if(_f.has(hrId))_f.delete(hrId);else _f.add(hrId);
-this.setData({selectedHrMemberIds:Array.from(_f)});
-this.refreshHrMemberSelection();
+const g=new Set(this.data.selectedHrMemberIds||[]);
+if(g.has(hrId))g.delete(hrId);else g.add(hrId);
+this.refreshHrMemberSelection(Array.from(g));
 },
 
 selectAllFilteredHrMembers(){
 const ids=(this._hrProfileFilteredRows||[])
-.filter((_d)=>_d.canSelectForAuth)
-.map((_d)=>String(_d.id||''))
+.filter((a)=>a.canSelectForAuth)
+.map((a)=>String(a.id||''))
 .filter(Boolean);
-this.setData({selectedHrMemberIds:ids});
-this.refreshHrMemberSelection();
+this.refreshHrMemberSelection(ids);
 },
 
 invertFilteredHrMembers(){
-const _f=new Set(this.data.selectedHrMemberIds||[]);
+const g=new Set(this.data.selectedHrMemberIds||[]);
 const ids=(this._hrProfileFilteredRows||[])
-.filter((_d)=>_d.canSelectForAuth)
-.map((_d)=>String(_d.id||''))
+.filter((a)=>a.canSelectForAuth)
+.map((a)=>String(a.id||''))
 .filter(Boolean)
-.filter((id)=> !_f.has(id));
-this.setData({selectedHrMemberIds:ids});
-this.refreshHrMemberSelection();
+.filter((id)=> !g.has(id));
+this.refreshHrMemberSelection(ids);
 },
 
 clearHrMemberSelection(){
-this.setData({selectedHrMemberIds:[]});
-this.refreshHrMemberSelection();
+this.refreshHrMemberSelection([]);
 },
 
-refreshHrMemberSelection(){
-const _21=this.buildHrMemberActionState(
-this._hrProfileFilteredRows||[],
-this.data.selectedHrMemberIds||[]
-);
-const _f=new Set(_21.selectedHrMemberIds);
-const apply=(row)=>Object.assign({},row,{selected:_f.has(String(row.id||''))});
-this._hrProfileRawRows=(this._hrProfileRawRows||[]).map(apply);
-this._hrProfileFilteredRows=(this._hrProfileFilteredRows||[]).map(apply);
-this.setData(Object.assign({},_21,{
-hrProfileRows:(this.data.hrProfileRows||[]).map(apply)
-}));
+refreshHrMemberSelection(_k){
+
+const p=this.syncHrProfileSelection(this._hrProfileFilteredRows||[],_k);
+const g=new Set(p.selectedHrMemberIds);
+(this.data.hrProfileRows||[]).forEach((row,index)=>{
+const _1d=g.has(String(row.id||''));
+if(_1d!== !!row.selected)p['hrProfileRows['+index+'].selected']=_1d;
+});
+this.setData(p);
 },
 
 getSelectedHrGovernanceRows(){
-const _f=new Set(this.data.selectedHrMemberIds||[]);
-return(this._hrProfileFilteredRows||[]).filter((_d)=>_f.has(String(_d.id||'')));
+const g=new Set(this.data.selectedHrMemberIds||[]);
+return(this._hrProfileFilteredRows||[]).filter((a)=>g.has(String(a.id||'')));
 },
 
 patchHrGovernance(personId,patch,rowPatch){
 this.patchHrGovernanceBatch([{personId,patch,rowPatch}]);
 },
 
-patchHrGovernanceBatch(_22,_23){
-const _24=new Map();
-(_22||[]).forEach((_25)=>{
-const personId=String(_25&&_25.personId||'');
+patchHrGovernanceBatch(_28,_29){
+const S=new Map();
+(_28||[]).forEach((_7)=>{
+const personId=String(_7&&_7.personId||'');
 if(!personId)return;
-const _15=_24.get(personId)||{patch:{},rowPatch:{}};
-_24.set(personId,{
-patch:Object.assign({},_15.patch,_25.patch||{}),
-rowPatch:Object.assign({},_15.rowPatch,_25.rowPatch||{})
+const O=S.get(personId)||{patch:{},rowPatch:{}};
+S.set(personId,{
+patch:Object.assign({},O.patch,_7.patch||{}),
+rowPatch:Object.assign({},O.rowPatch,_7.rowPatch||{})
 });
 });
-if(!_24.size)return;
+if(!S.size)return;
 const apply=(row)=>{
-const _20=_24.get(String(row.personId||''));
-if(!_20)return row;
-return this.applyHrGovernancePermissions(decorateGovernanceRow(Object.assign({},row,_20.rowPatch,{
-auth:Object.assign({},row.auth||{},_20.patch)
+const i=S.get(String(row.personId||''));
+if(!i)return row;
+return this.applyHrGovernancePermissions(decorateGovernanceRow(Object.assign({},row,i.rowPatch,{
+auth:Object.assign({},row.auth||{},i.patch)
 }),row.selected));
 };
-const _26=new Map();
-let _27=false;
+const _1e=new Map();
+let _1f=false;
 this._hrProfileRawRows=(this._hrProfileRawRows||[]).map(row=>{
-const _28=apply(row);
-if(_28!==row){
-_26.set(row.id,_28);
-if(row.accountState!==_28.accountState||row.wxBindStatus!==_28.wxBindStatus)_27=true;
+const T=apply(row);
+if(T!==row){
+_1e.set(row.id,T);
+if(row.accountState!==T.accountState||row.wxBindStatus!==T.wxBindStatus)_1f=true;
 }
-return _28;
+return T;
 });
-const _29=Object.assign(this.buildHrGovernanceListUpdates(_26,_27),_23);
-const _2a=this.data.detailHrGovernance;
-const _2b=_2a&&_24.get(String(_2a.personId||''));
-if(_2b){
-_29.detailHrGovernance=apply(_2a);
-_29.detailHrGovernance.selected=_29.selectedHrMemberIds.includes(String(_2a.id||''));
-const _1t=this.data.detailHrSecurity;
-if(_2b.patch.activeSessionCount===0&&_1t&&_1t.personId===_2a.personId){
-_29['detailHrSecurity.sessions']=[];
-_29['detailHrSecurity.devices']=[];
-if(_2b.rowPatch.wxBindStatus)_29['detailHrSecurity.bindingStatus']=_2b.rowPatch.wxBindStatus;
+const p=Object.assign(this.buildHrGovernanceListUpdates(_1e,_1f),_29);
+const U=this.data.detailHrGovernance;
+const _8=U&&S.get(String(U.personId||''));
+if(_8){
+p.detailHrGovernance=apply(U);
+p.detailHrGovernance.selected=p.selectedHrMemberIds.includes(String(U.id||''));
+const k=this.data.detailHrSecurity;
+if(_8.patch.activeSessionCount===0&&k&&k.personId===U.personId){
+p['detailHrSecurity.sessions']=[];
+p['detailHrSecurity.devices']=[];
+if(_8.rowPatch.wxBindStatus)p['detailHrSecurity.bindingStatus']=_8.rowPatch.wxBindStatus;
 }
 }
-this.setData(_29);
+this.setData(p);
 },
 
 async issueHrMemberVerificationCode(e){
 const hrId=String(e.currentTarget.dataset.hrId||'');
-const row=(this._hrProfileRawRows||[]).find((_d)=>String(_d.id||'')===hrId);
+const row=(this._hrProfileRawRows||[]).find((a)=>String(a.id||'')===hrId);
 if(this.data.authActionLoadingKey)return;
-if(!row|| !row.personId)return _0('changed');
+if(!row|| !row.personId)return f('changed');
 this.setData({authActionLoadingKey:'member-verify-'+hrId});
 try{
-let _2c;
+let l;
 if(row.auth&&row.auth.pendingClaimId){
-const _p=await callFunction({name:'admin/auth/claims',data:{
+const c=await callFunction({name:'admin/auth/claims',data:{
 action:'issue_code',claimId:row.auth.pendingClaimId,
 expiresInHours:this.data.verificationCodeHours
 }});
-if(_p.status!=='success'|| !_p.verificationCode)throw createResultError(_p);
-_2c={key:row.auth.pendingClaimId,personName:row.name,studentId:row.studentId,code:_p.verificationCode};
+if(c.status!=='success'|| !c.verificationCode)throw createResultError(c);
+l={key:row.auth.pendingClaimId,personName:row.name,studentId:row.studentId,code:c.verificationCode};
 this.patchHrGovernance(row.personId,{hasActiveClaimCode:true});
 }else{
-const _p=await callFunction({name:'admin/auth/claims',data:{
+const c=await callFunction({name:'admin/auth/claims',data:{
 action:'issue_invites',personIds:[row.personId],
-organizationId:row.organizationId||_3.getSnapshot().orgId||'',
+organizationId:row.organizationId||d.getSnapshot().orgId||'',
 expiresInHours:this.data.verificationCodeHours
 }});
-const _d=_p.status==='success'&&_p.issued&&_p.issued[0];
-if(!_d|| !_d.code)throw createResultError(_p);
-_2c={key:_d.inviteId||row.personId,personName:row.name,studentId:row.studentId,code:_d.code};
+const a=c.status==='success'&&c.issued&&c.issued[0];
+if(!a|| !a.code)throw createResultError(c);
+l={key:a.inviteId||row.personId,personName:row.name,studentId:row.studentId,code:a.code};
 this.patchHrGovernance(row.personId,{hasActiveInvite:true});
 }
-this.setData(issuedCodesDialogData('verification',[_2c]));
+this.setData(issuedCodesDialogData('verification',[l]));
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
 this.setData({authActionLoadingKey:''});
 }
 },
 
 async issueSelectedHrVerificationCodes(){
-const rows=this.getSelectedHrGovernanceRows().filter((_d)=>_d.canIssueVerification);
+const rows=this.getSelectedHrGovernanceRows().filter((a)=>a.canIssueVerification);
 if(this.data.authActionLoadingKey)return;
-if(!rows.length)return _0('changed');
-const _2d=rows.filter((_d)=>_d.auth&&_d.auth.pendingClaimId);
-const _2e=rows.filter((_d)=>_d.personId&&_d.auth&& !_d.auth.pendingClaimId&& !_d.auth.hasBindingHistory);
-if(!_2d.length&& !_2e.length)return showShortToast(_1.copy_0bc2266433);
-const _2f=this.beginAuthBatchOperation('member-verify-batch');
+if(!rows.length)return f('changed');
+const y=rows.filter((a)=>a.auth&&a.auth.pendingClaimId);
+const z=rows.filter((a)=>a.personId&&a.auth&& !a.auth.pendingClaimId&& !a.auth.hasBindingHistory);
+if(!y.length&& !z.length)return showShortToast(b.copy_0bc2266433);
+const n=this.beginAuthBatchOperation('member-verify-batch');
 try{
-const _2c=[];
-const _2g=[];
-if(_2d.length){
-const _14=new Map(_2d.map((_d)=>[_d.auth.pendingClaimId,_d]));
-const _p=await this.runBatchedAuthAction({
+const l=[];
+const r=[];
+if(y.length){
+const _4=new Map(y.map((a)=>[a.auth.pendingClaimId,a]));
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'issue_codes',idField:'claimIds',
-ids:_2d.map((_d)=>_d.auth.pendingClaimId),batchSize:50,
-failureMessage:_1.copy_d7ceb7b422,
+ids:y.map((a)=>a.auth.pendingClaimId),batchSize:50,
+failureMessage:b.copy_d7ceb7b422,
 extraData:{expiresInHours:this.data.verificationCodeHours}
 });
-flattenIssued(_p).forEach((_d)=>{
-const row=_14.get(_d.claimId);
+flattenIssued(c).forEach((a)=>{
+const row=_4.get(a.claimId);
 if(row){
-_2c.push({key:_d.claimId,personName:row.name,studentId:row.studentId,code:_d.verificationCode});
-_2g.push({personId:row.personId,patch:{hasActiveClaimCode:true}});
+l.push({key:a.claimId,personName:row.name,studentId:row.studentId,code:a.verificationCode});
+r.push({personId:row.personId,patch:{hasActiveClaimCode:true}});
 }
 });
 }
-if(_2e.length){
-const _p=await this.runBatchedAuthAction({
+if(z.length){
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'issue_invites',idField:'personIds',
-ids:_2e.map((_d)=>_d.personId),batchSize:100,
-failureMessage:_1.copy_d7ceb7b422,
+ids:z.map((a)=>a.personId),batchSize:100,
+failureMessage:b.copy_d7ceb7b422,
 extraData:{
-organizationId:_3.getSnapshot().orgId||'',
+organizationId:d.getSnapshot().orgId||'',
 expiresInHours:this.data.verificationCodeHours
 }
 });
-const _2h=new Map(_2e.map((_d)=>[String(_d.personId),_d]));
-flattenIssued(_p).forEach((_d)=>{
-const row=_2h.get(String(_d.personId));
+const _2a=new Map(z.map((a)=>[String(a.personId),a]));
+flattenIssued(c).forEach((a)=>{
+const row=_2a.get(String(a.personId));
 if(row){
-_2c.push({key:_d.inviteId||_d.personId,personName:row.name,studentId:row.studentId,code:_d.code});
-_2g.push({personId:row.personId,patch:{hasActiveInvite:true}});
+l.push({key:a.inviteId||a.personId,personName:row.name,studentId:row.studentId,code:a.code});
+r.push({personId:row.personId,patch:{hasActiveInvite:true}});
 }
 });
 }
-if(!_2c.length)return _0('unknown');
-this.patchHrGovernanceBatch(_2g);
-this.setData(issuedCodesDialogData('verification',_2c,{selectedHrMemberIds:[]}));
+if(!l.length)return f('unknown');
+this.patchHrGovernanceBatch(r);
+this.setData(issuedCodesDialogData('verification',l,{selectedHrMemberIds:[]}));
 this.refreshHrMemberSelection();
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
-_openCredentialRevokeConfirm(_w,rows,_2i){
-const _2j=_w==='verification';
-if((_2j&& !this.data.canVerifyIdentity)
-||(!_2j&& !(_2i?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode'))))return _0('forbidden');
+_openCredentialRevokeConfirm(N,rows,u){
+const V=N==='verification';
+if((V&& !this.data.canVerifyIdentity)
+||(!V&& !(u?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode'))))return f('forbidden');
 const targets=freezeCredentialTargets(rows);
 if(this.data.authActionLoadingKey)return;
-if(!targets.length)return _0('changed');
+if(!targets.length)return f('changed');
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
-authMemberConfirmAction:_2j?'verification-code-revoke':'recovery-code-revoke',
-authMemberConfirmActionLabel:_1.credentialRevokeAction,
-authMemberConfirmTitle:_2j
-?(_2i?_1.verificationRevokeBatchTitle:_1.verificationRevokeTitle)
-:(_2i?_1.recoveryRevokeBatchTitle:_1.recoveryRevokeTitle),
-authMemberConfirmMessage:_2j
-?_1.verificationRevokeMessage
-:_1.recoveryRevokeMessage,
+authMemberConfirmAction:V?'verification-code-revoke':'recovery-code-revoke',
+authMemberConfirmActionLabel:b.credentialRevokeAction,
+authMemberConfirmTitle:V
+?(u?b.verificationRevokeBatchTitle:b.verificationRevokeTitle)
+:(u?b.recoveryRevokeBatchTitle:b.recoveryRevokeTitle),
+authMemberConfirmMessage:V
+?b.verificationRevokeMessage
+:b.recoveryRevokeMessage,
 authMemberConfirmPersonId:'',
 authMemberConfirmHrId:'',
-authMemberConfirmName:_2i
-?_1.selectedCredentialMembers(targets.length)
+authMemberConfirmName:u
+?b.selectedCredentialMembers(targets.length)
 :targets[0].name,
 authMemberConfirmFrozen:false,
 authMemberConfirmDeviceRowKey:''
-},{targets,isBatch:Boolean(_2i)});
+},{targets,isBatch:Boolean(u)});
 },
 
 revokeHrMemberVerificationCode(e){
-if(!this.data.canVerifyIdentity)return _0('forbidden');
+if(!this.data.canVerifyIdentity)return f('forbidden');
 const hrId=String(e.currentTarget.dataset.hrId||'');
-const row=(this._hrProfileRawRows||[]).find((_d)=>String(_d.id||'')===hrId);
+const row=(this._hrProfileRawRows||[]).find((a)=>String(a.id||'')===hrId);
 if(this.data.authActionLoadingKey)return;
-if(!row|| !row.personId|| !row.canRevokeVerification)return _0('changed');
+if(!row|| !row.personId|| !row.canRevokeVerification)return f('changed');
 this._openCredentialRevokeConfirm('verification',[row],false);
 },
 
-async _revokeHrVerificationTargets(targets,_2i){
-if(!this.data.canVerifyIdentity)return _0('forbidden');
+async _revokeHrVerificationTargets(targets,u){
+if(!this.data.canVerifyIdentity)return f('forbidden');
 if(this.data.authActionLoadingKey)return;
-if(!targets|| !targets.length)return _0('changed');
-const _2k=_2i?'member-verify-revoke-batch':'member-verify-revoke-'+targets[0].hrId;
-const _2f=this.beginAuthBatchOperation(_2k);
+if(!targets|| !targets.length)return f('changed');
+const _l=u?'member-verify-revoke-batch':'member-verify-revoke-'+targets[0].hrId;
+const n=this.beginAuthBatchOperation(_l);
 try{
-if(!_2i){
-const _20=targets[0];
-const _2l=Boolean(_20.pendingClaimId&&_20.hasActiveClaimCode);
-const _p=await callFunction({name:'admin/auth/claims',data:_2l?{
-action:'revoke_codes',claimIds:[_20.pendingClaimId]
+if(!u){
+const i=targets[0];
+const _1g=Boolean(i.pendingClaimId&&i.hasActiveClaimCode);
+const c=await callFunction({name:'admin/auth/claims',data:_1g?{
+action:'revoke_codes',claimIds:[i.pendingClaimId]
 }:{
-action:'revoke_invites',personIds:[_20.personId],organizationId:_20.organizationId||_3.getSnapshot().orgId||''
+action:'revoke_invites',personIds:[i.personId],organizationId:i.organizationId||d.getSnapshot().orgId||''
 }});
-if(!_3.isRequestCurrent(this,_2f))return;
-if(_p.status!=='success')throw createResultError(_p);
-this.patchHrGovernance(_20.personId,_2l
+if(!d.isRequestCurrent(this,n))return;
+if(c.status!=='success')throw createResultError(c);
+this.patchHrGovernance(i.personId,_1g
 ?{hasActiveClaimCode:false}
 :{hasActiveInvite:false});
-showShortToast(_1.copy_8832186f8b,'success');
+showShortToast(b.copy_8832186f8b,'success');
 return;
 }
-const _2d=targets.filter((_d)=>_d.pendingClaimId&&_d.hasActiveClaimCode);
-const _2e=targets.filter((_d)=>_d.personId&&_d.hasActiveInvite);
+const y=targets.filter((a)=>a.pendingClaimId&&a.hasActiveClaimCode);
+const z=targets.filter((a)=>a.personId&&a.hasActiveInvite);
 const results=[];
-const _2g=[];
-if(_2d.length){
-const _p=await this.runBatchedAuthAction({
+const r=[];
+if(y.length){
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'revoke_codes',idField:'claimIds',
-ids:_2d.map((_d)=>_d.pendingClaimId),batchSize:50,
-failureMessage:_1.copy_e9798c95c0
+ids:y.map((a)=>a.pendingClaimId),batchSize:50,
+failureMessage:b.copy_e9798c95c0
 });
-results.push(_p);
-const _2m=new Map(_2d.map((_d)=>[String(_d.pendingClaimId),_d]));
-_p.completedIds.forEach((claimId)=>{
-const _20=_2m.get(String(claimId));
-if(_20)_2g.push({personId:_20.personId,patch:{hasActiveClaimCode:false}});
+results.push(c);
+const _2b=new Map(y.map((a)=>[String(a.pendingClaimId),a]));
+c.completedIds.forEach((claimId)=>{
+const i=_2b.get(String(claimId));
+if(i)r.push({personId:i.personId,patch:{hasActiveClaimCode:false}});
 });
 }
-if(_2e.length){
-const _p=await this.runBatchedAuthAction({
+if(z.length){
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'revoke_invites',idField:'personIds',
-ids:_2e.map((_d)=>_d.personId),batchSize:100,
-failureMessage:_1.copy_e9798c95c0,
-extraData:{organizationId:_3.getSnapshot().orgId||''}
+ids:z.map((a)=>a.personId),batchSize:100,
+failureMessage:b.copy_e9798c95c0,
+extraData:{organizationId:d.getSnapshot().orgId||''}
 });
-results.push(_p);
-const _2n=new Map(_2e.map((_d)=>[String(_d.personId),_d]));
-_p.completedIds.forEach((personId)=>{
-const _20=_2n.get(String(personId));
-if(_20)_2g.push({personId:_20.personId,patch:{hasActiveInvite:false}});
+results.push(c);
+const _2c=new Map(z.map((a)=>[String(a.personId),a]));
+c.completedIds.forEach((personId)=>{
+const i=_2c.get(String(personId));
+if(i)r.push({personId:i.personId,patch:{hasActiveInvite:false}});
 });
 }
-this.patchHrGovernanceBatch(_2g);
-const _2o=results.reduce((sum,_p)=>sum+_p.failures.length,0);
-this.setData({selectedHrMemberIds:[]});
-this.refreshHrMemberSelection();
-showShortToast(_2o?_1.copy_e9798c95c0:_1.copy_8832186f8b,_2o?'none':'success');
+this.patchHrGovernanceBatch(r);
+const _1h=results.reduce((sum,c)=>sum+c.failures.length,0);
+this.clearHrMemberSelection();
+showShortToast(_1h?b.copy_e9798c95c0:b.copy_8832186f8b,_1h?'none':'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_8351ecc192));
+showShortToast(getErrorText(error,b.copy_8351ecc192));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
 revokeSelectedHrVerificationCodes(){
-if(!this.data.canVerifyIdentity)return _0('forbidden');
-const rows=this.getSelectedHrGovernanceRows().filter((_d)=>_d.canRevokeVerification);
-if(!rows.length||this.data.authActionLoadingKey)return showShortToast(_1.copy_f250d102a5);
+if(!this.data.canVerifyIdentity)return f('forbidden');
+const rows=this.getSelectedHrGovernanceRows().filter((a)=>a.canRevokeVerification);
+if(!rows.length||this.data.authActionLoadingKey)return showShortToast(b.copy_f250d102a5);
 this._openCredentialRevokeConfirm('verification',rows,true);
 },
 
 async issueHrMemberRecoveryCode(e){
 const hrId=String(e.currentTarget.dataset.hrId||'');
-const row=(this._hrProfileRawRows||[]).find((_d)=>String(_d.id||'')===hrId);
+const row=(this._hrProfileRawRows||[]).find((a)=>String(a.id||'')===hrId);
 if(this.data.authActionLoadingKey)return;
-if(!row|| !this.canOperateHrAccount('manageRecoveryCode',row)|| !row.accountId)return _0('changed');
+if(!row|| !this.canOperateHrAccount('manageRecoveryCode',row)|| !row.accountId)return f('changed');
 this.setData({authActionLoadingKey:'member-recovery-'+hrId});
 try{
-const _p=await callFunction({name:'admin/auth/recoveries',data:{
-action:'issue_codes',accountIds:[row.accountId],organizationId:row.organizationId||_3.getSnapshot().orgId||''
+const c=await callFunction({name:'admin/auth/recoveries',data:{
+action:'issue_codes',accountIds:[row.accountId],organizationId:row.organizationId||d.getSnapshot().orgId||''
 }});
-const _d=_p.status==='success'&&_p.issued&&_p.issued[0];
-if(!_d|| !_d.code)throw createResultError(_p);
+const a=c.status==='success'&&c.issued&&c.issued[0];
+if(!a|| !a.code)throw createResultError(c);
 this.patchHrGovernance(row.personId,{hasRecoveryCode:true});
 this.setData(issuedCodesDialogData('recovery',[{
-key:row.accountId,personName:row.name,studentId:_d.studentId||row.studentId,code:_d.code
+key:row.accountId,personName:row.name,studentId:a.studentId||row.studentId,code:a.code
 }]));
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
 this.setData({authActionLoadingKey:''});
 }
 },
 
-async changeSelectedHrRecoveryCodes(_2p){
-if(!this.data.canGlobalAccountManage)return _0('forbidden');
-if(_2p)return this.revokeSelectedHrRecoveryCodes();
-const rows=this.getSelectedHrGovernanceRows().filter((_d)=>(
-_d.canIssueRecovery
+async changeSelectedHrRecoveryCodes(_2d){
+if(!this.data.canGlobalAccountManage)return f('forbidden');
+if(_2d)return this.revokeSelectedHrRecoveryCodes();
+const rows=this.getSelectedHrGovernanceRows().filter((a)=>(
+a.canIssueRecovery
 ));
-if(!rows.length||this.data.authActionLoadingKey)return showShortToast(_1.copy_3947b0ede8);
-const _2f=this.beginAuthBatchOperation('member-recovery-batch');
+if(!rows.length||this.data.authActionLoadingKey)return showShortToast(b.copy_3947b0ede8);
+const n=this.beginAuthBatchOperation('member-recovery-batch');
 try{
-const _p=await this.runBatchedAuthAction({
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/recoveries',action:'issue_codes',idField:'accountIds',
-ids:rows.map((_d)=>_d.accountId),batchSize:100,
-failureMessage:_1.copy_e5392c8b50,
-extraData:{organizationId:_3.getSnapshot().orgId||''}
+ids:rows.map((a)=>a.accountId),batchSize:100,
+failureMessage:b.copy_e5392c8b50,
+extraData:{organizationId:d.getSnapshot().orgId||''}
 });
-const _2q=new Map(rows.map((_d)=>[String(_d.accountId),_d]));
-const _2g=[];
-const _2c=flattenIssued(_p).map((_d)=>{
-const row=_2q.get(String(_d.accountId));
-if(row)_2g.push({personId:row.personId,patch:{hasRecoveryCode:true}});
+const _m=new Map(rows.map((a)=>[String(a.accountId),a]));
+const r=[];
+const l=flattenIssued(c).map((a)=>{
+const row=_m.get(String(a.accountId));
+if(row)r.push({personId:row.personId,patch:{hasRecoveryCode:true}});
 return{
-key:_d.accountId,
-personName:_d.name||row&&row.name||_1.copy_6e1cafa10a,
-studentId:_d.studentId||row&&row.studentId||'',
-code:_d.code
+key:a.accountId,
+personName:a.name||row&&row.name||b.copy_6e1cafa10a,
+studentId:a.studentId||row&&row.studentId||'',
+code:a.code
 };
 });
-if(!_2c.length)return _0('unknown');
-this.setData(issuedCodesDialogData('recovery',_2c));
-this.patchHrGovernanceBatch(_2g);
-this.setData({selectedHrMemberIds:[]});
-this.refreshHrMemberSelection();
+if(!l.length)return f('unknown');
+this.setData(issuedCodesDialogData('recovery',l));
+this.patchHrGovernanceBatch(r);
+this.clearHrMemberSelection();
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
@@ -881,61 +883,60 @@ return this.changeSelectedHrRecoveryCodes(false);
 },
 
 revokeSelectedHrRecoveryCodes(){
-if(!this.data.canGlobalAccountManage)return _0('forbidden');
-const rows=this.getSelectedHrGovernanceRows().filter((_d)=>_d.canRevokeRecovery);
-if(!rows.length||this.data.authActionLoadingKey)return showShortToast(_1.copy_3947b0ede8);
+if(!this.data.canGlobalAccountManage)return f('forbidden');
+const rows=this.getSelectedHrGovernanceRows().filter((a)=>a.canRevokeRecovery);
+if(!rows.length||this.data.authActionLoadingKey)return showShortToast(b.copy_3947b0ede8);
 this._openCredentialRevokeConfirm('recovery',rows,true);
 },
 
 revokeHrMemberRecoveryCode(e){
-if(!this.canOperateHrAccount('manageRecoveryCode'))return _0('forbidden');
+if(!this.canOperateHrAccount('manageRecoveryCode'))return f('forbidden');
 const hrId=String(e.currentTarget.dataset.hrId||'');
-const row=(this._hrProfileRawRows||[]).find((_d)=>String(_d.id||'')===hrId);
+const row=(this._hrProfileRawRows||[]).find((a)=>String(a.id||'')===hrId);
 if(this.data.authActionLoadingKey)return;
-if(!row|| !row.accountId|| !row.canRevokeRecovery)return _0('changed');
+if(!row|| !row.accountId|| !row.canRevokeRecovery)return f('changed');
 this._openCredentialRevokeConfirm('recovery',[row],false);
 },
 
-async _revokeHrRecoveryTargets(targets,_2i){
-if(!(_2i?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode'))
-|| !targets|| !targets.length)return _0('changed');
+async _revokeHrRecoveryTargets(targets,u){
+if(!(u?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode'))
+|| !targets|| !targets.length)return f('changed');
 if(this.data.authActionLoadingKey)return;
-const _2k=_2i?'member-recovery-revoke':'member-recovery-revoke-'+targets[0].hrId;
-const _2f=this.beginAuthBatchOperation(_2k);
+const _l=u?'member-recovery-revoke':'member-recovery-revoke-'+targets[0].hrId;
+const n=this.beginAuthBatchOperation(_l);
 try{
-if(!_2i){
-const _20=targets[0];
-const _p=await callFunction({name:'admin/auth/recoveries',data:{
+if(!u){
+const i=targets[0];
+const c=await callFunction({name:'admin/auth/recoveries',data:{
 action:'revoke_codes',
-accountIds:[_20.accountId],
-organizationId:_20.organizationId||_3.getSnapshot().orgId||''
+accountIds:[i.accountId],
+organizationId:i.organizationId||d.getSnapshot().orgId||''
 }});
-if(!_3.isRequestCurrent(this,_2f))return;
-if(_p.status!=='success')throw createResultError(_p);
-this.patchHrGovernance(_20.personId,{hasRecoveryCode:false});
-showShortToast(_1.copy_42e9898395,'success');
+if(!d.isRequestCurrent(this,n))return;
+if(c.status!=='success')throw createResultError(c);
+this.patchHrGovernance(i.personId,{hasRecoveryCode:false});
+showShortToast(b.copy_42e9898395,'success');
 return;
 }
-const _p=await this.runBatchedAuthAction({
+const c=await this.runBatchedAuthAction({
 name:'admin/auth/recoveries',action:'revoke_codes',idField:'accountIds',
-ids:targets.map((_d)=>_d.accountId),batchSize:100,
-failureMessage:_1.copy_5254a703ec,
-extraData:{organizationId:_3.getSnapshot().orgId||''}
+ids:targets.map((a)=>a.accountId),batchSize:100,
+failureMessage:b.copy_5254a703ec,
+extraData:{organizationId:d.getSnapshot().orgId||''}
 });
-const _2q=new Map(targets.map((_d)=>[String(_d.accountId),_d]));
-const _2g=[];
-_p.completedIds.forEach((id)=>{
-const _20=_2q.get(String(id));
-if(_20)_2g.push({personId:_20.personId,patch:{hasRecoveryCode:false}});
+const _m=new Map(targets.map((a)=>[String(a.accountId),a]));
+const r=[];
+c.completedIds.forEach((id)=>{
+const i=_m.get(String(id));
+if(i)r.push({personId:i.personId,patch:{hasRecoveryCode:false}});
 });
-this.patchHrGovernanceBatch(_2g);
-this.setData({selectedHrMemberIds:[]});
-this.refreshHrMemberSelection();
-showShortToast(_p.failures.length?_1.copy_5254a703ec:_1.copy_42e9898395,_p.failures.length?'none':'success');
+this.patchHrGovernanceBatch(r);
+this.clearHrMemberSelection();
+showShortToast(c.failures.length?b.copy_5254a703ec:b.copy_42e9898395,c.failures.length?'none':'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_8351ecc192));
+showShortToast(getErrorText(error,b.copy_8351ecc192));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
@@ -947,15 +948,15 @@ this.loadAuthPersonnel();
 },
 
 onAuthScopeChange(e){
-const _2r=this.data.authScopeOptions[Number(e.detail.value||0)];
-if(!_2r||_2r.id===this.data.authScopeOrganizationId)return;
+const _9=this.data.authScopeOptions[Number(e.detail.value||0)];
+if(!_9||_9.id===this.data.authScopeOrganizationId)return;
 this._authPendingClaimsRaw=[];
 this._authEligiblePeopleRaw=[];
 this._authRecoveryRequestsRaw=[];
 this._authAccountsRaw=[];
 this.setData({
-authScopeOrganizationId:_2r.id||'',
-authScopeOrganizationName:_2r.name||'',
+authScopeOrganizationId:_9.id||'',
+authScopeOrganizationName:_9.name||'',
 authPersonnelLoaded:{},
 authSearch:'',
 authPendingClaimTotal:0,
@@ -980,63 +981,63 @@ this.setData({authSearch:''});
 this.applyAuthPersonnelFilter('');
 },
 
-applyAuthPersonnelFilter(_j){
-const _2s=new Set(this.data.selectedAuthClaimIds||[]);
-const _2t=new Set(this.data.selectedAuthEligiblePersonIds||[]);
-const _2u=new Set(this.data.selectedAuthAccountIds||[]);
+applyAuthPersonnelFilter(D){
+const _2e=new Set(this.data.selectedAuthClaimIds||[]);
+const _2f=new Set(this.data.selectedAuthEligiblePersonIds||[]);
+const _2g=new Set(this.data.selectedAuthAccountIds||[]);
 this.setData({
-authPendingClaims:(this._authPendingClaimsRaw||[]).filter((_d)=>matchesKeyword(_d,_j))
-.map((_d)=>Object.assign({},_d,{selected:_2s.has(_d.id)})),
-authEligiblePeople:(this._authEligiblePeopleRaw||[]).filter((_d)=>matchesKeyword(_d,_j))
-.map((_d)=>Object.assign({},_d,{selected:_2t.has(_d.personId)})),
-authRecoveryRequests:(this._authRecoveryRequestsRaw||[]).filter((_d)=>matchesKeyword(_d,_j)),
-authAccounts:(this._authAccountsRaw||[]).filter((_d)=>matchesKeyword(_d,_j))
-.map((_d)=>Object.assign({},_d,{selected:_2u.has(_d.accountId)}))
+authPendingClaims:(this._authPendingClaimsRaw||[]).filter((a)=>matchesKeyword(a,D))
+.map((a)=>Object.assign({},a,{selected:_2e.has(a.id)})),
+authEligiblePeople:(this._authEligiblePeopleRaw||[]).filter((a)=>matchesKeyword(a,D))
+.map((a)=>Object.assign({},a,{selected:_2f.has(a.personId)})),
+authRecoveryRequests:(this._authRecoveryRequestsRaw||[]).filter((a)=>matchesKeyword(a,D)),
+authAccounts:(this._authAccountsRaw||[]).filter((a)=>matchesKeyword(a,D))
+.map((a)=>Object.assign({},a,{selected:_2g.has(a.accountId)}))
 });
 },
 
-async loadAuthPersonnel(_2v,_2w){
-const tab=_2w||this.data.activeAuthPersonnelTab;
+async loadAuthPersonnel(_2h,_2i){
+const tab=_2i||this.data.activeAuthPersonnelTab;
 if(!tab||this.data.authPersonnelLoading)return;
-if(!_2v&&this.data.authPersonnelLoaded[tab]){
+if(!_2h&&this.data.authPersonnelLoaded[tab]){
 this.applyAuthPersonnelFilter(this.data.authSearch);
 return;
 }
-const request=_3.beginRequest(this,'authPersonnel-'+tab);
+const request=d.beginRequest(this,'authPersonnel-'+tab);
 this.setData({authPersonnelLoading:true});
 try{
 if(tab==='onboarding')await this.loadAuthOnboarding();
 if(tab==='accounts')await this.loadAuthAccounts();
 if(tab==='policy')await this.loadAuthPolicy();
-if(!_3.isRequestCurrent(this,request))return;
+if(!d.isRequestCurrent(this,request))return;
 this.setData({
 authPersonnelLoaded:Object.assign({},this.data.authPersonnelLoaded,{[tab]:true})
 });
 this.applyAuthPersonnelFilter(this.data.authSearch);
 }catch(error){
-if(!_3.isRequestCurrent(this,request))return;
-showShortToast(getErrorText(error,_1.copy_e58fa637eb));
+if(!d.isRequestCurrent(this,request))return;
+showShortToast(getErrorText(error,b.copy_e58fa637eb));
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authPersonnelLoading:false});
+if(d.isRequestCurrent(this,request))this.setData({authPersonnelLoading:false});
 }
 },
 
 async loadAuthOnboarding(){
 const organizationId=this.data.authScopeOrganizationId;
-const _2x=await callFunction({name:'listHrGovernance',data:{organizationId}});
+const W=await callFunction({name:'listHrGovernance',data:{organizationId}});
 const results=await Promise.all([
 callFunction({name:'admin/auth/claims',data:{
-action:'list',limit:_a,organizationId
+action:'list',limit:_g,organizationId
 }})
 ]);
-if(results[0].status!=='success'||_2x.status!=='success'){
-throw createResultError(results[0],_1.copy_e58fa637eb);
+if(results[0].status!=='success'||W.status!=='success'){
+throw createResultError(results[0],b.copy_e58fa637eb);
 }
 this._authPendingClaimsRaw=(results[0].list||[]).map(decorateClaim);
-this._authEligiblePeopleRaw=uniquePeople((_2x.rows||[])
-.filter((_d)=>_d.auth&& !_d.auth.hasBindingHistory)
-.map((_d)=>Object.assign({},_d,{
-hasActiveInvite:Boolean(_d.auth.hasActiveInvite),
+this._authEligiblePeopleRaw=uniquePeople((W.rows||[])
+.filter((a)=>a.auth&& !a.auth.hasBindingHistory)
+.map((a)=>Object.assign({},a,{
+hasActiveInvite:Boolean(a.auth.hasActiveInvite),
 selected:false
 })));
 this.setData({
@@ -1049,30 +1050,30 @@ selectedAuthEligiblePersonIds:[]
 
 async loadAuthAccounts(){
 const organizationId=this.data.authScopeOrganizationId;
-const _2x=await callFunction({name:'listHrGovernance',data:{organizationId}});
+const W=await callFunction({name:'listHrGovernance',data:{organizationId}});
 const results=await Promise.all([
 callFunction({name:'admin/auth/recoveries',data:{
-action:'list',limit:_a,organizationId
+action:'list',limit:_g,organizationId
 }}),
 callFunction({name:'admin/auth/accounts',data:{
-action:'list',limit:_a,organizationId
+action:'list',limit:_g,organizationId
 }})
 ]);
-if(results[0].status!=='success'||results[1].status!=='success'||_2x.status!=='success'){
-throw createResultError(results.find(_p=>_p.status!=='success'),_1.copy_e58fa637eb);
+if(results[0].status!=='success'||results[1].status!=='success'||W.status!=='success'){
+throw createResultError(results.find(c=>c.status!=='success'),b.copy_e58fa637eb);
 }
 this._authRecoveryRequestsRaw=(results[0].list||[]).map(decorateClaim);
-const _2y=new Map((results[1].list||[]).map((_d)=>[String(_d.personId||''),_d]));
-this._authAccountsRaw=(_2x.rows||[]).filter((_d)=>_d.accountId).map((_d)=>{
-const _2z=_2y.get(String(_d.personId||''))||{};
-const auth=_d.auth||{};
-return decorateAccount(Object.assign({},_2z,_d,{
-accountId:_d.accountId||_2z.accountId,
-accountStatus:auth.status||_2z.accountStatus,
-hasRecoveryCode:Boolean(auth.hasRecoveryCode),
-activeSessionCount:Number(auth.activeSessionCount||_2z.activeSessionCount||0),
-hasPendingClaim:Boolean(auth.hasPendingClaim||_2z.hasPendingClaim),
-hasActiveInvite:Boolean(auth.hasActiveInvite||_2z.hasActiveInvite)
+const _2j=new Map((results[1].list||[]).map((a)=>[String(a.personId||''),a]));
+this._authAccountsRaw=(W.rows||[]).filter((a)=>a.accountId).map((a)=>{
+const F=_2j.get(String(a.personId||''))||{};
+const h=a.auth||{};
+return decorateAccount(Object.assign({},F,a,{
+accountId:a.accountId||F.accountId,
+accountStatus:h.status||F.accountStatus,
+hasRecoveryCode:Boolean(h.hasRecoveryCode),
+activeSessionCount:Number(h.activeSessionCount||F.activeSessionCount||0),
+hasPendingClaim:Boolean(h.hasPendingClaim||F.hasPendingClaim),
+hasActiveInvite:Boolean(h.hasActiveInvite||F.hasActiveInvite)
 }));
 });
 this.setData({
@@ -1084,67 +1085,67 @@ selectedAuthAccountIds:[]
 
 async loadAuthPolicy(){
 if(this.data.authPolicyLoading)return;
-const request=_3.beginRequest(this,'authPolicyLoad');
+const request=d.beginRequest(this,'authPolicyLoad');
 this.setData({authPolicyLoading:true,authPolicyLoadFailed:false});
 try{
-const _p=await callFunction({name:'admin/auth/policy',data:{action:'get'}});
-if(!_3.isRequestCurrent(this,request))return;
-if(_p.status!=='success')throw createResultError(_p,_1.copy_e58fa637eb);
-this.setData({authPolicy:mapPolicy(_p.policy),authPolicyLoadFailed:false});
+const c=await callFunction({name:'admin/auth/policy',data:{action:'get'}});
+if(!d.isRequestCurrent(this,request))return;
+if(c.status!=='success')throw createResultError(c,b.copy_e58fa637eb);
+this.setData({authPolicy:mapPolicy(c.policy),authPolicyLoadFailed:false});
 }catch(error){
-if(!_3.isRequestCurrent(this,request))return;
+if(!d.isRequestCurrent(this,request))return;
 this.setData({authPolicyLoadFailed:true});
 throw error;
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authPolicyLoading:false});
+if(d.isRequestCurrent(this,request))this.setData({authPolicyLoading:false});
 }
 },
 
 retryAuthPolicy(){
 this.loadAuthPolicy().catch(()=>{
-showShortToast(_1.copy_439c4fcf37);
+showShortToast(b.copy_439c4fcf37);
 });
 },
 
 toggleAuthClaimSelection(e){
 const id=String(e.currentTarget.dataset.id||'');
-const _f=new Set(this.data.selectedAuthClaimIds||[]);
-if(_f.has(id))_f.delete(id);else _f.add(id);
-this.setData({selectedAuthClaimIds:Array.from(_f)});
+const g=new Set(this.data.selectedAuthClaimIds||[]);
+if(g.has(id))g.delete(id);else g.add(id);
+this.setData({selectedAuthClaimIds:Array.from(g)});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
 toggleAuthEligibleSelection(e){
 const id=String(e.currentTarget.dataset.id||'');
-const _f=new Set(this.data.selectedAuthEligiblePersonIds||[]);
-if(_f.has(id))_f.delete(id);else _f.add(id);
-this.setData({selectedAuthEligiblePersonIds:Array.from(_f)});
+const g=new Set(this.data.selectedAuthEligiblePersonIds||[]);
+if(g.has(id))g.delete(id);else g.add(id);
+this.setData({selectedAuthEligiblePersonIds:Array.from(g)});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
 toggleAuthAccountSelection(e){
 const id=String(e.currentTarget.dataset.id||'');
-const _f=new Set(this.data.selectedAuthAccountIds||[]);
-if(_f.has(id))_f.delete(id);else _f.add(id);
-this.setData({selectedAuthAccountIds:Array.from(_f)});
+const g=new Set(this.data.selectedAuthAccountIds||[]);
+if(g.has(id))g.delete(id);else g.add(id);
+this.setData({selectedAuthAccountIds:Array.from(g)});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
 selectAllVisibleAuthClaims(){
-this.setData({selectedAuthClaimIds:this.data.authPendingClaims.map((_d)=>_d.id)});
+this.setData({selectedAuthClaimIds:this.data.authPendingClaims.map((a)=>a.id)});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
 selectAllVisibleAuthEligible(){
-this.setData({selectedAuthEligiblePersonIds:this.data.authEligiblePeople.map((_d)=>_d.personId)});
+this.setData({selectedAuthEligiblePersonIds:this.data.authEligiblePeople.map((a)=>a.personId)});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
 selectAllVisibleAuthAccounts(){
-const _30=this.data.authAccounts
-.filter((_d)=>_d.accountStatus!=='frozen')
-.map((_d)=>_d.accountId);
-this.setData({selectedAuthAccountIds:_30});
+const _2k=this.data.authAccounts
+.filter((a)=>a.accountStatus!=='frozen')
+.map((a)=>a.accountId);
+this.setData({selectedAuthAccountIds:_2k});
 this.applyAuthPersonnelFilter(this.data.authSearch);
 },
 
@@ -1159,30 +1160,30 @@ this.applyAuthPersonnelFilter(this.data.authSearch);
 
 async issueAuthClaimCode(e){
 const claimId=String(e.currentTarget.dataset.id||'');
-const _31=String(e.currentTarget.dataset.name||'');
+const _2l=String(e.currentTarget.dataset.name||'');
 if(this.data.authActionLoadingKey)return;
-if(!claimId)return _0('changed');
-const _32=(this._authPendingClaimsRaw||[]).find((_d)=>String(_d.id||'')===claimId);
+if(!claimId)return f('changed');
+const _1i=(this._authPendingClaimsRaw||[]).find((a)=>String(a.id||'')===claimId);
 this.setData({authActionLoadingKey:'claim-'+claimId});
 try{
-const _p=await callFunction({name:'admin/auth/claims',data:{
+const c=await callFunction({name:'admin/auth/claims',data:{
 action:'issue_code',claimId,
 expiresInHours:this.data.verificationCodeHours
 }});
-if(_p.status!=='success'|| !_p.verificationCode){
-throw createResultError(_p);
+if(c.status!=='success'|| !c.verificationCode){
+throw createResultError(c);
 }
-this._authPendingClaimsRaw=(this._authPendingClaimsRaw||[]).map((_d)=>
-_d.id===claimId?Object.assign({},_d,{hasActiveCode:true}):_d);
+this._authPendingClaimsRaw=(this._authPendingClaimsRaw||[]).map((a)=>
+a.id===claimId?Object.assign({},a,{hasActiveCode:true}):a);
 this.setData(issuedCodesDialogData('verification',[{
 key:claimId,
-personName:_31,
-studentId:_32?_32.studentId:'',
-code:_p.verificationCode
+personName:_2l,
+studentId:_1i?_1i.studentId:'',
+code:c.verificationCode
 }]));
 this.applyAuthPersonnelFilter(this.data.authSearch);
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
 this.setData({authActionLoadingKey:''});
 }
@@ -1191,103 +1192,103 @@ this.setData({authActionLoadingKey:''});
 async issueSelectedAuthClaimCodes(){
 const ids=this.data.selectedAuthClaimIds||[];
 if(this.data.authActionLoadingKey)return;
-if(!ids.length)return _0('changed');
-const _33={};
-(this._authPendingClaimsRaw||[]).forEach((_d)=>{_33[_d.id]=_d;});
-const _2f=this.beginAuthBatchOperation('claim-batch');
+if(!ids.length)return f('changed');
+const X={};
+(this._authPendingClaimsRaw||[]).forEach((a)=>{X[a.id]=a;});
+const n=this.beginAuthBatchOperation('claim-batch');
 try{
-const _v=await this.runBatchedAuthAction({
+const o=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'issue_codes',idField:'claimIds',
-ids,batchSize:50,failureMessage:_1.copy_9662ceba48,
+ids,batchSize:50,failureMessage:b.copy_9662ceba48,
 extraData:{expiresInHours:this.data.verificationCodeHours}
 });
-const _2c=flattenIssued(_v).map((_d)=>({
-key:_d.claimId,
-personName:_33[_d.claimId]&&_33[_d.claimId].name||_1.copy_87e91ac4b4,
-studentId:_33[_d.claimId]?_33[_d.claimId].studentId:'',
-code:_d.verificationCode
+const l=flattenIssued(o).map((a)=>({
+key:a.claimId,
+personName:X[a.claimId]&&X[a.claimId].name||b.copy_87e91ac4b4,
+studentId:X[a.claimId]?X[a.claimId].studentId:'',
+code:a.verificationCode
 }));
-const _f=new Set(_2c.map((_d)=>_d.key));
-this._authPendingClaimsRaw=(this._authPendingClaimsRaw||[]).map((_d)=>
-_f.has(_d.id)?Object.assign({},_d,{hasActiveCode:true}):_d);
-this.setData(issuedCodesDialogData('verification',_2c,{selectedAuthClaimIds:[]}));
+const g=new Set(l.map((a)=>a.key));
+this._authPendingClaimsRaw=(this._authPendingClaimsRaw||[]).map((a)=>
+g.has(a.id)?Object.assign({},a,{hasActiveCode:true}):a);
+this.setData(issuedCodesDialogData('verification',l,{selectedAuthClaimIds:[]}));
 this.applyAuthPersonnelFilter(this.data.authSearch);
-if(_v.failures.length)showShortToast(_1.copy_35ca909941);
+if(o.failures.length)showShortToast(b.copy_35ca909941);
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
 async issueSelectedInitialCodes(){
 const ids=this.data.selectedAuthEligiblePersonIds||[];
 if(this.data.authActionLoadingKey)return;
-if(!ids.length)return _0('changed');
-const _2f=this.beginAuthBatchOperation('invite-batch');
+if(!ids.length)return f('changed');
+const n=this.beginAuthBatchOperation('invite-batch');
 try{
-const _v=await this.runBatchedAuthAction({
+const o=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'issue_invites',idField:'personIds',
-ids,batchSize:100,failureMessage:_1.copy_9662ceba48,
+ids,batchSize:100,failureMessage:b.copy_9662ceba48,
 extraData:{
 organizationId:this.data.authScopeOrganizationId,
 expiresInHours:this.data.verificationCodeHours
 }
 });
-const _2c=flattenIssued(_v).map((_d)=>({
-key:_d.inviteId||_d.personId,
-personId:_d.personId,
-personName:_d.name,
-studentId:_d.studentId,
-code:_d.code
+const l=flattenIssued(o).map((a)=>({
+key:a.inviteId||a.personId,
+personId:a.personId,
+personName:a.name,
+studentId:a.studentId,
+code:a.code
 }));
-const _f=new Set(_2c.map((_d)=>_d.personId));
-this._authEligiblePeopleRaw=(this._authEligiblePeopleRaw||[]).map((_d)=>
-_f.has(_d.personId)?Object.assign({},_d,{hasActiveInvite:true}):_d);
-this.setData(issuedCodesDialogData('verification',_2c,{selectedAuthEligiblePersonIds:[]}));
+const g=new Set(l.map((a)=>a.personId));
+this._authEligiblePeopleRaw=(this._authEligiblePeopleRaw||[]).map((a)=>
+g.has(a.personId)?Object.assign({},a,{hasActiveInvite:true}):a);
+this.setData(issuedCodesDialogData('verification',l,{selectedAuthEligiblePersonIds:[]}));
 this.applyAuthPersonnelFilter(this.data.authSearch);
-if(_v.failures.length)showShortToast(_1.copy_35ca909941);
+if(o.failures.length)showShortToast(b.copy_35ca909941);
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
 async revokeSelectedInitialCodes(){
 const ids=this.data.selectedAuthEligiblePersonIds||[];
 if(this.data.authActionLoadingKey)return;
-if(!ids.length)return _0('changed');
-const _2f=this.beginAuthBatchOperation('invite-revoke');
+if(!ids.length)return f('changed');
+const n=this.beginAuthBatchOperation('invite-revoke');
 try{
-const _v=await this.runBatchedAuthAction({
+const o=await this.runBatchedAuthAction({
 name:'admin/auth/claims',action:'revoke_invites',idField:'personIds',
-ids,batchSize:100,failureMessage:_1.copy_8351ecc192,
+ids,batchSize:100,failureMessage:b.copy_8351ecc192,
 extraData:{organizationId:this.data.authScopeOrganizationId}
 });
-const _f=new Set(_v.completedIds);
-this._authEligiblePeopleRaw=(this._authEligiblePeopleRaw||[]).map((_d)=>
-_f.has(_d.personId)?Object.assign({},_d,{hasActiveInvite:false}):_d);
+const g=new Set(o.completedIds);
+this._authEligiblePeopleRaw=(this._authEligiblePeopleRaw||[]).map((a)=>
+g.has(a.personId)?Object.assign({},a,{hasActiveInvite:false}):a);
 this.setData({selectedAuthEligiblePersonIds:[]});
 this.applyAuthPersonnelFilter(this.data.authSearch);
-showShortToast(_v.failures.length?_1.copy_fe17a0abf0:_1.copy_4b5b472953,
-_v.failures.length?'none':'success');
+showShortToast(o.failures.length?b.copy_fe17a0abf0:b.copy_4b5b472953,
+o.failures.length?'none':'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_8351ecc192));
+showShortToast(getErrorText(error,b.copy_8351ecc192));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
 openAuthRecoveryDialog(e){
-if(!this.canOperateHrAccount('approveRecovery'))return _0('forbidden');
+if(!this.canOperateHrAccount('approveRecovery'))return f('forbidden');
 const id=String(e.currentTarget.dataset.id||'');
-const _34=(this._authRecoveryRequestsRaw||[]).find((_d)=>_d.id===id)
+const A=(this._authRecoveryRequestsRaw||[]).find((a)=>a.id===id)
 ||(()=>{
-const row=(this._hrProfileRawRows||[]).find((_d)=>_d.auth&&_d.auth.pendingRecoveryId===id);
+const row=(this._hrProfileRawRows||[]).find((a)=>a.auth&&a.auth.pendingRecoveryId===id);
 return row?Object.assign({},row,{id}):null;
 })();
-if(_34)this._openMemberAccountDialog({showAuthRecoveryDialog:true,pendingAuthRecovery:_34});
+if(A)this._openMemberAccountDialog({showAuthRecoveryDialog:true,pendingAuthRecovery:A});
 },
 
 closeAuthRecoveryDialog(){
@@ -1300,68 +1301,68 @@ const row=this.data.detailHrGovernance;
 if(row&& !this.data.detailHrReadOnly)return this.loadDetailHrSecurity(row.personId);
 },
 
-async loadDetailHrSecurity(personId,_35){
+async loadDetailHrSecurity(personId,_2m){
 if(!this.canLoadHrAccountSecurity(this.data.detailHrGovernance))return;
 if(!personId)return;
-const _36=String(personId);
-const _37=Number(_35||this._hrPersonDetailRequestId||0);
-const request=_3.beginRequest(this,'hrAccountSecurity');
-const current=()=>_3.isRequestCurrent(this,request)
-&&Number(this._hrPersonDetailRequestId||0)===_37
-&&String((this.data.detailHrGovernance||{}).personId||'')===_36
+const _1j=String(personId);
+const _2n=Number(_2m||this._hrPersonDetailRequestId||0);
+const request=d.beginRequest(this,'hrAccountSecurity');
+const current=()=>d.isRequestCurrent(this,request)
+&&Number(this._hrPersonDetailRequestId||0)===_2n
+&&String((this.data.detailHrGovernance||{}).personId||'')===_1j
 &&this.data.showHrPersonDetail;
 if(this.data.detailHrSecurityFailed)this.setData({detailHrSecurityFailed:false});
 try{
-const _p=await callFunction({name:'admin/auth/security',data:{personId}});
+const c=await callFunction({name:'admin/auth/security',data:{personId}});
 if(!current())return;
-const _1u=_p&&_p.accountOperations;
-const _38=_1u&&_1u.revokeSession===true&& !_1u.read&& !_1u.resetPassphrase
-&&Array.isArray(_p.sessions);
-if(!_p||_p.status!=='success'||(!_38&&typeof _p.passphraseSet!=='boolean')){
+const t=c&&c.accountOperations;
+const _1k=t&&t.revokeSession===true&& !t.read&& !t.resetPassphrase
+&&Array.isArray(c.sessions);
+if(!c||c.status!=='success'||(!_1k&&typeof c.passphraseSet!=='boolean')){
 this.setData({detailHrSecurity:null,detailHrSecurityFailed:true});
 return;
 }
-const _39=this.data.detailHrGovernance.auth||{};
-const passphraseSet=_38
-?(_1u.revokePassphrase&&typeof _39.hasPassphrase==='boolean'?_39.hasPassphrase:null)
-:_p.passphraseSet;
-const sessions=(_p.sessions||[]).map(function(_d){
-return Object.assign({},_d,{
-lastSeenText:_d.lastSeenAt
-?formatAuditDetailTime(_d.lastSeenAt,_d.lastSeenAtReviewStatus)
-:_1.copy_cb56cac0f1
+const _1l=this.data.detailHrGovernance.auth||{};
+const passphraseSet=_1k
+?(t.revokePassphrase&&typeof _1l.hasPassphrase==='boolean'?_1l.hasPassphrase:null)
+:c.passphraseSet;
+const sessions=(c.sessions||[]).map(function(a){
+return Object.assign({},a,{
+lastSeenText:a.lastSeenAt
+?formatAuditDetailTime(a.lastSeenAt,a.lastSeenAtReviewStatus)
+:b.copy_cb56cac0f1
 });
 });
 
-const _3a=Array.isArray(_p.devices)&&_p.devices.length
-?_p.devices
-:sessions.map(function(_d){
-return Object.assign({},_d,{
+const _2o=Array.isArray(c.devices)&&c.devices.length
+?c.devices
+:sessions.map(function(a){
+return Object.assign({},a,{
 deviceKey:'',
-sessionId:_d.id,
+sessionId:a.id,
 sessionCount:1,
-recognized:_d.recognized!==false
+recognized:a.recognized!==false
 });
 });
-const devices=_3a.map(function(_d){
-const sessionId=String(_d.sessionId||'');
-const deviceKey=String(_d.deviceKey||'');
-return Object.assign({},_d,{
+const devices=_2o.map(function(a){
+const sessionId=String(a.sessionId||'');
+const deviceKey=String(a.deviceKey||'');
+return Object.assign({},a,{
 sessionId,
 deviceKey,
 _rowKey:deviceKey?'device:'+deviceKey:'session:'+sessionId,
-lastSeenText:_d.lastSeenAt
-?formatAuditDetailTime(_d.lastSeenAt,_d.lastSeenAtReviewStatus)
-:_1.copy_cb56cac0f1
+lastSeenText:a.lastSeenAt
+?formatAuditDetailTime(a.lastSeenAt,a.lastSeenAtReviewStatus)
+:b.copy_cb56cac0f1
 });
 });
 this.setData({
 detailHrSecurity:{
-personId:_36,
-account:_p.account||null,
-accountExists:Boolean(_p.accountExists),
-accountOperations:_p.accountOperations||null,
-bindingStatus:_p.bindingStatus||'',
+personId:_1j,
+account:c.account||null,
+accountExists:Boolean(c.accountExists),
+accountOperations:c.accountOperations||null,
+bindingStatus:c.bindingStatus||'',
 passphraseSet,
 sessions,
 devices
@@ -1375,17 +1376,17 @@ if(current())this.setData({detailHrSecurity:null,detailHrSecurityFailed:true});
 releaseMemberDetailInput(){
 cancelMemberKeyboardWait.call(this);
 if(this._dialogFocus&&this._dialogFocus.body==='profileReject'){
-_4.stop(this);
+_1.stop(this);
 if(typeof wx.hideKeyboard==='function'){
 try{wx.hideKeyboard({});}catch(_){}
 }
-}else if(this._dialogFocus&&this._dialogFocus.body==='member')_4.stop(this);
+}else if(this._dialogFocus&&this._dialogFocus.body==='member')_1.stop(this);
 },
 
 toggleDetailPassphraseForm(){
 if(this.data.authActionLoadingKey||this.data.savingDetailHr||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible
 ||this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
-if(!this.data.showDetailPassphraseForm&& !this.canOperateHrAccount('resetPassphrase'))return this.showMemberPassphraseNotice(_8.passphraseForbidden);
+if(!this.data.showDetailPassphraseForm&& !this.canOperateHrAccount('resetPassphrase'))return this.showMemberPassphraseNotice(j.passphraseForbidden);
 this.setData({
 showDetailPassphraseForm:!this.data.showDetailPassphraseForm,
 memberPassphraseSession:this.data.memberPassphraseSession+1,
@@ -1396,132 +1397,132 @@ detailHrPassphraseInput:''
 
 onDetailPassphraseInput(e){
 
-const _3b=e.currentTarget&&e.currentTarget.dataset;
-if(!_3b||Number(_3b.passphraseSession)!==this.data.memberPassphraseSession)return;
+const _1m=e.currentTarget&&e.currentTarget.dataset;
+if(!_1m||Number(_1m.passphraseSession)!==this.data.memberPassphraseSession)return;
 if(this.data.savingDetailHr||this.data.authActionLoadingKey|| !this.data.showDetailPassphraseForm
 ||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible||this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
-if(!this.canOperateHrAccount('resetPassphrase'))return this.rejectMemberPassphrase(_8.passphraseForbidden);
+if(!this.canOperateHrAccount('resetPassphrase'))return this.rejectMemberPassphrase(j.passphraseForbidden);
 this.setData({detailHrPassphraseInput:String(e.detail.value||''),detailPassphraseError:''});
 },
 
-showMemberPassphraseNotice(content,title=_8.passphraseNotSaved){
+showMemberPassphraseNotice(content,title=j.passphraseNotSaved){
 if(this.data.memberPassphraseNoticeVisible)return;
 
-const _3c=this._memberPassphraseNotice={};
+const _2p=this._memberPassphraseNotice={};
 this.setData({memberPassphraseNoticeVisible:true,memberPassphraseSession:this.data.memberPassphraseSession+1});
-_4.stop(this);
-appToast.showModal({title,content,showCancel:false,confirmText:_8.passphraseDismiss}).then(()=>{
-if(this._memberPassphraseNotice!==_3c)return;
+_1.stop(this);
+appToast.showModal({title,content,showCancel:false,confirmText:j.passphraseDismiss}).then(()=>{
+if(this._memberPassphraseNotice!==_2p)return;
 this._memberPassphraseNotice=null;
 this.setData({memberPassphraseNoticeVisible:false});
 });
 },
 
-rejectMemberPassphrase(_3d,keepDraft=false){
+rejectMemberPassphrase(_n,keepDraft=false){
 if(keepDraft){
-this.setData({detailPassphraseError:_3d});
+this.setData({detailPassphraseError:_n});
 }else{
 this.setData({detailHrSecurity:null,detailHrPassphraseInput:'',showDetailPassphraseForm:false,detailPassphraseError:''});
 }
 
-if(_3d)this.showMemberPassphraseNotice(_3d);
-else this.showMemberPassphraseNotice(_8.passphraseUnknownHelp,_8.passphraseResultUnknown);
+if(_n)this.showMemberPassphraseNotice(_n);
+else this.showMemberPassphraseNotice(j.passphraseUnknownHelp,j.passphraseResultUnknown);
 if(!keepDraft)return this.retryDetailHrSecurity();
 },
 
 memberPassphraseIssue(){
 const row=this.data.detailHrGovernance;
-const _1t=this.data.detailHrSecurity;
-if(!row|| !row.personId||this.data.detailHrReadOnly)return _8.passphraseMemberUnavailable;
-if(!this.canOperateHrAccount('resetPassphrase'))return _8.passphraseForbidden;
-if(!_1t||_1t.personId!==row.personId||typeof _1t.passphraseSet!=='boolean'){
-return _8.passphraseReadFailed;
+const k=this.data.detailHrSecurity;
+if(!row|| !row.personId||this.data.detailHrReadOnly)return j.passphraseMemberUnavailable;
+if(!this.canOperateHrAccount('resetPassphrase'))return j.passphraseForbidden;
+if(!k||k.personId!==row.personId||typeof k.passphraseSet!=='boolean'){
+return j.passphraseReadFailed;
 }
 return'';
 },
 
 
-_openMemberAccountDialog(_3e,options={}){
+_openMemberAccountDialog(E,options={}){
 if(this._memberKeyboardWait||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible
 ||this.data.savingDetailHr||this.data.memberPassphraseNoticeVisible||this.data.authActionLoadingKey)return;
 const hrId=this.data.detailHrId;
 const personId=(this.data.detailHrGovernance||{}).personId;
-const _20=options.targets&&options.targets[0];
+const i=options.targets&&options.targets[0];
 if(!options.isBatch&&(!this.data.showHrPersonDetail
-||_3e.authMemberConfirmHrId&&_3e.authMemberConfirmHrId!==hrId
-||_3e.authMemberConfirmPersonId&&_3e.authMemberConfirmPersonId!==personId
-||_20&&(_20.hrId!==String(hrId||'')||_20.personId!==String(personId||''))))return;
-const request=_3.beginRequest(this,'memberPassphraseConfirm');
+||E.authMemberConfirmHrId&&E.authMemberConfirmHrId!==hrId
+||E.authMemberConfirmPersonId&&E.authMemberConfirmPersonId!==personId
+||i&&(i.hrId!==String(hrId||'')||i.personId!==String(personId||''))))return;
+const request=d.beginRequest(this,'memberPassphraseConfirm');
 const detailId=this._hrPersonDetailRequestId;
-const _3f=this._memberKeyboardWait={};
+const _1n=this._memberKeyboardWait={};
 const open=()=>{
-if(this._memberKeyboardWait!==_3f)return;
+if(this._memberKeyboardWait!==_1n)return;
 cancelMemberKeyboardWait.call(this);
-if(!_3.isRequestCurrent(this,request)||detailId!==this._hrPersonDetailRequestId
+if(!d.isRequestCurrent(this,request)||detailId!==this._hrPersonDetailRequestId
 ||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible||this.data.authActionLoadingKey
 ||this.data.savingDetailHr||this.data.memberPassphraseNoticeVisible
 ||(!options.isBatch&&(!this.data.showHrPersonDetail||this.data.detailHrId!==hrId
 ||(this.data.detailHrGovernance||{}).personId!==personId)))return;
-if(_3e.authMemberConfirmVisible)this._authMemberConfirmPayload=Object.freeze({
-action:_3e.authMemberConfirmAction,detailId,request,hrId,personId,
+if(E.authMemberConfirmVisible)this._authMemberConfirmPayload=Object.freeze({
+action:E.authMemberConfirmAction,detailId,request,hrId,personId,
 isBatch:options.isBatch,targets:options.targets,expectedPassphraseSet:options.expectedPassphraseSet
 });
-this.setData(Object.assign({},_3e,{memberPassphraseSession:this.data.memberPassphraseSession+1}));
+this.setData(Object.assign({},E,{memberPassphraseSession:this.data.memberPassphraseSession+1}));
 };
-_4.stop(this);
+_1.stop(this);
 if(typeof wx.hideKeyboard!=='function')return open();
 
-_3f.timer=setTimeout(open,300);
+_1n.timer=setTimeout(open,300);
 try{wx.hideKeyboard({complete:open});}catch(_){open();}
 },
 
 saveDetailMemberPassphrase(){
 if(this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
 if(!this.data.showHrPersonDetail||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible|| !this.data.showDetailPassphraseForm||this.data.savingDetailHr||this.data.authActionLoadingKey||this.data.authMemberConfirmVisible)return;
-const _3g=this.memberPassphraseIssue();
-if(_3g)return this.rejectMemberPassphrase(_3g);
+const Y=this.memberPassphraseIssue();
+if(Y)return this.rejectMemberPassphrase(Y);
 const row=this.data.detailHrGovernance;
-const _3h=this.data.detailHrSecurity.passphraseSet;
+const _a=this.data.detailHrSecurity.passphraseSet;
 const value=this.data.detailHrPassphraseInput.trim();
-if(!value)return this.rejectMemberPassphrase(_8.passphraseEmpty,true);
-const _3i=Array.from(value).length;
-if(_3i<12||_3i>128)return this.rejectMemberPassphrase(_8.passphraseLengthInvalid,true);
+if(!value)return this.rejectMemberPassphrase(j.passphraseEmpty,true);
+const _1o=Array.from(value).length;
+if(_1o<12||_1o>128)return this.rejectMemberPassphrase(j.passphraseLengthInvalid,true);
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'passphrase-save',
-authMemberConfirmActionLabel:_3h?_8.resetPassphraseAction:_7.save,
-authMemberConfirmTitle:_3h?_7.capabilityNames['auth.accounts.resetPassphrase']:_9.copy_4a52a9d301,
-authMemberConfirmMessage:_3h?_8.resetPassphraseConfirmation:_8.setPassphraseConfirmation,
+authMemberConfirmActionLabel:_a?j.resetPassphraseAction:K.save,
+authMemberConfirmTitle:_a?K.capabilityNames['auth.accounts.resetPassphrase']:_f.copy_4a52a9d301,
+authMemberConfirmMessage:_a?j.resetPassphraseConfirmation:j.setPassphraseConfirmation,
 authMemberConfirmPersonId:String(row.personId||''),
 authMemberConfirmHrId:String(this.data.detailHrId||''),
-authMemberConfirmName:String(row.name||_1.copy_b04a71edad)
-},{expectedPassphraseSet:_3h});
+authMemberConfirmName:String(row.name||b.copy_b04a71edad)
+},{expectedPassphraseSet:_a});
 },
 
 async submitDetailMemberPassphrase(personId,expectedPassphraseSet){
 const value=this.data.detailHrPassphraseInput;
 const row=this.data.detailHrGovernance;
 if(!this.data.showHrPersonDetail|| !row||row.personId!==personId||this.data.authActionLoadingKey||this.data.savingDetailHr)return;
-const _3g=this.memberPassphraseIssue();
-if(_3g)return this.rejectMemberPassphrase(_3g);
+const Y=this.memberPassphraseIssue();
+if(Y)return this.rejectMemberPassphrase(Y);
 if(this.data.detailHrSecurity.passphraseSet!==expectedPassphraseSet){
-return this.rejectMemberPassphrase(_8.passphraseChangedHelp);
+return this.rejectMemberPassphrase(j.passphraseChangedHelp);
 }
-if(!value.trim())return this.rejectMemberPassphrase(_8.passphraseEmpty,true);
+if(!value.trim())return this.rejectMemberPassphrase(j.passphraseEmpty,true);
 this.setData({authActionLoadingKey:'member-passphrase-save'});
 const detailId=this._hrPersonDetailRequestId;
-const request=_3.beginRequest(this,'memberPassphraseSave');
-const current=()=>_3.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
+const request=d.beginRequest(this,'memberPassphraseSave');
+const current=()=>d.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
 &&(this.data.detailHrGovernance||{}).personId===personId;
 try{
-const _p=await callFunction({name:'admin/auth/security/passphrase',data:{personId,value,expectedPassphraseSet}});
+const c=await callFunction({name:'admin/auth/security/passphrase',data:{personId,value,expectedPassphraseSet}});
 if(!current())return;
-if(!_p||_p.status!=='success'||_p.passphraseSet!==true){
-throw createResultError(_p);
+if(!c||c.status!=='success'||c.passphraseSet!==true){
+throw createResultError(c);
 }
 const patch={hasPassphrase:true};
-if(_p.accountInitialized)patch.status='verified';
-this.patchHrGovernanceBatch([{personId,patch,rowPatch:{accountId:String(_p.accountId||row.accountId||'')}}],{
+if(c.accountInitialized)patch.status='verified';
+this.patchHrGovernanceBatch([{personId,patch,rowPatch:{accountId:String(c.accountId||row.accountId||'')}}],{
 showDetailPassphraseForm:false,
 detailHrPassphraseInput:'',
 'detailHrSecurity.accountExists':true,
@@ -1529,177 +1530,177 @@ detailHrPassphraseInput:'',
 });
 }catch(error){
 if(!current()||error.statusCode===401||error.status==='org_context_required')return;
-const _3j=error.code||error.status;
-if(_3j==='passphrase_length_invalid')return this.rejectMemberPassphrase(_8.passphraseLengthInvalid,true);
-if(_3j==='weak_passphrase')return this.rejectMemberPassphrase(_8.passphraseWeakHelp,true);
-if(_3j==='method_disabled')return this.rejectMemberPassphrase(_8.passphraseDisabledHelp);
-if(_3j==='passphrase_status_changed')return this.rejectMemberPassphrase(_8.passphraseChangedHelp);
-if(_3j==='member_not_found')return this.rejectMemberPassphrase(_8.passphraseMemberUnavailable);
-if(error.statusCode===403||['permission_denied','forbidden','authorization_forbidden'].includes(_3j)){
-return this.rejectMemberPassphrase(_8.passphraseForbidden);
+const G=error.code||error.status;
+if(G==='passphrase_length_invalid')return this.rejectMemberPassphrase(j.passphraseLengthInvalid,true);
+if(G==='weak_passphrase')return this.rejectMemberPassphrase(j.passphraseWeakHelp,true);
+if(G==='method_disabled')return this.rejectMemberPassphrase(j.passphraseDisabledHelp);
+if(G==='passphrase_status_changed')return this.rejectMemberPassphrase(j.passphraseChangedHelp);
+if(G==='member_not_found')return this.rejectMemberPassphrase(j.passphraseMemberUnavailable);
+if(error.statusCode===403||['permission_denied','forbidden','authorization_forbidden'].includes(G)){
+return this.rejectMemberPassphrase(j.passphraseForbidden);
 }
 return this.rejectMemberPassphrase();
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
 }
 await this.loadDetailHrSecurity(personId,detailId);
 if(!current())return;
 if(this.data.detailHrSecurityFailed){
-return this.showMemberPassphraseNotice(_8.passphraseSavedReadFailed,_8.passphraseSaved);
+return this.showMemberPassphraseNotice(j.passphraseSavedReadFailed,j.passphraseSaved);
 }
-showShortToast(_1.copy_cd01c4669c,'success');
+showShortToast(b.copy_cd01c4669c,'success');
 },
 
 requestMemberDeviceRevoke(e){
-if(!this.canOperateHrAccount('revokeSession'))return _0('forbidden');
-const _3k=String((e.currentTarget.dataset||{}).rowKey||'');
-const _1t=this.data.detailHrSecurity;
+if(!this.canOperateHrAccount('revokeSession'))return f('forbidden');
+const H=String((e.currentTarget.dataset||{}).rowKey||'');
+const k=this.data.detailHrSecurity;
 const row=this.getHrGovernanceRow(this.data.detailHrId);
 if(this.data.authActionLoadingKey)return;
-if(!_3k|| !_1t|| !row)return _0('changed');
-const _3l=(_1t.devices||[]).find(function(_d){return _d._rowKey===_3k;});
-if(!_3l)return _0('changed');
+if(!H|| !k|| !row)return f('changed');
+const B=(k.devices||[]).find(function(a){return a._rowKey===H;});
+if(!B)return f('changed');
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'device-revoke',
-authMemberConfirmActionLabel:_1.copy_c3f53dd501,
-authMemberConfirmTitle:_3l.sessionId?_1.endSessionTitle:_1.signOutDeviceTitle,
-authMemberConfirmMessage:(_3l.sessionId?_1.endSessionBody:_1.signOutDeviceBody)(String(_3l.deviceLabel||_1.copy_e169da88b9)),
+authMemberConfirmActionLabel:b.copy_c3f53dd501,
+authMemberConfirmTitle:B.sessionId?b.endSessionTitle:b.signOutDeviceTitle,
+authMemberConfirmMessage:(B.sessionId?b.endSessionBody:b.signOutDeviceBody)(String(B.deviceLabel||b.copy_e169da88b9)),
 authMemberConfirmPersonId:String(row.personId||''),
 authMemberConfirmHrId:String(this.data.detailHrId||''),
-authMemberConfirmName:String(row.name||_1.copy_b04a71edad),
-authMemberConfirmDeviceRowKey:_3k,
+authMemberConfirmName:String(row.name||b.copy_b04a71edad),
+authMemberConfirmDeviceRowKey:H,
 authMemberConfirmFrozen:false
 });
 },
 
 requestMemberPassphraseClear(){
-if(!this.canOperateHrAccount('revokePassphrase'))return _0('forbidden');
+if(!this.canOperateHrAccount('revokePassphrase'))return f('forbidden');
 const row=this.getHrGovernanceRow(this.data.detailHrId);
 if(this.data.authActionLoadingKey)return;
-const _1t=this.data.detailHrSecurity;
-if(!row|| !_1t|| !row.personId||_1t.personId!==row.personId
-||_1t.passphraseSet!==true)return _0('changed');
+const k=this.data.detailHrSecurity;
+if(!row|| !k|| !row.personId||k.personId!==row.personId
+||k.passphraseSet!==true)return f('changed');
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'passphrase-clear',
-authMemberConfirmActionLabel:_1.copy_5cde2d7c64,
-authMemberConfirmTitle:_1.copy_f8990cda8e,
-authMemberConfirmMessage:_8.revokePassphraseConfirmation,
+authMemberConfirmActionLabel:b.copy_5cde2d7c64,
+authMemberConfirmTitle:b.copy_f8990cda8e,
+authMemberConfirmMessage:j.revokePassphraseConfirmation,
 authMemberConfirmPersonId:String(row.personId||''),
 authMemberConfirmHrId:String(this.data.detailHrId||''),
-authMemberConfirmName:String(row.name||_1.copy_b04a71edad),
+authMemberConfirmName:String(row.name||b.copy_b04a71edad),
 authMemberConfirmDeviceRowKey:'',
 authMemberConfirmFrozen:false
 });
 },
 
-async revokeMemberDevice(_3k){
-if(!this.canOperateHrAccount('revokeSession'))return _0('forbidden');
+async revokeMemberDevice(H){
+if(!this.canOperateHrAccount('revokeSession'))return f('forbidden');
 const row=this.getHrGovernanceRow(this.data.detailHrId);
 const personId=String(row&&row.personId||'');
-const _1t=this.data.detailHrSecurity||{};
-const _3l=(_1t.devices||[]).find(function(_d){return _d._rowKey===_3k;});
+const k=this.data.detailHrSecurity||{};
+const B=(k.devices||[]).find(function(a){return a._rowKey===H;});
 if(this.data.authActionLoadingKey)return;
-if(!_3l|| !personId||_1t.personId!==personId)return _0('changed');
-const _3m=String(_3l.sessionId||'');
-const request=_3.beginRequest(this,'memberDeviceRevoke');
+if(!B|| !personId||k.personId!==personId)return f('changed');
+const I=String(B.sessionId||'');
+const request=d.beginRequest(this,'memberDeviceRevoke');
 const detailId=this._hrPersonDetailRequestId;
-const current=()=>_3.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId
+const current=()=>d.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId
 &&this.data.showHrPersonDetail&&(this.data.detailHrGovernance||{}).personId===personId;
 this.setData({authActionLoadingKey:'member-device-revoke'});
 try{
-const _p=await callFunction({
+const c=await callFunction({
 name:'admin/auth/security/sessions/revoke',
-data:_3m
-?{personId,sessionId:_3m}
-:{personId,deviceKey:String(_3l.deviceKey||'')}
+data:I
+?{personId,sessionId:I}
+:{personId,deviceKey:String(B.deviceKey||'')}
 });
 if(!current())return;
-if(!_p||_p.status!=='success'){
-throw createResultError(_p);
+if(!c||c.status!=='success'){
+throw createResultError(c);
 }
-const _3n=Math.max(Number(_p.revokedCount||(_3m?1:0)),1);
-const devices=(_1t.devices||[]).filter(function(_d){return _d._rowKey!==_3k;});
-const _3o={'detailHrSecurity.devices':devices};
-if(_3m)_3o['detailHrSecurity.sessions']=(_1t.sessions||[]).filter(_d=>String(_d.id)!==_3m);
-const auth=this.data.detailHrGovernance.auth||{};
-if(typeof auth.activeSessionCount==='number'){
-_3o['detailHrGovernance.auth.activeSessionCount']=Math.max(auth.activeSessionCount-_3n,0);
+const _2q=Math.max(Number(c.revokedCount||(I?1:0)),1);
+const devices=(k.devices||[]).filter(function(a){return a._rowKey!==H;});
+const _o={'detailHrSecurity.devices':devices};
+if(I)_o['detailHrSecurity.sessions']=(k.sessions||[]).filter(a=>String(a.id)!==I);
+const h=this.data.detailHrGovernance.auth||{};
+if(typeof h.activeSessionCount==='number'){
+_o['detailHrGovernance.auth.activeSessionCount']=Math.max(h.activeSessionCount-_2q,0);
 }
-this.setData(_3o);
-showShortToast(_3m?_1.endSessionDone:_1.signOutDeviceDone,'success');
+this.setData(_o);
+showShortToast(I?b.endSessionDone:b.signOutDeviceDone,'success');
 }catch(error){
-if(current())showShortToast(getErrorText(error,_1.copy_bff49f783f));
+if(current())showShortToast(getErrorText(error,b.copy_bff49f783f));
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
 }
 },
 
 async clearMemberPassphrase(){
-if(!this.canOperateHrAccount('revokePassphrase'))return _0('forbidden');
+if(!this.canOperateHrAccount('revokePassphrase'))return f('forbidden');
 const row=this.getHrGovernanceRow(this.data.detailHrId);
 const personId=String(row&&row.personId||'');
 const detailId=this._hrPersonDetailRequestId;
 if(this.data.authActionLoadingKey|| !this.data.showHrPersonDetail||this.data.savingDetailHr)return;
-const request=_3.beginRequest(this,'memberPassphraseClear');
-const current=()=>_3.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
+const request=d.beginRequest(this,'memberPassphraseClear');
+const current=()=>d.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
 &&(this.data.detailHrGovernance||{}).personId===personId;
 if(!personId|| !current()|| !this.data.detailHrSecurity||this.data.detailHrSecurity.personId!==personId
-||this.data.detailHrSecurity.passphraseSet!==true)return _0('changed');
+||this.data.detailHrSecurity.passphraseSet!==true)return f('changed');
 this.setData({authActionLoadingKey:'member-passphrase-clear'});
 try{
-const _p=await callFunction({name:'admin/auth/security/passphrase/revoke',data:{personId}});
+const c=await callFunction({name:'admin/auth/security/passphrase/revoke',data:{personId}});
 if(!current())return;
-if(!_p||_p.status!=='success'){
-throw createResultError(_p);
+if(!c||c.status!=='success'){
+throw createResultError(c);
 }
 this.patchHrGovernanceBatch([{personId,patch:{hasPassphrase:false}}],{'detailHrSecurity.passphraseSet':false});
-showShortToast(_1.copy_8986ce443d,'success');
+showShortToast(b.copy_8986ce443d,'success');
 }catch(error){
-if(current())showShortToast(getErrorText(error,_1.copy_bff49f783f));
+if(current())showShortToast(getErrorText(error,b.copy_bff49f783f));
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
 if(current())await this.loadDetailHrSecurity(personId,detailId);
 }
 },
 
 requestAuthAccountFreeze(e){
-if(!this.canOperateHrAccount('freeze'))return _0('forbidden');
+if(!this.canOperateHrAccount('freeze'))return f('forbidden');
 const personId=String(e.currentTarget.dataset.id||'');
-const _3p=e.currentTarget.dataset.frozen===true
+const C=e.currentTarget.dataset.frozen===true
 ||e.currentTarget.dataset.frozen==='true';
 if(this.data.authActionLoadingKey)return;
-if(!personId)return _0('changed');
+if(!personId)return f('changed');
 const row=this.getHrGovernanceRow(e.currentTarget.dataset.hrId);
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'freeze',
-authMemberConfirmActionLabel:_3p?_9.copy_b059d32042:_1.copy_b88a1260e3,
-authMemberConfirmTitle:_3p?_9.copy_b059d32042:_1.copy_eb1ebe5d11,
-authMemberConfirmMessage:_3p?_8.unfreezeAccountConfirmation:_8.freezeAccountConfirmation,
+authMemberConfirmActionLabel:C?_f.copy_b059d32042:b.copy_b88a1260e3,
+authMemberConfirmTitle:C?_f.copy_b059d32042:b.copy_eb1ebe5d11,
+authMemberConfirmMessage:C?j.unfreezeAccountConfirmation:j.freezeAccountConfirmation,
 authMemberConfirmPersonId:personId,
 authMemberConfirmHrId:String(e.currentTarget.dataset.hrId||''),
-authMemberConfirmName:String(row&&row.name||_1.copy_b04a71edad),
-authMemberConfirmFrozen:_3p
+authMemberConfirmName:String(row&&row.name||b.copy_b04a71edad),
+authMemberConfirmFrozen:C
 });
 },
 
 requestHrWechatUnbind(e){
-if(!this.canOperateHrAccount('unbindWechat'))return _0('forbidden');
+if(!this.canOperateHrAccount('unbindWechat'))return f('forbidden');
 const hrId=String(e.currentTarget.dataset.hrId||this.data.detailHrId||'');
 const row=this.getHrGovernanceRow(hrId);
 if(this.data.authActionLoadingKey)return;
-if(!row|| !row.canUnbindWechat)return _0('changed');
+if(!row|| !row.canUnbindWechat)return f('changed');
 this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'unbind',
-authMemberConfirmActionLabel:_1.copy_b86e259dd7,
-authMemberConfirmTitle:_1.copy_71962e6b30,
-authMemberConfirmMessage:_8.unbindWechatConfirmation,
+authMemberConfirmActionLabel:b.copy_b86e259dd7,
+authMemberConfirmTitle:b.copy_71962e6b30,
+authMemberConfirmMessage:j.unbindWechatConfirmation,
 authMemberConfirmPersonId:String(row.personId||''),
 authMemberConfirmHrId:hrId,
-authMemberConfirmName:String(row.name||_1.copy_b04a71edad),
+authMemberConfirmName:String(row.name||b.copy_b04a71edad),
 authMemberConfirmFrozen:false
 });
 },
@@ -1722,54 +1723,54 @@ authMemberConfirmDeviceRowKey:''
 },
 
 confirmAuthMemberAction(){
-const _1r=this.data.authMemberConfirmAction;
+const m=this.data.authMemberConfirmAction;
 const personId=this.data.authMemberConfirmPersonId;
 const hrId=this.data.authMemberConfirmHrId;
-if(!_1r|| !this.data.authMemberConfirmVisible||this.data.authActionLoadingKey)return;
-const _3q=this._authMemberConfirmPayload;
-if(!_3q||_3q.action!==_1r||_3q.detailId!==this._hrPersonDetailRequestId
-|| !_3.isRequestCurrent(this,_3q.request)
-||(!_3q.isBatch&&(!this.data.showHrPersonDetail||_3q.hrId!==this.data.detailHrId
-||_3q.personId!==(this.data.detailHrGovernance||{}).personId)))return this.closeAuthMemberConfirm();
-if(_1r==='verification-code-revoke'||_1r==='recovery-code-revoke'){
-const _3r=_1r==='verification-code-revoke'?this.data.canVerifyIdentity
-:_3q.isBatch?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode');
-if(!_3r)return _0('forbidden');
+if(!m|| !this.data.authMemberConfirmVisible||this.data.authActionLoadingKey)return;
+const s=this._authMemberConfirmPayload;
+if(!s||s.action!==m||s.detailId!==this._hrPersonDetailRequestId
+|| !d.isRequestCurrent(this,s.request)
+||(!s.isBatch&&(!this.data.showHrPersonDetail||s.hrId!==this.data.detailHrId
+||s.personId!==(this.data.detailHrGovernance||{}).personId)))return this.closeAuthMemberConfirm();
+if(m==='verification-code-revoke'||m==='recovery-code-revoke'){
+const _2r=m==='verification-code-revoke'?this.data.canVerifyIdentity
+:s.isBatch?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode');
+if(!_2r)return f('forbidden');
 }
 this._authMemberConfirmPayload=null;
 this.setData({authMemberConfirmVisible:false});
-if(_1r==='freeze'){
+if(m==='freeze'){
 this.toggleAuthAccountFrozen({
 currentTarget:{dataset:{id:personId,hrId,frozen:this.data.authMemberConfirmFrozen}}
 });
-}else if(_1r==='unbind'){
+}else if(m==='unbind'){
 this.unbindHrWechat({currentTarget:{dataset:{hrId}}});
-}else if(_1r==='device-revoke'){
+}else if(m==='device-revoke'){
 this.revokeMemberDevice(this.data.authMemberConfirmDeviceRowKey);
-}else if(_1r==='passphrase-save'||_1r==='passphrase-clear'){
-if(_1r==='passphrase-clear')return this.clearMemberPassphrase();
-return this.submitDetailMemberPassphrase(personId,_3q.expectedPassphraseSet);
-}else if(_1r==='verification-code-revoke'){
-this._revokeHrVerificationTargets(_3q.targets,_3q.isBatch);
-}else if(_1r==='recovery-code-revoke'){
-this._revokeHrRecoveryTargets(_3q.targets,_3q.isBatch);
+}else if(m==='passphrase-save'||m==='passphrase-clear'){
+if(m==='passphrase-clear')return this.clearMemberPassphrase();
+return this.submitDetailMemberPassphrase(personId,s.expectedPassphraseSet);
+}else if(m==='verification-code-revoke'){
+this._revokeHrVerificationTargets(s.targets,s.isBatch);
+}else if(m==='recovery-code-revoke'){
+this._revokeHrRecoveryTargets(s.targets,s.isBatch);
 }
 },
 
 async approveAuthRecovery(){
-if(!this.canOperateHrAccount('approveRecovery'))return _0('forbidden');
-const _34=this.data.pendingAuthRecovery;
+if(!this.canOperateHrAccount('approveRecovery'))return f('forbidden');
+const A=this.data.pendingAuthRecovery;
 if(this.data.authActionLoadingKey)return;
-if(!_34)return _0('changed');
-this.setData({authActionLoadingKey:'recovery-'+_34.id});
+if(!A)return f('changed');
+this.setData({authActionLoadingKey:'recovery-'+A.id});
 try{
-const _p=await callFunction({name:'admin/auth/recoveries',data:{
-action:'approve',recoveryRequestId:_34.id
+const c=await callFunction({name:'admin/auth/recoveries',data:{
+action:'approve',recoveryRequestId:A.id
 }});
-if(_p.status!=='success')throw createResultError(_p);
+if(c.status!=='success')throw createResultError(c);
 this._authRecoveryRequestsRaw=(this._authRecoveryRequestsRaw||[])
-.filter((_d)=>_d.id!==_34.id);
-this.patchHrGovernance(_34.personId,{
+.filter((a)=>a.id!==A.id);
+this.patchHrGovernance(A.personId,{
 pendingRecoveryId:'',
 status:'verified',
 hasActiveBinding:true,
@@ -1777,111 +1778,111 @@ activeSessionCount:0
 },{wxBindStatus:'bound'});
 this.setData({showAuthRecoveryDialog:false,pendingAuthRecovery:null});
 this.applyAuthPersonnelFilter(this.data.authSearch);
-showShortToast(_1.copy_dc71c071bc,'success');
+showShortToast(b.copy_dc71c071bc,'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_0531ed9e78));
+showShortToast(getErrorText(error,b.copy_0531ed9e78));
 }finally{
 this.setData({authActionLoadingKey:''});
 }
 },
 
 async toggleAuthAccountFrozen(e){
-if(!this.canOperateHrAccount('freeze'))return _0('forbidden');
+if(!this.canOperateHrAccount('freeze'))return f('forbidden');
 const personId=String(e.currentTarget.dataset.id||'');
-const _3p=e.currentTarget.dataset.frozen===true
+const C=e.currentTarget.dataset.frozen===true
 ||e.currentTarget.dataset.frozen==='true';
 if(this.data.authActionLoadingKey)return;
-if(!personId)return _0('changed');
+if(!personId)return f('changed');
 this.setData({authActionLoadingKey:'freeze-'+personId});
 try{
-const _p=await callFunction({name:'admin/auth/accounts',data:{
-action:_3p?'unfreeze':'freeze',personId
+const c=await callFunction({name:'admin/auth/accounts',data:{
+action:C?'unfreeze':'freeze',personId
 }});
-if(_p.status!=='success')throw createResultError(_p);
-const _3s=_p.accountStatus||(_3p?'verified':'frozen');
-const _3t=(this._authAccountsRaw||[]).findIndex((_d)=>_d.personId===personId);
-const _3u=_3t>=0?this._authAccountsRaw[_3t]:null;
-const _3v=_3u?decorateAccount(Object.assign({},_3u,{
-accountStatus:_3s
+if(c.status!=='success')throw createResultError(c);
+const Z=c.accountStatus||(C?'verified':'frozen');
+const _b=(this._authAccountsRaw||[]).findIndex((a)=>a.personId===personId);
+const _c=_b>=0?this._authAccountsRaw[_b]:null;
+const _d=_c?decorateAccount(Object.assign({},_c,{
+accountStatus:Z
 })):null;
-if(_3t>=0&&_3v)this._authAccountsRaw[_3t]=_3v;
-const _3w=(this.data.authAccounts||[]).findIndex((_d)=>_d.personId===personId);
-const _29={};
-if(_3w>=0&&_3v)_29['authAccounts['+_3w+']']=_3v;
-if(_3s==='frozen'){
-_29.selectedAuthAccountIds=(this.data.selectedAuthAccountIds||[])
-.filter((_3x)=>_3x!==(_3u&&_3u.accountId));
+if(_b>=0&&_d)this._authAccountsRaw[_b]=_d;
+const _1p=(this.data.authAccounts||[]).findIndex((a)=>a.personId===personId);
+const p={};
+if(_1p>=0&&_d)p['authAccounts['+_1p+']']=_d;
+if(Z==='frozen'){
+p.selectedAuthAccountIds=(this.data.selectedAuthAccountIds||[])
+.filter((_2s)=>_2s!==(_c&&_c.accountId));
 }
-const patch=_3s==='frozen'
-?{status:_3s,activeSessionCount:0,pendingRecoveryId:''}
-:{status:_3s};
-this.patchHrGovernanceBatch([{personId,patch}],_29);
-showShortToast(_3p?_1.copy_5b583a7975:_1.copy_4defd9babd,'success');
+const patch=Z==='frozen'
+?{status:Z,activeSessionCount:0,pendingRecoveryId:''}
+:{status:Z};
+this.patchHrGovernanceBatch([{personId,patch}],p);
+showShortToast(C?b.copy_5b583a7975:b.copy_4defd9babd,'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_89be75a701));
+showShortToast(getErrorText(error,b.copy_89be75a701));
 }finally{
 this.setData({authActionLoadingKey:''});
 }
 },
 
 async issueSelectedRecoveryCodes(){
-if(!this.data.canGlobalAccountManage)return _0('forbidden');
+if(!this.data.canGlobalAccountManage)return f('forbidden');
 const ids=this.data.selectedAuthAccountIds||[];
 if(this.data.authActionLoadingKey)return;
-if(!ids.length)return _0('changed');
-const _2f=this.beginAuthBatchOperation('recovery-code');
+if(!ids.length)return f('changed');
+const n=this.beginAuthBatchOperation('recovery-code');
 try{
-const _v=await this.runBatchedAuthAction({
+const o=await this.runBatchedAuthAction({
 name:'admin/auth/recoveries',action:'issue_codes',idField:'accountIds',
-ids,batchSize:100,failureMessage:_1.copy_9662ceba48,
+ids,batchSize:100,failureMessage:b.copy_9662ceba48,
 extraData:{organizationId:this.data.authScopeOrganizationId}
 });
-const _3y=new Map((this._authAccountsRaw||[]).map((_d)=>[String(_d.accountId||''),_d]));
-const _2c=flattenIssued(_v).map((_d)=>{
-const _3z=_3y.get(String(_d.accountId||''));
+const _2t=new Map((this._authAccountsRaw||[]).map((a)=>[String(a.accountId||''),a]));
+const l=flattenIssued(o).map((a)=>{
+const _e=_2t.get(String(a.accountId||''));
 return{
-key:_d.accountId,
-personName:_d.name||_3z&&_3z.name||_1.copy_6e1cafa10a,
-studentId:_d.studentId||_3z&&_3z.studentId||'',
-code:_d.code
+key:a.accountId,
+personName:a.name||_e&&_e.name||b.copy_6e1cafa10a,
+studentId:a.studentId||_e&&_e.studentId||'',
+code:a.code
 };
 });
-const _f=new Set(_2c.map((_d)=>_d.key));
-this._authAccountsRaw=(this._authAccountsRaw||[]).map((_d)=>
-_f.has(_d.accountId)?Object.assign({},_d,{hasRecoveryCode:true}):_d);
-this.setData(issuedCodesDialogData('recovery',_2c,{selectedAuthAccountIds:[]}));
+const g=new Set(l.map((a)=>a.key));
+this._authAccountsRaw=(this._authAccountsRaw||[]).map((a)=>
+g.has(a.accountId)?Object.assign({},a,{hasRecoveryCode:true}):a);
+this.setData(issuedCodesDialogData('recovery',l,{selectedAuthAccountIds:[]}));
 this.applyAuthPersonnelFilter(this.data.authSearch);
-if(_v.failures.length)showShortToast(_1.copy_35ca909941);
+if(o.failures.length)showShortToast(b.copy_35ca909941);
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_9662ceba48));
+showShortToast(getErrorText(error,b.copy_9662ceba48));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
 async revokeSelectedRecoveryCodes(){
-if(!this.data.canGlobalAccountManage)return _0('forbidden');
+if(!this.data.canGlobalAccountManage)return f('forbidden');
 const ids=this.data.selectedAuthAccountIds||[];
 if(this.data.authActionLoadingKey)return;
-if(!ids.length)return _0('changed');
-const _2f=this.beginAuthBatchOperation('recovery-code-revoke');
+if(!ids.length)return f('changed');
+const n=this.beginAuthBatchOperation('recovery-code-revoke');
 try{
-const _v=await this.runBatchedAuthAction({
+const o=await this.runBatchedAuthAction({
 name:'admin/auth/recoveries',action:'revoke_codes',idField:'accountIds',
-ids,batchSize:100,failureMessage:_1.copy_8351ecc192,
+ids,batchSize:100,failureMessage:b.copy_8351ecc192,
 extraData:{organizationId:this.data.authScopeOrganizationId}
 });
-const _f=new Set(_v.completedIds);
-this._authAccountsRaw=(this._authAccountsRaw||[]).map((_d)=>
-_f.has(_d.accountId)?Object.assign({},_d,{hasRecoveryCode:false}):_d);
+const g=new Set(o.completedIds);
+this._authAccountsRaw=(this._authAccountsRaw||[]).map((a)=>
+g.has(a.accountId)?Object.assign({},a,{hasRecoveryCode:false}):a);
 this.setData({selectedAuthAccountIds:[]});
 this.applyAuthPersonnelFilter(this.data.authSearch);
-showShortToast(_v.failures.length?_1.copy_fe17a0abf0:_1.copy_4b5b472953,
-_v.failures.length?'none':'success');
+showShortToast(o.failures.length?b.copy_fe17a0abf0:b.copy_4b5b472953,
+o.failures.length?'none':'success');
 }catch(error){
-showShortToast(getErrorText(error,_1.copy_8351ecc192));
+showShortToast(getErrorText(error,b.copy_8351ecc192));
 }finally{
-if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,n))this.setData({authActionLoadingKey:''});
 }
 },
 
@@ -1892,48 +1893,48 @@ if(_3.isRequestCurrent(this,_2f))this.setData({authActionLoadingKey:''});
      */
 exportAuthIssuedCodes(){
 const rows=this.data.authIssuedCodes||[];
-const _40=issuedCodeTexts(this.data.authIssuedCodeKind);
-if(!rows.length)return showShortToast(_40.emptyText);
+const J=issuedCodeTexts(this.data.authIssuedCodeKind);
+if(!rows.length)return showShortToast(J.emptyText);
 appToast.showActionSheet({
-itemList:[_1.credentialExportFormatExcel,_1.credentialExportFormatCsv],
+itemList:[b.credentialExportFormatExcel,b.credentialExportFormatCsv],
 success:(res)=>{
-this._exportAuthIssuedCodes(res.tapIndex===0?'excel':'csv',rows,_40);
+this._exportAuthIssuedCodes(res.tapIndex===0?'excel':'csv',rows,J);
 },
 fail:()=>{}
 });
 },
 
-async _exportAuthIssuedCodes(_41,rows,_40){
+async _exportAuthIssuedCodes(_2u,rows,J){
 const headers=[
-{key:'name',label:_1.credentialExportColumnName},
-{key:'studentId',label:_1.credentialExportColumnStudentId},
-{key:'code',label:_40.codeLabel}
+{key:'name',label:b.credentialExportColumnName},
+{key:'studentId',label:b.credentialExportColumnStudentId},
+{key:'code',label:J.codeLabel}
 ];
-const _42=rows.map((_d)=>({
-name:_d.personName||'',
-studentId:_d.studentId||'',
-code:_d.code||''
+const _1q=rows.map((a)=>({
+name:a.personName||'',
+studentId:a.studentId||'',
+code:a.code||''
 }));
-const _43=String(this.data.authScopeOrganizationName||'').trim();
-const _44=_43+_40.fileName;
+const _2v=String(this.data.authScopeOrganizationName||'').trim();
+const _1r=_2v+J.fileName;
 try{
-if(_41==='csv'){
-await saveAndShareFile(buildCsv(headers,_42),_44,'csv');
+if(_2u==='csv'){
+await saveAndShareFile(buildCsv(headers,_1q),_1r,'csv');
 return;
 }
-const _p=await this.callCloud('buildTableFile',{
+const c=await this.callCloud('buildTableFile',{
 format:'excel',
 headers,
-rows:_42,
-sheetName:_40.sheetName
+rows:_1q,
+sheetName:J.sheetName
 });
-if(!_p||_p.status!=='success'|| !_p.fileBase64){
-showShortToast(_1.credentialExportFailed);
+if(!c||c.status!=='success'|| !c.fileBase64){
+showShortToast(b.credentialExportFailed);
 return;
 }
-await saveAndShareFile(_p.fileBase64,_44,_p.extension||'xlsx');
+await saveAndShareFile(c.fileBase64,_1r,c.extension||'xlsx');
 }catch(error){
-showShortToast(getErrorText(error,_1.credentialExportFailed));
+showShortToast(getErrorText(error,b.credentialExportFailed));
 }
 },
 
@@ -1942,52 +1943,52 @@ this.setData({showAuthCodeDialog:false,authIssuedCodes:[],authIssuedCodeKind:'ve
 },
 
 onAuthPolicySwitch(e){
-if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return _0('forbidden');
-const _45=String(e.currentTarget.dataset.field||'');
-if(!_45|| !this.data.authPolicy)return;
-const authPolicy=Object.assign({},this.data.authPolicy,{[_45]:Boolean(e.detail.value)});
+if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return f('forbidden');
+const _0=String(e.currentTarget.dataset.field||'');
+if(!_0|| !this.data.authPolicy)return;
+const authPolicy=Object.assign({},this.data.authPolicy,{[_0]:Boolean(e.detail.value)});
 this.setData({authPolicy});
 },
 
 onAuthPolicyValue(e){
-if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return _0('forbidden');
-const _45=String(e.currentTarget.dataset.field||'');
-if(!_45|| !this.data.authPolicy)return;
+if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return f('forbidden');
+const _0=String(e.currentTarget.dataset.field||'');
+if(!_0|| !this.data.authPolicy)return;
 const value=String(e.detail.value||'');
-this.setData({authPolicy:Object.assign({},this.data.authPolicy,{[_45]:value})});
+this.setData({authPolicy:Object.assign({},this.data.authPolicy,{[_0]:value})});
 },
 
 clearAuthPolicyDate(e){
-if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return _0('forbidden');
-const _46=String(e.currentTarget.dataset.prefix||'');
-if(!_46|| !this.data.authPolicy)return;
+if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return f('forbidden');
+const _p=String(e.currentTarget.dataset.prefix||'');
+if(!_p|| !this.data.authPolicy)return;
 const authPolicy=Object.assign({},this.data.authPolicy);
-authPolicy[_46+'Date']='';
-authPolicy[_46+'Time']='';
+authPolicy[_p+'Date']='';
+authPolicy[_p+'Time']='';
 this.setData({authPolicy});
 },
 
 async saveAuthPolicy(){
 if(this.data.authActionLoadingKey)return;
-if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return _0('forbidden');
-const _z=this.data.authPolicy;
-if(!_z)return _0('unavailable');
-const request=_3.beginRequest(this,'authPolicySave');
+if(this.data.authorizationEnforced&& !this.data.canEditAuthPolicy)return f('forbidden');
+const v=this.data.authPolicy;
+if(!v)return f('unavailable');
+const request=d.beginRequest(this,'authPolicySave');
 this.setData({authActionLoadingKey:'policy-save'});
 try{
-const _p=await callFunction({name:'admin/auth/policy',data:Object.assign({},_z,{
-claimStartsAt:combinePolicyDateTime(_z.claimStartsDate,_z.claimStartsTime),
-claimEndsAt:combinePolicyDateTime(_z.claimEndsDate,_z.claimEndsTime)
+const c=await callFunction({name:'admin/auth/policy',data:Object.assign({},v,{
+claimStartsAt:combinePolicyDateTime(v.claimStartsDate,v.claimStartsTime),
+claimEndsAt:combinePolicyDateTime(v.claimEndsDate,v.claimEndsTime)
 })});
-if(!_3.isRequestCurrent(this,request))return;
-if(_p.status!=='success')throw createResultError(_p);
-this.setData({authPolicy:mapPolicy(_p.policy||_z)});
-showShortToast(_1.copy_0aacec2714,'success');
+if(!d.isRequestCurrent(this,request))return;
+if(c.status!=='success')throw createResultError(c);
+this.setData({authPolicy:mapPolicy(c.policy||v)});
+showShortToast(b.copy_0aacec2714,'success');
 }catch(error){
-if(!_3.isRequestCurrent(this,request))return;
-showShortToast(getErrorText(error,_1.copy_215e3c57da));
+if(!d.isRequestCurrent(this,request))return;
+showShortToast(getErrorText(error,b.copy_215e3c57da));
 }finally{
-if(_3.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
+if(d.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
 }
 }
 }

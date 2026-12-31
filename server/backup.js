@@ -1,204 +1,230 @@
-// whusu-smart-workspace-api database backup service
-// Runs mysqldump hourly with --single-transaction for non-blocking backups.
-// Keeps the last 24 hourly backups, compressed with gzip.
+'use strict';
 
-process.umask(0o077);
+// 小时备份保留原有全量 SQL 和审核附件格式，不参与部署快照或数据库恢复。
+const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { createGzip } = require('node:zlib');
+const fs = require('node:fs');
+const path = require('node:path');
+const { compose } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { createBackupBudget, estimateBytes, DEFAULT_BACKUP_DIR, MIN_RETENTION_HOURS } = require('./src/utils/hourlyBackupBudget');
 
-const { spawn } = require('child_process');
-const { createGzip } = require('zlib');
-const fs = require('fs');
-const path = require('path');
-const { pipeline } = require('stream/promises');
-
-require('dotenv').config({ path: path.join(__dirname, '.env') });
-
-const BACKUP_DIR = process.env.BACKUP_DIR || '/home/ubuntu/backups/whusu-smart-workspace';
-const AUDIT_UPLOAD_DIR = process.env.AUDIT_UPLOAD_DIR || '/home/ubuntu/whusu-smart-workspace-shared/uploads/audit';
-const RETENTION_HOURS = parseInt(process.env.BACKUP_RETENTION_HOURS || '24', 10);
 const INTERVAL_MS = 60 * 60 * 1000;
-
-const DB = {
-  host: process.env.DB_HOST || 'localhost',
-  port: process.env.DB_PORT || '3306',
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || 'whusu_smart_workspace'
-};
-
-if (!DB.user || !DB.password) {
-  console.error('FATAL: DB_USER and DB_PASSWORD environment variables are required');
-  process.exit(1);
-}
-
-let running = true;
-let timer = null;
-
-function now() {
-  return new Date().toISOString().replace('T', ' ').slice(0, 19);
-}
+const BACKUP_NAME = /^whusu_smart_workspace-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d)\.(sql|uploads\.tar)\.gz$/;
 
 function log(msg) {
-  console.log(`[${now()}] ${msg}`);
+  console.log('[' + new Date().toISOString() + '] ' + msg);
 }
 
 function ensureDir(dir) {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
-  fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
-    if (!entry.isFile()) return;
-    fs.chmodSync(path.join(dir, entry.name), 0o600);
-  });
 }
 
 function secureBackupFile(filePath) {
   fs.chmodSync(filePath, 0o600);
 }
 
-function cleanOldBackups() {
-  const cutoff = Date.now() - RETENTION_HOURS * INTERVAL_MS;
-  let removed = 0;
-  try {
-    const files = fs.readdirSync(BACKUP_DIR);
-    files.forEach((f) => {
-      if (!f.endsWith('.sql.gz') && !f.endsWith('.uploads.tar.gz')) return;
-      const filePath = path.join(BACKUP_DIR, f);
-      try {
-        if (fs.statSync(filePath).mtimeMs < cutoff) {
-          fs.unlinkSync(filePath);
-          removed++;
-        }
-      } catch (_) { /* skip */ }
-    });
-  } catch (_) { /* skip */ }
-  if (removed > 0) log(`Cleaned ${removed} old backup(s)`);
+function existingBackups(directory) {
+  const groups = new Map();
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const match = entry.isFile() && BACKUP_NAME.exec(entry.name);
+    if (!match) continue;
+    const file = path.join(directory, entry.name);
+    secureBackupFile(file);
+    const { size, mtimeMs } = fs.statSync(file);
+    const key = match[1];
+    if (!groups.has(key)) groups.set(key, { key });
+    groups.get(key)[match[2] === 'sql' ? 'sql' : 'uploads'] = { file, size, mtimeMs };
+  }
+  return [...groups.values()].sort((a, b) => b.key.localeCompare(a.key));
 }
 
-function waitForProcess(child) {
-  return new Promise((resolve, reject) => {
+function removeFile(file, report) {
+  try { fs.unlinkSync(file); } catch (error) {
+    if (error.code !== 'ENOENT') report('Backup cleanup failed: ' + path.basename(file) + ' ' + error.code);
+  }
+}
+
+function cleanOldBackups(groups, cutoff, report) {
+  for (const group of groups) {
+    const files = [group.sql, group.uploads].filter(Boolean);
+    // 硬链接共用附件修改时间，以独立 SQL 的完成时间判断这一组是否过期。
+    if ((group.sql || group.uploads).mtimeMs < cutoff) {
+      for (const entry of files) removeFile(entry.file, report);
+    }
+  }
+}
+
+async function digest(file, signal) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// 只复用已完整发布的上一份附件。先固定旧文件，再核对压缩包内容，最后才替换本次临时包。
+// 每次都生成独立 SQL，两个归档名均可直接解压。过期轮换只解除目录项，永不原地改写。
+async function reuseUploads(groups, temporary, bytes, signal, report) {
+  const previous = groups.find(group => group.sql && group.uploads)?.uploads;
+  if (!previous || previous.size !== bytes) return;
+  const candidate = temporary + '.link';
+  let linked = false;
+  try {
+    await fs.promises.link(previous.file, candidate);
+    linked = true;
+    const stat = await fs.promises.lstat(candidate);
+    if (!stat.isFile() || stat.size !== bytes) return;
+    const incoming = await digest(temporary, signal);
+    if (incoming !== await digest(candidate, signal)) return;
+    await fs.promises.rename(candidate, temporary);
+    linked = false;
+    report('Identical attachment archive reused: ' + bytes + ' bytes');
+  } catch (error) {
+    signal?.throwIfAborted();
+    report('Attachment reuse skipped, keeping full copy: ' + error.code);
+  } finally {
+    if (linked) removeFile(candidate, report);
+  }
+}
+
+async function finishTransfer(child, transfer) {
+  let stderr = '';
+  child.stderr.on('data', data => {
+    if (stderr.length < 16000) stderr += data.toString('utf8');
+  });
+  const exit = new Promise((resolve, reject) => {
     child.once('error', reject);
-    child.once('close', (code) => {
+    child.once('close', code => {
       if (code === 0) resolve();
-      else reject(new Error('process exited with code ' + code));
+      else reject(new Error(stderr.trim() || 'Backup process exited with code ' + code));
     });
   });
+  const [streamResult, processResult] = await Promise.allSettled([
+    transfer.catch(error => {
+      if (child.exitCode === null && !child.killed) child.kill();
+      throw error;
+    }), exit
+  ]);
+  if (streamResult.status === 'rejected') throw streamResult.reason;
+  if (processResult.status === 'rejected') throw processResult.reason;
 }
 
-async function backupAuditUploads(timestamp) {
-  if (!fs.existsSync(AUDIT_UPLOAD_DIR)) {
-    log('Audit upload directory does not exist; skipping attachment backup');
-    return;
+async function runBackup({ directory, uploadDir, db, retentionHours = 24, report = log,
+  readBudget, spawnProcess = spawn, signal, now = Date.now() }) {
+  const timestamp = new Date(now).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const prefix = path.join(directory, 'whusu_smart_workspace-' + timestamp);
+  const outFile = prefix + '.sql.gz';
+  const temporaryFile = outFile + '.partial';
+  const archive = prefix + '.uploads.tar.gz';
+  const temporaryArchive = archive + '.partial';
+  const hasUploads = fs.existsSync(uploadDir);
+  const groups = existingBackups(directory);
+  const estimate = estimateBytes(groups, hasUploads);
+  const budget = createBackupBudget(directory, report, readBudget);
+  report('Starting backup ' + path.basename(outFile) + ', estimated SQL + uploads bytes: '
+    + estimate.sql + ' + ' + estimate.uploads);
+  await budget.refresh(estimate.sql + estimate.uploads);
+  signal?.throwIfAborted();
+  if ([outFile, temporaryFile, archive, temporaryArchive].some(file => fs.existsSync(file))) {
+    throw new Error('Backup timestamp already in use');
   }
-  const finalPath = path.join(BACKUP_DIR, `whusu_smart_workspace-${timestamp}.uploads.tar.gz`);
-  const temporaryPath = finalPath + '.partial';
+
+  let archivePublished = false;
   try {
-    const tar = spawn('tar', [
-      '-czf', temporaryPath,
-      '--exclude=' + path.basename(AUDIT_UPLOAD_DIR) + '/_tmp',
-      '-C', path.dirname(AUDIT_UPLOAD_DIR),
-      path.basename(AUDIT_UPLOAD_DIR)
-    ], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let stderr = '';
-    tar.stderr.on('data', (data) => {
-      if (stderr.length < 16000) stderr += data.toString('utf8');
-    });
-    await waitForProcess(tar).catch((error) => {
-      throw new Error('attachment backup failed: ' + (stderr.trim() || error.message));
-    });
-    secureBackupFile(temporaryPath);
-    fs.renameSync(temporaryPath, finalPath);
-    secureBackupFile(finalPath);
-    const sizeMB = (fs.statSync(finalPath).size / 1024 / 1024).toFixed(2);
-    log(`Attachment backup complete - ${path.basename(finalPath)} (${sizeMB} MB)`);
+    const mysqldump = spawnProcess('mysqldump', [
+      '--protocol=TCP',
+      '--host=' + db.host,
+      '--port=' + db.port,
+      '--user=' + db.user,
+      '--single-transaction',
+      '--quick',
+      '--routines',
+      '--triggers',
+      '--events',
+      '--skip-lock-tables',
+      '--no-tablespaces',
+      '--set-gtid-purged=OFF',
+      db.database
+    ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MYSQL_PWD: db.password }, signal });
+
+    const compressor = createGzip();
+    const gzip = compose(compressor, budget.guard());
+    const outStream = fs.createWriteStream(temporaryFile, { mode: 0o600 });
+    await finishTransfer(mysqldump, pipeline(mysqldump.stdout, gzip, outStream));
+    if (!compressor.bytesWritten) throw new Error('Empty SQL backup');
+    secureBackupFile(temporaryFile);
+
+    if (hasUploads) {
+      await budget.refresh(estimate.uploads);
+      signal?.throwIfAborted();
+      const tar = spawnProcess('tar', [
+        '-czf', '-',
+        '--exclude=' + path.basename(uploadDir) + '/_tmp',
+        '-C', path.dirname(uploadDir), path.basename(uploadDir)
+      ], { stdio: ['ignore', 'pipe', 'pipe'], signal });
+      const destination = fs.createWriteStream(temporaryArchive, { mode: 0o600 });
+      await finishTransfer(tar, pipeline(tar.stdout, budget.guard(), destination));
+      if (!destination.bytesWritten) throw new Error('Empty attachment backup');
+      secureBackupFile(temporaryArchive);
+      await reuseUploads(groups, temporaryArchive, destination.bytesWritten, signal, report);
+    }
+    await budget.refresh(0);
+    signal?.throwIfAborted();
+    // SQL 最后发布。附件失败时不留下看似完整的新备份。
+    if (hasUploads) {
+      fs.renameSync(temporaryArchive, archive);
+      archivePublished = true;
+    }
+    fs.renameSync(temporaryFile, outFile);
   } catch (error) {
-    try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch (_) {}
+    removeFile(temporaryFile, report);
+    removeFile(temporaryArchive, report);
+    if (archivePublished) removeFile(archive, report);
     throw error;
   }
-}
 
-async function runBackup() {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const outFile = path.join(BACKUP_DIR, `whusu_smart_workspace-${timestamp}.sql.gz`);
-  const temporaryFile = outFile + '.partial';
-
-  log(`Starting backup -> ${path.basename(outFile)}`);
-
-  const startTime = Date.now();
-
-  // Use MYSQL_PWD env var to avoid exposing password in process list
-  const env = { ...process.env, MYSQL_PWD: DB.password };
-  const mysqldump = spawn('mysqldump', [
-    '--protocol=TCP',
-    `--host=${DB.host}`,
-    `--port=${DB.port}`,
-    `--user=${DB.user}`,
-    '--single-transaction',
-    '--quick',
-    '--routines',
-    '--triggers',
-    '--events',
-    '--skip-lock-tables',
-    '--no-tablespaces',
-    '--set-gtid-purged=OFF',
-    DB.database
-  ], { stdio: ['ignore', 'pipe', 'pipe'], env });
-
-  const gzip = createGzip();
-  const outStream = fs.createWriteStream(temporaryFile, { mode: 0o600 });
-  let stderr = '';
-
-  mysqldump.stderr.on('data', (d) => { stderr += d.toString(); });
-
-  try {
-    const outcomes = await Promise.allSettled([
-      pipeline(mysqldump.stdout, gzip, outStream),
-      waitForProcess(mysqldump).catch((error) => {
-        throw new Error(stderr.trim() || error.message);
-      })
-    ]);
-    const failure = outcomes.find((outcome) => outcome.status === 'rejected');
-    if (failure) throw failure.reason;
-    secureBackupFile(temporaryFile);
-    fs.renameSync(temporaryFile, outFile);
-    secureBackupFile(outFile);
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    const sizeMB = (fs.statSync(outFile).size / 1024 / 1024).toFixed(2);
-    log(`Database backup complete - ${path.basename(outFile)} (${sizeMB} MB, ${elapsed}s)`);
-    await backupAuditUploads(timestamp);
-  } catch (error) {
-    try { if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile); } catch (_) {}
-    log(`Backup FAILED: ${error.message}`);
-  } finally {
-    cleanOldBackups();
-    scheduleNext();
+  if (!hasUploads) {
+    report('WARNING: attachment directory missing. SQL-only backup, previous backups retained.');
+    return { complete: false, outFile };
   }
+  report('Backup complete: ' + path.basename(outFile) + ' and ' + path.basename(archive));
+  cleanOldBackups(groups, now - Math.max(MIN_RETENTION_HOURS, retentionHours) * INTERVAL_MS, report);
+  return { complete: true, outFile, archive };
 }
 
-function scheduleNext() {
-  if (!running) return;
-  timer = setTimeout(runBackup, INTERVAL_MS);
-  const nextTime = new Date(Date.now() + INTERVAL_MS).toISOString().replace('T', ' ').slice(0, 19);
-  log(`Next backup scheduled at ${nextTime}`);
+function start() {
+  process.umask(0o077);
+  require('dotenv').config({ path: path.join(__dirname, '.env') });
+  const directory = process.env.BACKUP_DIR || DEFAULT_BACKUP_DIR;
+  const uploadDir = process.env.AUDIT_UPLOAD_DIR || '/home/ubuntu/whusu-smart-workspace-shared/uploads/audit';
+  const retentionHours = Number.parseInt(process.env.BACKUP_RETENTION_HOURS || '24', 10);
+  const db = {
+    host: process.env.DB_HOST || 'localhost',
+    port: process.env.DB_PORT || '3306',
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME || 'whusu_smart_workspace'
+  };
+  if (!db.user || !db.password) throw new Error('DB_USER and DB_PASSWORD environment variables are required');
+  ensureDir(directory);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer;
+  function shutdown() {
+    clearTimeout(timer);
+    controller.abort();
+  }
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+  async function tick() {
+    try { await runBackup({ directory, uploadDir, db, retentionHours, signal }); }
+    catch (error) { log('Backup FAILED: ' + error.message); }
+    if (!signal.aborted) timer = setTimeout(tick, INTERVAL_MS);
+  }
+  tick();
 }
 
-function shutdown() {
-  log('Shutting down backup service...');
-  running = false;
-  if (timer) clearTimeout(timer);
-  process.exit(0);
-}
+if (require.main === module) start();
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
-
-// Start
-log('whusu-smart-workspace-api backup service started');
-log(`Backup directory: ${BACKUP_DIR}`);
-log(`Retention: ${RETENTION_HOURS}h`);
-log(`Database: ${DB.database} @ ${DB.host}:${DB.port}`);
-
-ensureDir(BACKUP_DIR);
-
-// Run first backup immediately, then schedule recurring
-runBackup();
+module.exports = { runBackup };

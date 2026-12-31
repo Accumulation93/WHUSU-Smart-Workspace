@@ -10,6 +10,9 @@ const dateTime = require('../miniprogram/utils/dateTime');
 const admin = require('../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const behavior = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 const governance = require('../miniprogram/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
+const profiles = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrProfileMigrationBehavior');
+const orgSession = require('../miniprogram/utils/orgSession');
+const appToast = require('../miniprogram/utils/appToast');
 const template = fs.readFileSync(path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
 const { normalizeDateTimeValue } = require('../server/src/utils/dateValue');
 
@@ -126,6 +129,203 @@ function memberEditor() {
   }
   return {page,requests,open,add};
 }
+
+function profileReader(t) {
+  const { page, open } = memberEditor();
+  Object.assign(page, profiles.methods);
+  page.data.isSuperAdmin = true;
+  const calls = [], dialogs = [];
+  t.mock.method(appToast, 'showModal', options => dialogs.push(options));
+  const read = page.callCloud;
+  page.callCloud = async (name, args) => {
+    if (name === 'getPersonOrgProfiles') {
+      return new Promise((resolve, reject) => calls.push({ personId: args.personId, resolve, reject }));
+    }
+    const result = await read(name, args);
+    if (name === 'getHrPersonDetail') {
+      result.profile = { name: args.hrId, personId: 'person-' + args.hrId };
+      result.values.note = 'local-' + args.hrId;
+    }
+    return result;
+  };
+  async function reply(index, value, personId = calls[index].personId) {
+    const call = calls[index];
+    if (value === 'error') call.resolve({ status: 'error' });
+    else if (value === 'offline') call.reject(new Error('offline'));
+    else call.resolve({
+      status: 'success', personId,
+      groups: [
+        { orgId: 'local', orgName: 'org-' + value, isCurrent: true, fields: [] },
+        { orgId: 'other', orgName: 'other', isCurrent: false, fields: [{ id: 'note', value, pendingValue: value }] }
+      ]
+    });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return {page, open, calls, dialogs, reply};
+}
+
+test('不同组织的生效与待审核日期时间使用同一系统时区，日期、文本、编号保持各自类型', async t => {
+  const { page, open, calls } = profileReader(t);
+  const read = page.callCloud;
+  const instant = '2026-12-31T16:45:30.000Z';
+  const fields = [
+    {id: 'when', type: 'datetime', value: instant, pendingValue: instant},
+    {id: 'day', type: 'date', value: '2026-12-31', pendingValue: '2027-01-01'},
+    {id: 'note', type: 'text', value: '2026-12-31', pendingValue: '20261231'},
+    {id: 'num', type: 'number', value: '20261231', pendingValue: '0'},
+    {id: 'opt', type: 'sequence', value: '2026-12-31', pendingValue: ''}
+  ];
+  page.callCloud = async (name, args) => {
+    const result = await read(name, args);
+    if (name === 'getHrPersonDetail') {
+      result.template.fields = fields;
+      result.values = {when:instant};
+    }
+    return result;
+  };
+  for (const [offset, expected] of [[-12,'2026-12-31 04:45'], [0,'2026-12-31 16:45'], [8,'2027-01-01 00:45'], [12,'2027-01-01 04:45']]) {
+    dateTime.setSystemTimezoneConfig(offset);
+    await open('a');
+    calls.at(-1).resolve({status:'success',personId:'person-a',groups:[{orgId:'other',fields}]});
+    await new Promise(resolve => setImmediate(resolve));
+    const other = page.data.otherOrgProfileGroups[0].fields;
+    assert.equal(page.data.detailFieldDateTimes.when.text, expected);
+    assert.equal(page.data.detailHrValues.when, instant);
+    assert.deepEqual(other.map(field => [field.value, field.pendingValue]), [
+      [expected,expected], ['2026.12.31','2027.01.01'], ['2026-12-31','20261231'], ['20261231','0'], ['2026-12-31','']
+    ]);
+    assert.equal(fields[0].value, instant);
+  }
+});
+
+test('成员详情关闭、切人、读取失败均不保留上一位成员的跨组织资料，重试仅重读该成员', async t => {
+  const {page, open, calls, dialogs, reply} = profileReader(t);
+  const data = page.data;
+  await open('a');
+  await reply(0, 'first');
+  page.toggleOrgProfileGroup({currentTarget:{dataset:{org:'current'}}});
+  page.toggleOrgProfileGroup({currentTarget:{dataset:{index:0}}});
+  assert.equal(data.otherOrgProfileGroups[0].expanded, true);
+  page.closeHrPersonDetail();
+  assert.deepEqual(data.otherOrgProfileGroups, []);
+  assert.deepEqual(data.personOrgProfiles, []);
+  assert.equal(data.personOrgProfilesPersonId, '');
+  assert.equal(data.currentOrgName, '');
+  assert.equal(data.orgProfileCurrentExpanded, true);
+  const opening = open('b');
+  assert.equal(data.detailHrValues._name, undefined);
+  await opening;
+  assert.equal(data.detailHrValues.note, 'local-b');
+  assert.equal(data.personOrgProfilesLoading, true);
+  assert.deepEqual(data.otherOrgProfileGroups, []);
+  await reply(1, 'error');
+  assert.equal(data.personOrgProfilesLoading, false);
+  assert.deepEqual(data.otherOrgProfileGroups, []);
+  assert.equal(data.detailHrValues.note, 'local-b');
+  dialogs[0].success({confirm:true});
+  assert.equal(calls[2].personId, 'person-b');
+  await reply(2, 'second');
+  assert.equal(data.otherOrgProfileGroups[0].fields[0].value, 'second');
+  assert.equal(data.otherOrgProfileGroups[0].expanded, false);
+  await open('c');
+  assert.deepEqual(data.otherOrgProfileGroups, []);
+  await reply(3, 'offline');
+  assert.equal(data.personOrgProfilesLoading, false);
+  await open('d');
+  dialogs[1].success({confirm:true});
+  assert.equal(calls.length, 5);
+  await reply(4, 'wrong', 'person-c');
+  assert.deepEqual(data.otherOrgProfileGroups, []);
+  assert.equal(data.personOrgProfilesLoading, false);
+  dialogs[2].success({confirm:false});
+  assert.equal(calls.length, 5);
+});
+
+test('换人和同人重开后，旧请求不结束加载、不覆盖新内容、不提示旧错误', async t => {
+  const {page, open, dialogs, reply} = profileReader(t);
+  await open('a');
+  page.closeHrPersonDetail();
+  await open('b');
+  page.closeHrPersonDetail();
+  await open('b');
+  await reply(1, 'old-b');
+  assert.equal(page.data.personOrgProfilesLoading, true);
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  await reply(2, 'new-b');
+  await reply(0, 'old-a');
+  assert.equal(page.data.otherOrgProfileGroups[0].fields[0].value, 'new-b');
+  assert.equal(page.data.currentOrgName, 'org-new-b');
+  await open('a');
+  page.closeHrPersonDetail();
+  await reply(3, 'offline');
+  assert.equal(page.data.personOrgProfilesLoading, false);
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  assert.equal(dialogs.length, 0);
+});
+
+test('切换工作角色、隐藏、撤权和同一详情重新查询后，过期响应不写入资料', async t => {
+  const {page, open, calls, dialogs, reply} = profileReader(t);
+  let contextId = 'a';
+  t.mock.method(global.wx, 'getStorageSync', key => key === 'activeContextId' ? contextId : '');
+  await open('a');
+  contextId = 'b';
+  await reply(0, 'old-context');
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  await open('b');
+  page._pageVisible = false;
+  await reply(1, 'hidden');
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  page._pageVisible = true;
+  await open('c');
+  page.data.isSuperAdmin = false;
+  await reply(2, 'forbidden');
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  await open('d');
+  assert.equal(calls.length, 3);
+  page.data.isSuperAdmin = true;
+  await open('d');
+  page.openPersonOrgProfiles();
+  await reply(3, 'offline');
+  assert.equal(page.data.personOrgProfilesLoading, true);
+  await reply(4, 'current');
+  assert.equal(page.data.otherOrgProfileGroups[0].fields[0].value, 'current');
+  const opening = open('e');
+  orgSession.invalidateRequests(page);
+  await opening;
+  assert.equal(calls.length, 5);
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  assert.equal(dialogs.length, 0);
+});
+
+test('暂离时关闭尚未加载的详情，已编辑的资料保留，恢复权限后仅重新读取其他组织资料', async t => {
+  const {page, open, calls, reply} = profileReader(t);
+  const changePermission = (allowed, superAdmin) => {
+    page._pageVisible = allowed;
+    Object.assign(page.data, {hasPermission: allowed, isSuperAdmin: superAdmin});
+    const observe = behavior.observers['hasPermission,isSuperAdmin,canBrowseHrInfo'];
+    observe.call(page, allowed, superAdmin, true);
+  };
+  const opening = open('a');
+  changePermission(false, false);
+  await opening;
+  assert.equal(page.data.showHrPersonDetail, false);
+  assert.equal(page.data.loadingDetailHr, false);
+  changePermission(true, true);
+  assert.equal(calls.length, 0);
+  await open('b');
+  await reply(0, 'first');
+  page.input('note', 'draft');
+  changePermission(false, false);
+  assert.deepEqual(page.data.otherOrgProfileGroups, []);
+  changePermission(true, false);
+  assert.equal(calls.length, 1);
+  changePermission(true, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].personId, 'person-b');
+  await reply(1, 'second');
+  assert.equal(page.data.otherOrgProfileGroups[0].fields[0].value, 'second');
+  assert.equal(page.data.detailHrValues.note, 'draft');
+});
 
 test('任职草稿不随资料保存或切换成员带入下一人，保存必须属于本次组织内的成员', async () => {
   const {page,requests,open,add} = memberEditor();

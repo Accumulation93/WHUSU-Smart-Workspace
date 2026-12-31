@@ -62,14 +62,17 @@ async function listAuditItems(actor, orgId, countOnly, reference) {
   });
 }
 
+function isFlowBooking(booking) {
+  return Boolean((booking.approval_flow_id || booking.approval_flow_state_json)
+    && Number(booking.approval_total_steps) > 0);
+}
+
 async function listVenueItems(actor, orgId, countOnly, reference) {
   const bookings = await messageDataModel.getPendingVenueBookings(orgId);
   if (!bookings.length) return [];
   const allowed = await require('../models/todoAuthorization').prepareRelated(orgId, actor.contextId, reference);
   const { resource } = require('../../venue/models/venueBookingResource');
-  const applicantIds = [...new Set(bookings.map((item) => item.user_hr_id).filter(Boolean))];
-  const applicantMap = buildHrMap(countOnly ? [] : await messageDataModel.getHrPeople(applicantIds, orgId));
-  const venueIds = Array.from(new Set(bookings.filter(item => !((item.approval_flow_id || item.approval_flow_state_json) && Number(item.approval_total_steps) > 0)).map(item => item.venue_id))).sort();
+  const venueIds = [...new Set(bookings.filter(item => !isFlowBooking(item)).map(item => item.venue_id))].sort();
   const rulesByVenue = await memo('todoVenueRules:' + orgId + ':' + JSON.stringify(venueIds), async () =>
     groupBy(await venueBookingRuleModel.getByVenueIdsForOrg(venueIds, orgId), 'venue_id'));
   let contextualActor = actor;
@@ -82,33 +85,28 @@ async function listVenueItems(actor, orgId, countOnly, reference) {
   const items = [];
   for (const booking of bookings) {
     if (!allowed(resource(booking, orgId))) continue;
-    const isFlowBooking = Boolean(
-      (booking.approval_flow_id || booking.approval_flow_state_json)
-      && Number(booking.approval_total_steps) > 0
-    );
-    let currentStepName = '';
-    let currentStepOrder = null;
-    let applicant = applicantMap.get(booking.user_hr_id) || null;
-    if (isFlowBooking) {
+    // 两类预约均已在资格判断中取得提交时的申请人资料。
+    let match, applicant;
+    if (isFlowBooking(booking)) {
       const authorization = await venueApprovalMultiFlow.evaluateActorEligibility(
         booking,
         contextualActor,
         orgId
       );
       if (!authorization.ok) continue;
-      const match = venueApprovalMultiFlow.selectMatchedFlow(authorization, authorization.summary.selectedFlowId);
+      match = venueApprovalMultiFlow.selectMatchedFlow(authorization, authorization.summary.selectedFlowId);
       if (!match || !match.step) continue;
-      currentStepName = safeString(match.step.name);
-      currentStepOrder = Number(match.st.stepIndex) + 1;
-      applicant = authorization.applicantHrInfo || applicant;
+      applicant = authorization.applicantHrInfo;
     } else {
       const applicantAssignment = await memo('bookingApplicant:' + orgId + ':' + booking.id, () => resolveBookingApplicantAssignment(booking));
       if (!applicantAssignment) continue;
       const rules = rulesByVenue.get(booking.venue_id) || [];
       if (!evaluateBookingRules(rules, contextualActor)) continue;
-      applicant = toRuleProfile(applicantAssignment);
+      if (!countOnly) applicant = toRuleProfile(applicantAssignment);
     }
     if (countOnly) { items.push({ id: 'venue:' + safeString(booking.id), category: 'venue' }); continue; }
+    const currentStepName = match ? safeString(match.step.name) : '';
+    const currentStepOrder = match ? Number(match.st.stepIndex) + 1 : null;
     const stepOrder = currentStepOrder || Number(booking.approval_current_step) + 1;
     items.push({
       id: 'venue:' + safeString(booking.id),

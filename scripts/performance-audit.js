@@ -38,9 +38,13 @@ const completion = records.slice(records.indexOf('async function getCompletionTa
 requireContract('待办评分查询禁止完整行投影', completion.includes('target_assignment_id, target_subject_key') && !/SELECT\s+\*/i.test(completion));
 const results = read('server/src/modules/scoring/routes/results.js');
 const answers = results.slice(results.indexOf('function getRecordTemplateScores('), results.indexOf('function addSnapshotDiagnostic('));
-// 模板得分必须一次建索引后按题号取分：既不能每个模板重复过滤答案，也不能再回到游标累加。
+const scoring = read('server/src/modules/scoring/utils/scoreCalc.js');
+const templateScoring = scoring.slice(scoring.indexOf('function calculateTemplateAnswer('), scoring.indexOf('function validateUnknownRatio('));
+// 明细与汇总共用校验后的题号索引，禁止逐模板重复过滤原始答案。
 requireContract('评分答案禁止每模板重复筛选',
-  !/answers\.filter\s*\(/.test(answers) && answers.includes('answerByIndex') && answers.includes('globalQuestionIndex'));
+  !/answers\.filter\s*\(/.test(answers + templateScoring)
+    && answers.includes('calculateTemplateAnswer(template, record.answerMap,')
+    && templateScoring.includes('answers.get(Number(question.globalQuestionIndex'));
 requireContract('人员选择禁止视图保存第二份完整候选', !read('miniprogram/components/personnel-picker/personnel-picker.js').includes('normalizedOptions:'));
 for (const file of ['miniprogram/subpackages/main/pages/portal/portal.js', 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js']) {
   const source = read(file);

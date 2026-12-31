@@ -27,10 +27,10 @@ function fixture() {
   const sessionFile = load.resolve('../../../../utils/orgSession');
   runInNewContext(fs.readFileSync(sessionFile, 'utf8'), { wx, module: session, require: createRequire(sessionFile) });
   runInNewContext(fs.readFileSync(source, 'utf8'), {
-    wx, Page: value => { page = value; },
+    wx, Date, setTimeout, clearTimeout, Page: value => { page = value; },
     require(name) {
       if (name.endsWith('/orgSession')) return session.exports;
-      if (name.includes('/locales/') || name.endsWith('/dateTime') || name.endsWith('/venueBookingDetail')) return load(name);
+      if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/dateTime') || name.endsWith('/venueBookingDetail')) return load(name);
       if (name.endsWith('/eventBus')) return bus.exports;
       if (name.endsWith('/api')) return {
         callFunction: request => new Promise((resolve, reject) => calls.push({ request, resolve, reject })),
@@ -38,7 +38,7 @@ function fixture() {
       };
       if (name.endsWith('/appToast')) return {
         showLoading() { loading = true; }, hideLoading() { loading = false; },
-        showModal: options => alerts.push(options.content)
+        showModal: options => { alerts.push(options.content); return Promise.resolve({ confirm: true }); }
       };
       if (name.endsWith('/workContextPresentation')) return { canSubmitVenueBooking: () => true, decorateApproverCandidates: rows => rows };
       if (name.endsWith('/actionFeedback')) return value => alerts.push(value);
@@ -239,3 +239,219 @@ test('提交后切后台，返回时提示结果待确认，不自动重发', as
     assert.equal(page.data.bookingTitle, 'Meeting');
   }
 });
+
+test('前台到截止分钟就停用原时段，保留草稿，改选后允许提交', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(day + 'T11:29:59+08:00') });
+  const { page, calls, draft } = fixture();
+  page.onShow();
+  page.data.venues[0].bookingWindow = { deadlineAdvanceMode: 'duration', deadlineAdvanceMinutes: 30 };
+  draft(false);
+  const initial = page._loadScheduleForDate(day, '12:00');
+  calls[0].resolve(available());
+  await initial;
+  assert.equal(page.data.bookingTimeStart, '12:00');
+  t.mock.timers.tick(1000);
+  assert.ok(page.data.bookingTimeIssue);
+  assert.equal(page.data.timeStartInput, '12:00');
+  assert.equal(page.data.bookingTimeStart, '');
+  assert.equal(page.data.bookingDesc, 'Draft');
+  await page.submitBooking();
+  assert.equal(calls.length, 1);
+  assert.equal(page._setStartTime('12:01'), true);
+  const saved = page.submitBooking();
+  assert.equal(calls[1].request.data.timeStart, day + 'T12:01');
+  calls[1].resolve({ status: 'success' });
+  await saved;
+  assert.equal(page.data.bookingVisible, false);
+  assert.equal(page._bookingClock, null);
+});
+
+test('系统刚到开始分钟、后台过夜和提前截止都不提交，草稿不改签', async t => {
+  const start = Date.parse(day + 'T12:00:00+08:00');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start - 3600000 });
+  for (const [offset, deadline, background] of [[0, 0, false], [43200000, 0, true], [-1800000, 30, true]]) {
+    t.mock.timers.setTime(start - 3600000);
+    const { page, calls, draft } = fixture();
+    page.onShow();
+    if (deadline) page.data.venues[0].bookingWindow = { deadlineAdvanceMode: 'duration', deadlineAdvanceMinutes: deadline };
+    draft();
+    if (background) page.onHide();
+    t.mock.timers.setTime(start + offset);
+    if (background) page.onShow();
+    await page.submitBooking();
+    assert.equal(calls.length, 0);
+    assert.ok(page.data.bookingTimeIssue);
+    assert.equal(page.data.timeStartInput, '12:00');
+    assert.equal(page.data.bookingTitle, 'Meeting');
+    page.onHide();
+  }
+});
+
+test('前台恢复原周，去掉过期入口，同步已改或已撤回的详情', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(day + 'T09:59:30+08:00') });
+  const { page, calls } = fixture();
+  const first = page.openSchedule(tap({ id: 'v' }));
+  const response = available();
+  const slot = { id: 'A', title: 'Meeting', status: 'pending', timeStart: '14:00', timeEnd: '15:00' };
+  response.dailySchedules[0].bookedSlots = [slot];
+  calls[0].resolve(response);
+  await first;
+  page.onTimetableBlockTap(tap({ block: page.data.timetableColumns[0].eventBlocks[0] }));
+  page.onHide();
+  t.mock.timers.tick(3600000);
+  page.onShow();
+  assert.equal(calls[1].request.data.dateFrom, day);
+  response.dailySchedules[0].bookedSlots = [{ ...slot, title: 'Updated' }];
+  calls[1].resolve(response);
+  await flush();
+  assert.equal(page.data.bookingDetail.title, 'Updated');
+  assert.equal(page.data.timetableColumns[0].timeTargets[0].time, '11:00');
+  page.onHide();
+  page.onShow();
+  calls[2].resolve(available());
+  await flush();
+  assert.equal(page.data.bookingDetailVisible, false);
+  assert.equal(page.data.bookingDetail, null);
+  page.onHide();
+});
+
+test('取消后迅速切回前台，先等操作结束，再只读一次更新列表', async () => {
+  const { page, calls } = fixture();
+  const row = { id: 'A', status: 'pending' };
+  page.setData({ activeTab: 'bookings' });
+  page.refreshManagementAccess = () => page._applyVenueAccess({ mode: 'legacy' }, true);
+  page.onShow();
+  calls[0].resolve({ status: 'success', bookings: [row] });
+  await flush();
+  page.cancelMyBooking(tap({ id: 'A' }));
+  await flush();
+  page.onHide();
+  page.onShow();
+  page.cancelMyBooking(tap({ id: 'A' }));
+  await flush();
+  assert.equal(calls.length, 2);
+  calls[1].resolve({ status: 'success' });
+  await flush();
+  assert.deepEqual(calls.map(c => c.request.name), ['listMyVenueBookings', 'cancelVenueBooking', 'listMyVenueBookings']);
+  calls[2].resolve({ status: 'success', bookings: [{ ...row, status: 'cancelled' }] });
+  await flush();
+  assert.equal(page.data.myBookings[0].displayStatus, 'cancelled');
+  assert.equal(page.data.myBookings[0]._canCancel, false);
+  page.onHide();
+});
+
+async function openAdminWeek() {
+  let context = 'first';
+  const calls = [], alerts = [];
+  const wx = { getStorageSync: key => key === 'activeContextId' ? context : '',
+    showLoading() {}, hideLoading() {}, showModal: options => alerts.push(options.content) };
+  const session = { exports: {} };
+  const sessionFile = load.resolve('../../../../utils/orgSession');
+  runInNewContext(fs.readFileSync(sessionFile, 'utf8'), { wx, module: session, require: createRequire(sessionFile) });
+  const page = require('../../../../scripts/lib/loadVenueManagementPage')({
+    wx, Date, require(name) {
+      if (name.endsWith('/orgSession')) return session.exports;
+      if (name.endsWith('/dateTime') || name.endsWith('/adminTimeSelection')) return load(name);
+      if (name.endsWith('/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => ({
+        mode: 'enforced', grantedCapabilities: ['venue.resources.read', 'venue.bookings.createApproved']
+      }) };
+      if (name.endsWith('/adminPermissions')) return { filterTabs: () => ['venue'] };
+      if (name.endsWith('/authContext')) return { getRuntimeProfile: () => ({}) };
+      if (name.endsWith('/actionFeedback')) return key => alerts.push(key);
+      if (name.endsWith('/api')) return {
+        callFunction: request => new Promise(resolve => calls.push({ request, resolve })),
+        showShortToast: text => alerts.push(text), getErrorText: load(name).getErrorText
+      };
+      return {};
+    }
+  });
+  Object.assign(page, { setData(patch) { Object.assign(this.data, patch); },
+    bindDialogKeyboard() {}, unbindDialogKeyboard() {}, releaseDialogScrollLock() {}, loadReferenceData() {},
+    loadVenues() { this.setData({ venues: [{ id: 'v', name: 'Room' }] }); }
+  });
+  page.onShow();
+  await flush();
+  page._setScheduleWeek(day);
+  const week = page.openVenueSchedule(tap({ id: 'v' }));
+  return { page, calls, alerts, week, switchRole() { context = 'second'; } };
+}
+
+test('管理员周表和快速借用读取中退后台，保留所选周及原时刻，旧响应不回填', async () => {
+  const { page, calls, week } = await openAdminWeek();
+  page.onHide();
+  page.onShow();
+  await flush();
+  calls[0].resolve({ status: 'error' });
+  await week;
+  assert.equal(calls[1].request.data.dateFrom, day);
+  calls[1].resolve(available());
+  await flush();
+  assert.equal(page.data.timetableColumns[0].date, day);
+  assert.equal(page.data.scheduleWeekLabel, load('../../../../locales/zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking').weekFrom(day));
+  page.onTimeTargetTap(tap({ date: day, time: '10:00' }));
+  page.onHide();
+  calls[2].resolve({ status: 'error' });
+  page.onShow();
+  await flush();
+  assert.deepEqual(calls[2].request, calls[3].request);
+  calls[3].resolve(available());
+  await flush();
+  assert.equal(page.data._adminDayData.date, day);
+  assert.equal(page.data.adminBookingTimeStart, '10:00');
+  assert.equal(page.data.adminBookingTimeEnd, '11:00');
+  page.closeAdminBooking();
+  assert.equal(calls[4].request.data.dateFrom, day);
+  calls[4].resolve(available());
+  await flush();
+  assert.equal(page.data.timetableColumns.length, 7);
+  page.onUnload();
+});
+
+for (const mode of ['beforeShow', 'afterShow', 'failure', 'switchRole']) {
+  test('管理员补录时切后台，返回后处理原回执且不重复提交 ' + mode, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(day + 'T15:00:00+08:00') });
+    const { page, calls, alerts, week, switchRole } = await openAdminWeek();
+    calls[0].resolve(available());
+    await week;
+    page.onTimeTargetTap(tap({ date: day, time: '10:00' }));
+    calls[1].resolve(available());
+    await flush();
+    page.onAdminFieldInput({ ...tap({ field: 'adminBookingTitle' }), detail: { value: 'Meeting' } });
+    const saved = page.submitAdminBooking();
+    assert.equal(calls[2].request.name, 'createAdminVenueBooking');
+    assert.equal(calls[2].request.data.timeStart, day + 'T10:00');
+    page.onHide();
+    if (mode === 'switchRole') switchRole();
+    if (mode === 'afterShow') {
+      page.onShow();
+      await flush();
+      assert.equal(page.data.adminBookingSaving, true);
+      await page.submitAdminBooking();
+    }
+    calls[2].resolve({ status: mode === 'failure' ? 'invalid_params' : 'success' });
+    await saved;
+    if (mode !== 'afterShow') {
+      assert.equal(alerts.length, 0);
+      page.onShow();
+      await flush();
+    }
+    assert.equal(calls.filter(c => c.request.name === 'createAdminVenueBooking').length, 1);
+    assert.equal(page.data.adminBookingSaving, false);
+    if (mode === 'failure') {
+      assert.equal(page.data.adminBookingVisible, true);
+      assert.equal(page.data.adminBookingTitle, 'Meeting');
+      assert.ok(alerts[0]);
+    } else if (mode === 'switchRole') {
+      assert.equal(page.data.scheduleVisible, false);
+      assert.equal(page.data.adminBookingTitle, '');
+      assert.equal(calls.length, 3);
+    } else {
+      assert.equal(page.data.adminBookingVisible, false);
+      assert.equal(calls[3].request.data.dateFrom, day);
+      calls[3].resolve(available());
+      await flush();
+      assert.equal(page.data.timetableColumns[0].date, day);
+    }
+    page.onUnload();
+  });
+}

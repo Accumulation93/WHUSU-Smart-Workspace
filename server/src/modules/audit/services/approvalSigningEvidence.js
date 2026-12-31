@@ -30,19 +30,18 @@ async function prepareEvidence(context) {
   let receipt;
   let buffer = context.buffer;
   if (context.finalPdf) {
-    buffer = await signPdfBuffer(context.buffer, documentIdentity.privateKeyPem,
-      documentIdentity.certificatePem, { signer: { name: context.actor.name },
+    buffer = await signPdfBuffer(context.buffer, documentIdentity, '', { signer: { name: context.actor.name },
         signatureCapacity: Math.min(2 * 1024 * 1024, prior.reduce((sum, row) => sum + Buffer.byteLength(row.cms_base64) + 4, 65536)
           + Buffer.byteLength(keyring.active.identity.certificateChainPem || '') * 2
           + Buffer.byteLength(documentIdentity.certificateChainPem || '')),
         certificateChainPem: documentIdentity.certificateChainPem,
         signaturePosition: context.signaturePosition,
-        createManifest(bytes) {
-          receipt = createReceipt({ ...options, outputDigest: sha256(bytes), outputDigestType: 'pdf_byte_range_sha256' }, keyring);
+        async createManifest(bytes) {
+          receipt = await createReceipt({ ...options, outputDigest: sha256(bytes), outputDigestType: 'pdf_byte_range_sha256' }, keyring);
           return buildManifest(prior, receipt, legacyPrefix);
         } });
   } else {
-    receipt = createReceipt({ ...options, outputDigest: sha256(buffer), outputDigestType: 'file_sha256' }, keyring);
+    receipt = await createReceipt({ ...options, outputDigest: sha256(buffer), outputDigestType: 'file_sha256' }, keyring);
   }
   return { buffer, receipt, context: { ...context, legacyPrefix, finalFileDigest: sha256(buffer) } };
 }

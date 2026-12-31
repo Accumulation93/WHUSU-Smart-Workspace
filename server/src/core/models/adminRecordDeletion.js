@@ -7,6 +7,7 @@ const { createAuthorizationSession } = require('../services/authorizationSession
 const { loadActor } = require('./authorizationIdentity');
 const { requireLegacyWrite } = require('./authorizationBusinessRoute');
 const { resource: bookingResource } = require('../../modules/venue/models/venueBookingResource');
+const scoreAudit = require('../../modules/scoring/models/scoreAuditHistory');
 
 const TYPES = Object.freeze({
   audit: { permission: 'audit.submissions_delete', targetType: 'submission' },
@@ -108,6 +109,7 @@ async function remove(actor, type, id, revision) {
     } else if (type === 'booking') {
       await db.query('DELETE FROM venue_bookings WHERE id = ? AND (creator_org_id = ? OR approval_org_id = ?)', [id, actor.orgId, actor.orgId]);
     } else {
+      await scoreAudit.captureRecords(db, actor.orgId, [value.record], 'revoke');
       await db.query('DELETE FROM score_answers WHERE record_id = ? AND org_id = ?', [id, actor.orgId]);
       await db.query('DELETE FROM score_records WHERE id = ? AND org_id = ?', [id, actor.orgId]);
     }

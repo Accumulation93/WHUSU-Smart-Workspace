@@ -17,7 +17,7 @@ function harness(actions) {
       if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.endsWith('/workGroupLabels')) return require(path.resolve(path.dirname(filename), name));
-      if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }

@@ -62,7 +62,7 @@
       <div class="panel-head">
         <div class="stack-tight">
           <span class="section-title">{{ copy.admin.tabHr }}</span>
-          <span v-if="!loading && !loadNotice" class="panel-note" aria-live="polite">
+          <span v-if="!loading && !loadNotice && !directoryBoard" class="panel-note" aria-live="polite">
             {{ webCopy.admin.memberCount(filteredRows.length) }}
           </span>
         </div>
@@ -80,15 +80,17 @@
 
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
 
+      <MetricBoard v-if="directoryBoard" :model="directoryBoard" aria-live="polite" />
+      <InsightBoard v-if="insightMembers" :title="insightCopy.hr.title" :model="insights" @change="onInsightChange" />
       <div v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!loading && !loadNotice && !filteredRows.length" class="empty-state">{{ rows.length ? adminUi.copy_e1c977eb9b : copy.admin.memberEmpty }}</div>
       <div v-else class="list">
         <div v-for="row in filteredRows" :key="row.hrId || row.id" class="list-row">
-          <div class="list-row-main" :class="canReadGovernance && row.personId ? 'field' : 'stack-tight'">
+          <div class="list-row-main" :class="canOpenMember(row) ? 'field' : 'stack-tight'">
             <PersonLink class="list-row-title break-all" :name="row.name" :hr-id="row.hrId || row.id" />
-            <span class="row row-wrap">
+            <span v-if="row.studentId || showAccountState(row)" class="row row-wrap">
               <span v-if="row.studentId" class="muted">{{ row.studentId }}</span>
-              <span class="chip" :class="row.auth?.status === 'verified' ? 'chip-green' : 'chip-orange'">
+              <span v-if="showAccountState(row)" class="chip" :class="row.auth?.status === 'verified' ? 'chip-green' : 'chip-orange'">
                 {{ accountState(row) }}
               </span>
             </span>
@@ -96,7 +98,7 @@
               <summary>{{ copy.hr.assignmentLabel }} {{ row.assignments.length }}</summary>
               <AssignmentTags v-for="assignment in row.assignments" :key="assignment.assignmentId" :assignment="assignment" />
             </details>
-            <button v-if="canReadGovernance && row.personId" class="btn-quiet" :disabled="actionBusy" @click="router.replace({name:'adminConsole',query:{subApp:'hr',tab:'hrInfo',hrId:row.hrId||row.id}})">{{ copy.admin.memberDetailTitle }}</button>
+            <button v-if="canOpenMember(row)" class="btn-quiet" :disabled="actionBusy" @click="openMember(row)">{{ copy.admin.memberDetailTitle }}</button>
           </div>
         </div>
       </div>
@@ -108,18 +110,24 @@
     </section>
     <HrProfileMigrationPanel v-if="activeTab === 'hrInfo' && hrMode === 'profiles' && canMigration" @busy="actionBusy = $event" />
     <HrAuthenticationPolicy v-if="activeTab === 'hrInfo' && hrMode === 'policy' && canReadAuthPolicy" @busy="actionBusy = $event" />
-    <HrPersonDetail v-if="activeTab === 'hrInfo' && canMembers && route.query.hrId && !permissionLoading && !permissionNotice" ref="memberDetail" :draft="memberDraft" @draft-used="memberDraft = null"
-      :hr-id="String(route.query.hrId)" :assignments="rows.find(row => (row.hrId || row.id) === route.query.hrId)?.assignments || []" :can-read-profile="canReadProfiles" :governance-row="canReadGovernance ? rows.find(row => (row.hrId || row.id) === route.query.hrId) : null" @refresh="refreshPerson" @close="router.replace({name:'adminConsole',query:{subApp:'hr',tab:'hrInfo'}})" />
+    <HrPersonDetail v-if="activeTab === 'hrInfo' && canMembers && detailHrId && !permissionLoading && !permissionNotice" ref="memberDetail" :draft="memberDraft" @draft-used="memberDraft = null"
+      :hr-id="detailHrId" :assignments="detailRow?.assignments || []" :can-read-profile="canReadProfiles" :governance-row="canReadGovernance ? detailRow : null" @refresh="refreshPerson" @close="closeMember" />
     <footer v-if="!embedded" class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
   </div>
 </template>
 
 <script setup>
 import AssignmentTags from '@/components/AssignmentTags.vue';
+import MetricBoard from '@/components/MetricBoard.vue';
+import InsightBoard from '@/components/InsightBoard.vue';
+import insightCopy from '@/locales/zh-CN/shared/workspaceInsights.js';
+import { hasMemberGroups, memberInsights } from '@/shared/directoryInsights.js';
+import { buildInsights } from '@/shared/workspaceInsights.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import ContactDirectoryAdmin from '@/components/ContactDirectoryAdmin.vue';
 import HrPersonDetail from '@/components/HrPersonDetail.vue';
+import { accountState } from '@/runtime/hrAccountState.js';
 import { personLinkScope } from '@/runtime/personLinks.js';
 import webCopy from '@/locales/zh-CN/shared/web.js';
 import directoryCopy from '@/locales/zh-CN/shared/contactDirectory.js';
@@ -166,6 +174,7 @@ const subAppKey = computed(() => props.subApp || route.query.subApp || 'scoring'
 const activeTab = ref('');
 const keyword = ref('');
 const rows = ref([]);
+const directoryComplete = ref(false);
 const loading = ref(false);
 const loadNotice = ref('');
 const permissionLoading = ref(false);
@@ -177,6 +186,10 @@ const canDirectory = computed(() => hrAccess.value.directory);
 const canReadProfiles = computed(() => hrAccess.value.profiles);
 const canReadGovernance = computed(() => hrAccess.value.governance);
 const canMembers = computed(() => canReadProfiles.value || canReadGovernance.value);
+function canOpenMember(row) {
+  return Boolean(row && String(row.hrId || row.id || '').trim()
+    && (canReadProfiles.value || (canReadGovernance.value && String(row.personId || '').trim())));
+}
 const canMigration = computed(() => hrAccess.value.migration);
 const canReadAuthPolicy = computed(() => hrAccess.value.policy);
 const hrTabs = computed(() => [
@@ -218,7 +231,30 @@ let disposed = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId, subAppKey.value].join('|');
 const memberDetail = ref(null);
 const memberDraft = ref(null);
-watch([personLinkScope, () => route.fullPath], () => { memberDraft.value = null; }, { flush: 'sync' });
+const selectedHrId = ref('');
+const memberId = computed(() => props.embedded ? selectedHrId.value : String(route.query.hrId || ''));
+const detailRow = computed(() => memberId.value
+  ? rows.value.find(row => String(row.hrId || row.id) === memberId.value) : null);
+const detailHrId = computed(() => {
+  if (props.embedded && (hrMode.value !== 'profiles' || !canOpenMember(detailRow.value))) return '';
+  return memberId.value;
+});
+function clearMember() {
+  selectedHrId.value = '';
+  memberDraft.value = null;
+}
+function openMember(row) {
+  if (actionBusy.value || !canOpenMember(row)) return;
+  const hrId = String(row.hrId || row.id);
+  if (!props.embedded) return router.replace({ name: 'adminConsole', query: { subApp: 'hr', tab: 'hrInfo', hrId } });
+  memberDraft.value = null;
+  selectedHrId.value = hrId;
+}
+function closeMember() {
+  if (!props.embedded) return router.replace({ name: 'adminConsole', query: { subApp: 'hr', tab: 'hrInfo' } });
+  clearMember();
+}
+watch([personLinkScope, () => route.fullPath], clearMember, { flush: 'sync' });
 
 const activeLabel = computed(() => {
   const tab = tabs.value.find((item) => item.key === activeTab.value);
@@ -245,18 +281,44 @@ const filteredRows = computed(() => {
     || (row.studentId && String(row.studentId).toLowerCase().includes(query)));
 });
 
-function accountState(row) {
-  const auth = row.auth;
-  if (!auth) return accountCopy.accountStateUnknown;
-  const labels = {
-    verified: accountCopy.copy_8e4abe3d58,
-    frozen: accountCopy.copy_f6eb285e87,
-    recovery_required: accountCopy.copy_16399ef078
+const directoryReady = computed(() => activeTab.value === 'hrInfo' && hrMode.value === 'profiles' && canMembers.value
+  && directoryComplete.value && !loading.value && !loadNotice.value && !permissionLoading.value && !permissionNotice.value);
+const insightMembers = computed(() => directoryReady.value && hasMemberGroups(filteredRows.value) ? filteredRows.value : null);
+const insights = ref(null);
+function onInsightChange(selection) {
+  insights.value = selection && insightMembers.value
+    ? memberInsights(insightMembers.value, selection, insightCopy, buildInsights) : null;
+}
+watch(insightMembers, () => { if (insights.value) onInsightChange(insights.value.selection); });
+const directoryBoard = computed(() => {
+  if (!directoryReady.value) return null;
+  const members = filteredRows.value;
+  if (!members.length) return null;
+  let active = 0;
+  for (const member of members) {
+    if (member.membershipStatus === 'active') active++;
+    else if (member.membershipStatus !== 'left') return null;
+  }
+  return {
+    title: personnel.directoryTotal,
+    value: members.length,
+    items: [
+      { key: 'active', label: adminUi.hrMembershipActive, value: active, tone: 'blue' },
+      { key: 'left', label: adminUi.hrMembershipLeft, value: members.length - active, tone: 'slate' }
+    ]
   };
-  if (labels[auth.status]) return labels[auth.status];
-  if (!row.accountId) return accountCopy.accountNotCreated;
-  if (auth.status === 'pending_verification') return accountCopy.accountPendingVerification;
-  return accountCopy.accountStateUnknown;
+});
+
+function completeDirectory(result) {
+  return Array.isArray(result.rows) && !result.hasMore && (!result.totals || result.totals.total === result.rows.length);
+}
+
+function showAccountState(row) {
+  if (row.auth) return true;
+  if (!canReadGovernance.value) return false;
+  const operations = row.accountOperations;
+  return operations?.read !== false || Object.values(operations).some(Boolean)
+    || Boolean(row.personId || row.accountId || row.canGlobalAccountManage || row.canVerifyIdentity || row.canRecoverAccount);
 }
 
 function goWorkRole() {
@@ -280,7 +342,14 @@ async function refreshPerson(event) {
     const result=requireSuccess(await callApi('listHrGovernance',{organizationId:session.context?.organizationId}));
     if(disposed||expected!==scope()||request!==generation)return;
     const updated=(result.rows||[]).find(row=>(row.hrId||row.id)===id);
-    rows.value=rows.value.map(row=>(row.hrId||row.id)===id ? (updated ? {...row,...updated} : {...row,accountOperations:{},canGlobalAccountManage:false,canVerifyIdentity:false,canRecoverAccount:false,auth:null}) : row);
+    if (!canReadProfiles.value && (!updated || !completeDirectory(result) || result.rows.length !== rows.value.length)) directoryComplete.value = false;
+    rows.value = rows.value.map(row => {
+      if ((row.hrId || row.id) !== id) return row;
+      if (!updated) return { ...row, accountOperations: {}, canGlobalAccountManage: false, canVerifyIdentity: false, canRecoverAccount: false, auth: null };
+      return { ...row, ...updated,
+        membershipStatus: canReadProfiles.value ? row.membershipStatus : updated.membershipStatus,
+        assignments: canReadProfiles.value ? row.assignments : updated.assignments };
+    });
   } catch(error) { if(!disposed&&expected===scope())loadNotice.value=errorText(error,copy.errors.requestFailed); }
 }
 
@@ -290,6 +359,7 @@ async function load() {
   const expected = scope();
   const current = () => !disposed && request === generation && expected === scope() && activeTab.value === 'hrInfo';
   loading.value = true;
+  directoryComplete.value = false;
   loadNotice.value = '';
   try {
     const [result, governance] = await Promise.all([
@@ -298,7 +368,11 @@ async function load() {
     ]);
     if (!current()) return;
     if (!Array.isArray(result.rows)) throw new Error();
-    rows.value = result.rows.map(row => Object.assign({}, row, (governance?.rows || []).find(item => (item.hrId || item.id) === (row.hrId || row.id)) || {}));
+    rows.value = result.rows.map(row => Object.assign({}, row, (governance?.rows || []).find(item => (item.hrId || item.id) === (row.hrId || row.id)), {
+      membershipStatus: row.membershipStatus, assignments: row.assignments
+    }));
+    if (selectedHrId.value && !canOpenMember(detailRow.value)) clearMember();
+    directoryComplete.value = completeDirectory(result);
   } catch (error) {
     if (current()) loadNotice.value = errorText(error, copy.errors.requestFailed);
   } finally {
@@ -332,14 +406,16 @@ async function loadPermissions() {
   finally {
     if (current()) {
       permissionLoading.value = false;
+      if (props.embedded && profile.value && (!canMembers.value || activeTab.value !== 'hrInfo')) clearMember();
       if (!canReadProfiles.value || activeTab.value !== 'hrInfo') memberDraft.value = null;
       if (!activeTab.value && objectiveAccess.value) activeTab.value = 'rules';
     }
   }
 }
-function resetView() {
+function resetView(keepKeyword = false) {
   permissionGeneration++;
-  generation++; profile.value = null; activeTab.value = ''; rows.value = []; keyword.value = ''; loadNotice.value = '';
+  generation++; profile.value = null; activeTab.value = ''; rows.value = []; loadNotice.value = '';
+  if (!keepKeyword) keyword.value = '';
   Object.assign(activityState.form, { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }); activityState.resetAfterRead = false;
   Object.assign(templateState.form, emptyTemplateForm()); templateState.resetAfterRead = false; templateState.expanded = null;
   Object.assign(settingsState, { timezone: 8, timezoneAccess: null, dirty: false, pending: false, closeAfterRead: false, form: null, created: null });
@@ -355,10 +431,11 @@ function resetView() {
 function onVisibilityChange() {
   if (activeTab.value === 'rules' && objectiveAccess.value) return;
   if (document.hidden && memberDetail.value) memberDraft.value = memberDetail.value.captureDraft();
-  resetView();
+  resetView(props.embedded && subAppKey.value === 'hr');
   if (!document.hidden) loadPermissions();
 }
 watch(scope, () => {
+  clearMember();
   resetView();
   if (!document.hidden) loadPermissions();
 }, { immediate: true });
@@ -367,7 +444,11 @@ watch(objectiveAccess, available => {
   if (available && !actionBusy.value && !permissionLoading.value && (!activeTab.value || route.query.tab === 'rules')) activeTab.value = 'rules';
 });
 watch(() => route.query.tab, key => { if (tabs.value.some(tab => tab.key === key)) activeTab.value = key; });
-watch([activeTab, hrMode, permissionLoading], () => { generation++; if (activeTab.value === 'hrInfo' && !permissionLoading.value) load(); });
+watch([activeTab, hrMode, permissionLoading], () => {
+  generation++;
+  if (selectedHrId.value && activeTab.value && (activeTab.value !== 'hrInfo' || hrMode.value !== 'profiles')) clearMember();
+  if (activeTab.value === 'hrInfo' && !permissionLoading.value) load();
+});
 watch(actionBusy, value => emit('busy', value), { flush: 'sync' });
 onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange));
 onBeforeUnmount(() => { disposed = true; generation++; permissionGeneration++; emit('busy', false); document.removeEventListener('visibilitychange', onVisibilityChange); });

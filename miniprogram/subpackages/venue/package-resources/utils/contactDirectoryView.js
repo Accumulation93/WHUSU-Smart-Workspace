@@ -1,5 +1,5 @@
 'use strict';
-const workGroupLabels = require('./workGroupLabels');
+const workGroupLabels = require('../../../../utils/workGroupLabels');
 function blankClause(type) {
   if (type === 'self') return { type };
   if (type === 'people') return { type, personIds: [] };

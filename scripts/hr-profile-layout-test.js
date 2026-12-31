@@ -38,6 +38,38 @@ const hrDirectoryControlsWxml = hydrateLocale(
   'localeCopy'
 );
 const adminWxss = fs.readFileSync(path.join(root, 'miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss'), 'utf8');
+// 用真实条件比较整张卡片和操作行，避免只读成员目录多出一行空标题。
+const { walkElements } = require('./lib/wxmlElements');
+const vm = require('node:vm');
+let hrToolbar, hrControls;
+walkElements(adminWxmlSource, (node, parents) => {
+  if (node.attrs.bindtap === 'startCreateHr') {
+    hrToolbar = parents[parents.length - 1];
+    hrControls = parents[parents.length - 2];
+  }
+});
+const shows = (node, data) => !node.attrs['wx:if'] || Boolean(vm.runInNewContext(node.attrs['wx:if'].slice(2, -2), data));
+for (const [activeTab, hrInfoMode, modes, canManageHrPeople, canImportHr, card, actions] of [
+  ['hrInfo', 'profiles', 1, false, false, false, false],
+  ['hrInfo', 'profiles', 1, true, false, true, true],
+  ['hrInfo', 'profiles', 1, false, true, true, true],
+  ['hrInfo', 'profiles', 2, false, false, true, false],
+  ['hrInfo', 'directory', 2, true, true, true, false],
+  ['hrInfo', 'policy', 1, false, false, false, false],
+  ['hrTemplates', 'profiles', 2, true, true, false, false]
+]) {
+  const data = { activeTab, hrInfoMode, hrInfoModes: Array(modes), canManageHrPeople, canImportHr };
+  assert.strictEqual(shows(hrControls, data), card, '仅有可切换页面或实际操作时才显示人事控制卡');
+  assert.strictEqual(card && shows(hrToolbar, data), actions, '没有可用按钮时不留空操作行');
+}
+const identities = fs.readFileSync(path.join(root,
+  'miniprogram/subpackages/scoring/pages/admin/components/identityManager/identityManager.wxml'), 'utf8');
+let identityControls;
+walkElements(identities, (node, parents) => {
+  if (node.classes.includes('ui-list-filter')) identityControls = parents[parents.length - 1];
+});
+assert(!shows(identityControls, { identityRelationEnabled: false }));
+assert(shows(identityControls, { identityRelationEnabled: true }));
 assert(adminWxmlSource.includes('class="hr-member-header-name" wx:if="{{detailHrValues._name}}">·{{detailHrValues._name}}</text>')
     && adminWxmlSource.includes('value="{{detailHrValues._name}}"')
     && adminWxmlSource.includes('class="auth-recovery-person">{{authMemberConfirmName}}</view>'),
@@ -200,7 +232,8 @@ assert(
   /function buildHrProfileRenderState\([\s\S]*?source\.slice\(0, normalizedVisibleCount\)\.map\(toHrProfileListRow\)/.test(hrInfoBehavior)
     && /this\._hrProfileRawRows/.test(hrInfoBehavior)
     && /this\._hrProfileFilteredRows/.test(hrInfoBehavior)
-    && /buildHrProfileRenderState\(synchronizedRows\)/.test(hrInfoBehavior),
+    && (hrInfoBehavior.match(/buildHrProfileRenderState\(synchronizedRows, complete\)/g) || []).length === 2
+    && /hrDirectoryBoard: complete \? buildHrDirectoryBoard\(source\) : null/.test(hrInfoBehavior),
   '人事列表必须只向视图传递摘要字段，完整补充资料应留在逻辑层供筛选和导出'
 );
 const createMemberForm = adminWxml.match(/<view class="edit-box" wx:if="\{\{activeTab === 'hrInfo'[\s\S]*?<\/view>\s*<view class="hr-template-workspace"/);
@@ -218,8 +251,9 @@ assert(/activeTab === 'hrInfo' && hrInfoMode === 'profiles'/.test(adminWxml)
 const memberCard = adminWxml.match(/<view class="hr-member-card[\s\S]*?<\/view>\s*<view class="empty-inline"/);
 assert(memberCard, '应保留成员资料卡片');
 assert(/accountStateText/.test(memberCard[0]), '成员外卡只需展示合并账号状态');
-assert(/item\.isFormer \? localeCopy\.hrViewDetail/.test(adminWxmlSource),
-  '已离开成员的外卡操作必须显示“查看”，不得暗示仍可编辑');
+assert(/item\.canEditMember && canBrowseHrInfo && canManageHrPeople \? localeCopy\.copy_00cb20b85e : localeCopy\.hrViewDetail/.test(adminWxmlSource)
+    && /canEditMember: item\.membershipStatus === 'active' \|\| \(!item\.membershipStatus && item\.canManagePeople === true\)/.test(hrInfoBehavior),
+  '已离开成员和状态未知且未获编辑授权的成员只能显示“查看”，不得暗示仍可编辑');
 assert(!/冻结账号|解绑微信|生成认证码|生成恢复码/.test(memberCard[0]),
   '单人账号操作不得暴露在成员外卡');
 assert(/governance\.membershipStatus !== 'left'/.test(hrInfoBehavior),
@@ -330,60 +364,51 @@ function walkMiniProgram(dir, suffix, output = []) {
   return output;
 }
 
-// 逐字符读取开始标签，避免把 Mustache 里的大于号当成标签结束。
-function readTagText(source, start) {
-  let index = start;
-  let quote = '';
-  let text = '';
-  while (index < source.length) {
-    const char = source[index];
-    if (quote) {
-      if (char === quote) quote = '';
-    } else if (char === '"' || char === "'") {
-      quote = char;
-    } else if (char === '>') {
-      break;
-    }
-    text += char;
-    index += 1;
-  }
-  return text;
-}
 
-// 判断某个类是否在该目录树内被约束成确定高度（none/auto 不算）。
+// 仅列表自身的高度或上限可约束滚动。子项高度和最小高度都不能代替列表上限。
 function classHasBoundedHeight(wxssSource, className) {
-  const blocks = Array.from(wxssSource.matchAll(new RegExp('\\.' + className + '(?![\\w-])[^{}]*\\{([^}]*)\\}', 'g')));
-  return blocks.some((block) => Array.from(block[1].matchAll(/(?:^|[;\s])(height|min-height|max-height)\s*:\s*([^;]+)/g))
+  const blocks = Array.from(wxssSource.matchAll(new RegExp('\\.' + className + '(?![\\w-])[^\\s,{}]*\\s*(?:,[^{}]*)?\\{([^}]*)\\}', 'g')));
+  return blocks.some((block) => Array.from(block[1].matchAll(/(?:^|[;\s])(height|max-height)\s*:\s*([^;]+)/g))
     .some((declaration) => {
       const value = declaration[2].trim().replace(/!important$/i, '').trim();
       return value && value !== 'none' && value !== 'auto' && value !== '0';
     }));
 }
 
+assert(!classHasBoundedHeight('.outer { min-height: 100px; } .outer .row { height: 56px; }', 'outer'));
+assert(classHasBoundedHeight('.dialog .outer { height: auto; max-height: min(56vh, 180px); }', 'outer'));
 const miniProgramRoot = path.join(root, 'miniprogram');
 const allMiniJs = walkMiniProgram(miniProgramRoot, '.js')
   .map((file) => fs.readFileSync(file, 'utf8'))
   .join('\n');
+const { styleReferences } = require('./miniprogram-static-assets');
+const hostsByTemplate = new Map();
 const scrollLowerPages = [];
 for (const wxmlFile of walkMiniProgram(miniProgramRoot, '.wxml')) {
-  const source = fs.readFileSync(wxmlFile, 'utf8');
-  let cursor = source.indexOf('<scroll-view');
-  while (cursor >= 0) {
-    const tagText = readTagText(source, cursor + '<scroll-view'.length);
-    const handler = /bindscrolltolower="([^"]+)"/.exec(tagText);
-    if (handler) {
-      const pageDir = path.dirname(wxmlFile);
-      const classAttribute = /class="([^"]*)"/.exec(tagText);
-      const classNames = classAttribute ? classAttribute[1].split(/\s+/).filter(Boolean) : [];
+  walkElements(fs.readFileSync(wxmlFile, 'utf8'), ({ name, attrs, classes }) => {
+    if (name === 'include' && attrs.src) {
+      const target = path.resolve(path.dirname(wxmlFile), attrs.src);
+      if (!hostsByTemplate.has(target)) hostsByTemplate.set(target, []);
+      hostsByTemplate.get(target).push(wxmlFile);
+    }
+    if (name === 'scroll-view' && attrs.bindscrolltolower) {
       scrollLowerPages.push({
         file: path.relative(root, wxmlFile).replace(/\\/g, '/'),
-        handler: handler[1],
-        classNames,
-        pageDir
+        handler: attrs.bindscrolltolower,
+        classNames: classes.filter(value => /^[\w-]+$/.test(value)),
+        pageDir: path.dirname(wxmlFile), wxmlFile
       });
     }
-    cursor = source.indexOf('<scroll-view', cursor + 1);
-  }
+  });
+}
+
+function loadStyles(file, seen = new Set()) {
+  if (seen.has(file)) return '';
+  seen.add(file);
+  const css = fs.readFileSync(file, 'utf8');
+  return [css, ...styleReferences(css).map(ref =>
+    loadStyles(path.resolve(path.dirname(file), ref.value), seen)
+  )].join('\n');
 }
 assert(scrollLowerPages.length > 0, '应至少保留一个触底加载列表用于分页');
 for (const entry of scrollLowerPages) {
@@ -395,15 +420,19 @@ for (const entry of scrollLowerPages) {
     entry.file + ' 的 bindscrolltolower="' + entry.handler + '" 找不到处理器定义');
   // 可达性：容器没有确定高度时，页面必须补页面级触底，否则事件永远不触发。
   // 跨分包 include 的模板与样式分开生成，按宿主实引的样式检查。
-  const stylePaths = walkMiniProgram(entry.pageDir, '.wxss');
-  if (entry.file.endsWith('/main/templates/package-resources/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml')) {
-    const host = path.join(miniProgramRoot, 'subpackages/workspace/pages/admin');
-    const style = fs.readFileSync(path.join(host, 'admin.wxss'), 'utf8');
-    assert.match(fs.readFileSync(path.join(host, 'admin.wxml'), 'utf8'), /adminWorkbenchContent\.wxml/);
-    const imported = /@import\s+['"]([^'"]+adminWorkbenchStyles\.wxss)['"]/.exec(style);
-    assert(imported);
-    stylePaths.push(path.resolve(host, imported[1]));
+  if (entry.file.includes('/main/templates/package-resources/')) {
+    const hosts = hostsByTemplate.get(entry.wxmlFile);
+    assert(hosts && hosts.length, entry.file + ' 未找到实际引用它的分包宿主');
+    for (const host of hosts) {
+      const file = host.slice(0, -5);
+      const css = loadStyles(file + '.wxss');
+      const bounded = entry.classNames.some(name => classHasBoundedHeight(css, name));
+      assert(bounded || /onReachBottom\s*\(/.test(fs.readFileSync(file + '.js', 'utf8')),
+        entry.file + ' 的触底列表在宿主 ' + host + ' 缺少可滚动的高度限制');
+    }
+    continue;
   }
+  const stylePaths = walkMiniProgram(entry.pageDir, '.wxss');
   const dirWxss = stylePaths
     .map((file) => fs.readFileSync(file, 'utf8'))
     .join('\n');

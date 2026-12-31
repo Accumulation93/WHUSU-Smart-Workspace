@@ -445,7 +445,13 @@ test('文件加载失败时禁止确认和落笔，原地重试恢复', async ({
 });
 test('审批拒绝保留书写，成功后读取失败只重读且不能重复审批', async ({ page }) => {
   const state = await setup(page); await enter(page); await stroke(page); await page.getByRole('button', { name: signingConfirmation, exact: true }).click();
-  state.refused = true; await page.getByRole('button', { name: copy.audit.actionApprove, exact: true }).click(); await expect(page.locator('.notice-line', { hasText: feedback.forbidden })).toBeVisible();
+  state.refused = true;
+  const approve = page.getByRole('button', { name: copy.audit.actionApprove, exact: true });
+  await approve.click();
+  await expect(page.getByRole('alert')).toHaveText(feedback.writeRejected);
+  await expect(approve).toBeEnabled();
+  await expect(page.getByRole('button', { name: text.signAgain, exact: true })).toBeEnabled();
+  expect(state.calls.filter(item => item.name === 'approveStep')).toHaveLength(1);
   await expect(page.getByText('本步骤暂不能处理', {exact:true})).toHaveCount(0);
   await enter(page); await expect(page.getByRole('button', { name: text.undo, exact: true })).toBeEnabled(); await page.getByRole('button', { name: signingConfirmation, exact: true }).click();
   state.refused = false; state.failRead = true; await page.getByRole('button', { name: copy.audit.actionApprove, exact: true }).click();

@@ -20,9 +20,11 @@ async function requireSubmissionActivity(connection, req, organizationId, activi
   const [rows] = await connection.query('SELECT * FROM score_activities WHERE org_id=? AND id=? FOR UPDATE',[organizationId,activityId]);
   if (!rows.length) reject('authorization_forbidden');
   const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
-  if (!reference) reject('authorization_forbidden');
-  await require('./activityExtension').requireVisible(connection,organizationId,activityId,reference);
+  if (!reference || reference.organizationId !== organizationId) reject('authorization_forbidden');
+  // 活动行已在本事务锁定。只读取一次最新的会话和角色，后续仍按被评人核对操作权限。
+  const actor = await require('../../../core/models/authorizationIdentity').loadActor(connection, reference, true);
+  if (!require('./activityExtension').visible(rows[0], actor)) reject('authorization_forbidden');
   validateLocation(rows[0].location_policy_json,req.body.location);
-  return rows[0];
+  return { activity: rows[0], actor };
 }
 module.exports = {validateLocation,requireSubmissionActivity};

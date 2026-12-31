@@ -8,9 +8,12 @@ const vm = require('node:vm');
 test('只读公示规则组件展开不同规则、再次收起，不修改规则内容或发起保存', () => {
   const base = path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin');
   let component;
-  vm.runInNewContext(fs.readFileSync(path.join(base, 'components/publicationRuleDetails/publicationRuleDetails.js'), 'utf8'), { Component: value => { component = value; } });
+  const file = path.join(base, 'components/publicationRuleDetails/publicationRuleDetails.js');
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    Component: value => { component = value; }, require: require('node:module').createRequire(file)
+  });
   const context = { module: { exports: {} }, Behavior: value => value, wx: {}, require(name) {
-    if (name.includes('/locales/')) return require(path.resolve(base, 'modules', name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(base, 'modules', name));
     if (name === './editorNavigation') return require(path.join(base, 'modules/editorNavigation'));
     return {};
   } };

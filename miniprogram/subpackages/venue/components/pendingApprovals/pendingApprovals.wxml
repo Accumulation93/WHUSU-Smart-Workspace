@@ -55,7 +55,7 @@
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header">
         <view class="popup-title">{{localeCopy.copy_48283f4043}}</view>
-        <text class="popup-close ui-motion-chip" catchtap="closeApproval" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
+        <text wx:if="{{!approvalSubmitting}}" class="popup-close ui-motion-chip" catchtap="closeApproval" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view id="kb-pending" scroll-top="{{dialogFieldScroll.pending}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
         <view class="detail-body ui-dialog-stack ui-dialog-scroll-content">
@@ -94,18 +94,18 @@
             <view class="field" wx:if="{{approvalAction === 'approve' && canDesignateNext}}">
               <view class="field-label">{{localeCopy.copy_3fc6899daa}}</view>
               <readonly-person-table wx:if="{{nextApproverSelections.length}}" people="{{nextApproverSelections}}" />
-              <button class="secondary-btn booking-approver-action ui-motion-button" disabled="{{approvalSubmitting}}" catchtap="openNextApproverPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6986f4a5fd}}</button>
+              <button class="secondary-btn booking-approver-action ui-motion-button" disabled="{{approvalSubmitting || nextApproverLoading || nextApproverPickerVisible || loading || loadFailed || !loaded}}" catchtap="openNextApproverPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{nextApproverLoading}}" />{{localeCopy.copy_6986f4a5fd}}</button>
             </view>
             <view class="field field--approval-comment">
               <view class="field-label">{{localeCopy.copy_bddb855314}}</view>
-              <textarea id="field-pending-0" data-kb="pending" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <textarea id="field-pending-0" data-kb="pending" fixed="{{true}}" disabled="{{approvalSubmitting || nextApproverPickerVisible}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
           </view>
         </view>
       </scroll-view>
       <view class="button-row ui-dialog-footer" wx:if="{{approvalAction}}">
         <button class="secondary-btn approval-footer-button ui-motion-button" disabled="{{approvalSubmitting}}" catchtap="closeApproval" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-        <button class="{{approvalAction === 'approve' ? 'primary-btn' : 'danger-btn'}} approval-footer-button ui-motion-button" disabled="{{approvalSubmitting}}" catchtap="submitApproval" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{approvalSubmitting}}" />
+        <button class="{{approvalAction === 'approve' ? 'primary-btn' : 'danger-btn'}} approval-footer-button ui-motion-button" disabled="{{approvalSubmitting || nextApproverLoading || nextApproverPickerVisible || loading || loadFailed || !loaded}}" catchtap="submitApproval" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{approvalSubmitting}}" />
           {{approvalAction === 'approve' ? localeCopy.copy_49ef170f0b : localeCopy.copy_cd42af3f87}}
         </button>
       </view>

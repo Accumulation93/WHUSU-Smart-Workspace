@@ -8,7 +8,17 @@ const session = { beginRequest(host) { return ++host.sequence; }, isRequestCurre
 const api = require('../miniprogram/utils/api');
 const behaviorCopy = require(path.resolve(path.dirname(filename), '../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/hrInfoBehavior'));
 const issues = [];
-const sandbox = { module: { exports: {} }, Behavior: value => value, require(name) { if (name.endsWith('/actionFeedback')) return reason => issues.push(reason); if (name.endsWith('/orgSession')) return session; if (name.endsWith('/adminUtils')) return { getErrorText: api.getErrorText }; if (name.endsWith('/api')) return api; if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name)); return {}; } };
+const sandbox = { module: { exports: {} }, Behavior: value => value,
+  require(name) {
+    if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
+    if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
+    if (name.endsWith('/orgSession')) return session;
+    if (name.endsWith('/adminUtils')) return { getErrorText: api.getErrorText };
+    if (name.endsWith('/api')) return api;
+    if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+    return {};
+  }
+};
 vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
 const methods = sandbox.module.exports.methods;
 async function run() {

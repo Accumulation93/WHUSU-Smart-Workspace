@@ -25,6 +25,7 @@ function createPage(call, file) {
   } };
   const format = (value, args) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[index]));
   const imports = {
+    '../../../../utils/operationEvents': require('../../miniprogram/utils/operationEvents'),
     '../../../../utils/pageKeyboard': require('../../miniprogram/utils/pageKeyboard'),
     '../../../../utils/appToast': { showModal: value => dialogs.push(value) },
     '../../../../locales/zh-CN/requestFeedback': feedback,

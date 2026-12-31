@@ -95,13 +95,16 @@ async function removeByRecordIdAndPendingFields(recordId, isPending, fieldIds, c
   );
 }
 
-async function getByRecordIdsAndPending(recordIds, isPending = 0) {
+async function listDirectoryValues(recordIds, organizationId = '') {
   if (!recordIds.length) return [];
-  const orgId = await getCurrentOrgId();
+  const orgId = organizationId || await getCurrentOrgId();
   const placeholders = recordIds.map(() => '?').join(',');
   const [rows] = await pool.query(
-    `SELECT * FROM hr_profile_record_values WHERE record_id IN (${placeholders}) AND is_pending = ? AND org_id = ? ORDER BY record_id, field_id`,
-    [...recordIds, isPending ? 1 : 0, orgId]
+    `SELECT record_id, field_id, field_value, is_pending
+       FROM hr_profile_record_values
+      WHERE record_id IN (${placeholders}) AND is_pending IN (0, 1) AND org_id = ?
+      ORDER BY record_id, field_id, is_pending`,
+    [...recordIds, orgId]
   );
   return rows;
 }
@@ -109,7 +112,7 @@ async function getByRecordIdsAndPending(recordIds, isPending = 0) {
 module.exports = {
   getByRecordId,
   getByRecordIdAndPending,
-  getByRecordIdsAndPending,
+  listDirectoryValues,
   create,
   createMany,
   removeByRecordId,

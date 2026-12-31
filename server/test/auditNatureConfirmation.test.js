@@ -15,7 +15,7 @@ test('岗位性质冲突确认有取消文字，取消保留配置，确认才�
     require(name) {
       if (name.endsWith('/appToast')) return context.wx;
       if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
-      if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       return {};
     } };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });

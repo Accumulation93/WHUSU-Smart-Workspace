@@ -9,7 +9,7 @@ const { CATALOG } = require('./authorizationCatalog');
 const { evaluate, preparePolicies } = require('./authorizationPolicy');
 const { explainCapabilities } = require('./authorizationExplanation');
 
-function forbidden() { throw Object.assign(new Error('authorization_forbidden'), { code: 'authorization_forbidden' }); }
+const { forbidden } = require('./authorizationError');
 
 async function inspect(connection, reference, input = {}) {
   const actor = await identity.loadActor(connection, reference);

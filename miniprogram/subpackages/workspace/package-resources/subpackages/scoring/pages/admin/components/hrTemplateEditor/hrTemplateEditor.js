@@ -7,25 +7,25 @@
  * 一个 action 事件交回页面处理，避免把保存、校验、排序逻辑复制到组件里。
  * 拖动排序在组件内部完成（虚影与插入位置都在组件里），松手时只上报起止位置。
  */
-const dialogFocus=require('../../../../../../../../../utils/dialogFocus');
-const editorBody='#kb-hrTemplate';
+const p=require('../../../../../../../../../utils/dialogFocus');
+const q='#kb-hrTemplate';
 
-function rowInsertionIndex(rects,touchY){
-const index=rects.findIndex(rect=>touchY<rect.top+rect.height/2);
-return index<0?rects.length:index;
+function rowInsertionIndex(d,f){
+const index=d.findIndex(h=>f<h.top+h.height/2);
+return index<0?d.length:index;
 }
 
-function dragGhostTop(state){
-const height=state.ghostHeight||0;
-const offset=state.fingerOffset||0;
+function dragGhostTop(a){
+const n=a.ghostHeight||0;
+const v=a.fingerOffset||0;
 
-const top=state.touchY-(height&&offset>height?height/2:offset);
-const viewport=state.viewport;
-return viewport?Math.max(viewport.top,Math.min(viewport.bottom-height,top)):top;
+const top=a.touchY-(n&&v>n?n/2:v);
+const c=a.viewport;
+return c?Math.max(c.top,Math.min(c.bottom-n,top)):top;
 }
 
 Component({
-behaviors:[dialogFocus.dialogFocusBehavior],
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!cancelReveal emit endRowDrag moveRowDrag noop onDragEnd onDragMove onEditorLineChange onFieldInput onTemplateInput queryRects resetRowDrag revealField scrollEditorTo startRowDrag'),p.dialogFocusBehavior],
 options:{
 styleIsolation:'apply-shared',
 multipleSlots:false
@@ -73,28 +73,28 @@ if(this._drag)this.endRowDrag(true);
 methods:{
 noop(){},
 
-scrollEditorTo(value){
-const top=Math.max(0,Math.round(value));
-const previous=this.data.dialogFieldScroll&&this.data.dialogFieldScroll.hrTemplate;
-this.setData({'dialogFieldScroll.hrTemplate':previous===top?top+0.1:top});
+scrollEditorTo(C){
+const top=Math.max(0,Math.round(C));
+const D=this.data.dialogFieldScroll&&this.data.dialogFieldScroll.hrTemplate;
+this.setData({'dialogFieldScroll.hrTemplate':D===top?top+0.1:top});
 },
 
 
-revealField(fieldId){
-const request=this._revealRequest={};
-dialogFocus.stop(this);
+revealField(w){
+const x=this._revealRequest={};
+p.stop(this);
 wx.nextTick(()=>{
-if(request!==this._revealRequest||this._drag)return;
-if(!fieldId){
+if(x!==this._revealRequest||this._drag)return;
+if(!w){
 this.scrollEditorTo(0);
 return;
 }
-const query=this.createSelectorQuery();
-query.select(editorBody).fields({rect:true,scrollOffset:true});
-query.selectAll('.hr-template-field-item').boundingClientRect();
-query.exec(([body,rows])=>{
-if(request!==this._revealRequest||this._drag|| !body|| !rows)return;
-const row=rows.find(item=>item.id==='hr-template-field-'+fieldId);
+const r=this.createSelectorQuery();
+r.select(q).fields({rect:true,scrollOffset:true});
+r.selectAll('.hr-template-field-item').boundingClientRect();
+r.exec(([body,rows])=>{
+if(x!==this._revealRequest||this._drag|| !body|| !rows)return;
+const row=rows.find(s=>s.id==='hr-template-field-'+w);
 if(row)this.scrollEditorTo((body.scrollTop||0)+row.top-body.top-6);
 });
 });
@@ -104,8 +104,8 @@ cancelReveal(){
 this._revealRequest=null;
 },
 
-emit(action,detail){
-this.triggerEvent('action',Object.assign({action},detail||{}));
+emit(action,E){
+this.triggerEvent('action',Object.assign({action},E||{}));
 },
 
 onTemplateInput(e){
@@ -210,118 +210,118 @@ this.emit('cancel');
      * 通用行拖动：资料项行与选项行共用一套手势。
      * 手柄自己拦住触摸，所以拖动期间页面不跟手滚动；手指到边缘时再程序化翻页。
      */
-startRowDrag(config){
-if(this._drag|| !Number.isFinite(config.touchY))return;
-const touchY=config.touchY;
+startRowDrag(b){
+if(this._drag|| !Number.isFinite(b.touchY))return;
+const f=b.touchY;
 this.cancelReveal();
-dialogFocus.stop(this);
-const state=this._drag=Object.assign({},config,{fields:this.data.form.fields});
+p.stop(this);
+const a=this._drag=Object.assign({},b,{fields:this.data.form.fields});
 this._dragLastFrame=0;
-this.createSelectorQuery().select(editorBody).boundingClientRect(body=>{
-if(this._drag===state)state.viewport=body;
+this.createSelectorQuery().select(q).boundingClientRect(body=>{
+if(this._drag===a)a.viewport=body;
 }).exec();
 this.setData({
-dragIndex:config.kind==='field'?config.index:-1,
-optionDragFieldIndex:config.kind==='option'?config.fieldIndex:-1,
-optionDragIndex:config.kind==='option'?config.index:-1,
-dragInsertIndex:config.visibleIndex,
+dragIndex:b.kind==='field'?b.index:-1,
+optionDragFieldIndex:b.kind==='option'?b.fieldIndex:-1,
+optionDragIndex:b.kind==='option'?b.index:-1,
+dragInsertIndex:b.visibleIndex,
 ghostVisible:false,
-ghostLabel:String(config.label==null?'':config.label)
+ghostLabel:String(b.label==null?'':b.label)
 });
-this.queryRects(config.selector,(rects)=>{
-const rect=rects[config.visibleIndex];
-if(state.ending|| !rect)return;
-state.fingerOffset=Math.max(0,touchY-rect.top);
+this.queryRects(b.selector,(d)=>{
+const h=d[b.visibleIndex];
+if(a.ending|| !h)return;
+a.fingerOffset=Math.max(0,f-h.top);
 this.setData({
 ghostVisible:true,
-ghostTop:dragGhostTop(state),
-ghostLeft:rect.left,
-ghostWidth:rect.width
+ghostTop:dragGhostTop(a),
+ghostLeft:h.left,
+ghostWidth:h.width
 },()=>{
-if(this._drag!==state||state.ending)return;
-this.createSelectorQuery().select('.hr-field-drag-ghost').boundingClientRect(ghost=>{
-if(this._drag!==state||state.ending|| !ghost|| !ghost.height)return;
-state.ghostHeight=ghost.height;
-const ghostTop=dragGhostTop(state);
+if(this._drag!==a||a.ending)return;
+this.createSelectorQuery().select('.hr-field-drag-ghost').boundingClientRect(t=>{
+if(this._drag!==a||a.ending|| !t|| !t.height)return;
+a.ghostHeight=t.height;
+const ghostTop=dragGhostTop(a);
 if(ghostTop!==this.data.ghostTop)this.setData({ghostTop});
 }).exec();
 });
 });
 },
 
-queryRects(selector,callback){
-const state=this._drag;
-this.createSelectorQuery().selectAll(selector).boundingClientRect((rects)=>{
-if(state!==this._drag)return;
-callback((rects||[]).filter((rect)=>{
+queryRects(F,G){
+const a=this._drag;
+this.createSelectorQuery().selectAll(F).boundingClientRect((d)=>{
+if(a!==this._drag)return;
+G((d||[]).filter((h)=>{
 if(!this._drag.filterKey)return true;
-return String(rect.dataset&&rect.dataset[this._drag.filterKey])===String(this._drag.filterValue);
+return String(h.dataset&&h.dataset[this._drag.filterKey])===String(this._drag.filterValue);
 }));
 }).exec();
 },
 
 moveRowDrag(e){
-const state=this._drag;
-if(!state||state.ending)return;
-const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch|| !Number.isFinite(touch.clientY))return;
-const touchY=touch.clientY;
-state.touchY=touchY;
+const a=this._drag;
+if(!a||a.ending)return;
+const g=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+if(!g|| !Number.isFinite(g.clientY))return;
+const f=g.clientY;
+a.touchY=f;
 const now=Date.now();
 if(this._dragLastFrame&&now-this._dragLastFrame<33)return;
 this._dragLastFrame=now;
 
-const viewport=state.viewport;
-if(viewport){
-const edge=Math.min(70,(viewport.bottom-viewport.top)*0.22);
-let delta=0;
-if(touchY<viewport.top+edge){
-delta= -Math.round(6*Math.min((viewport.top+edge-touchY)/edge,3));
-}else if(touchY>viewport.bottom-edge){
-delta=Math.round(6*Math.min((touchY-viewport.bottom+edge)/edge,3));
+const c=a.viewport;
+if(c){
+const i=Math.min(70,(c.bottom-c.top)*0.22);
+let l=0;
+if(f<c.top+i){
+l= -Math.round(6*Math.min((c.top+i-f)/i,3));
+}else if(f>c.bottom-i){
+l=Math.round(6*Math.min((f-c.bottom+i)/i,3));
 }
-if(delta){
-this.createSelectorQuery().select(editorBody).scrollOffset((scroll)=>{
-if(this._drag!==state||state.ending|| !scroll)return;
+if(l){
+this.createSelectorQuery().select(q).scrollOffset((y)=>{
+if(this._drag!==a||a.ending|| !y)return;
 
-if(delta<0?state.touchY>=viewport.top+edge:state.touchY<=viewport.bottom-edge)return;
-this.scrollEditorTo(Number(scroll.scrollTop||0)+delta);
+if(l<0?a.touchY>=c.top+i:a.touchY<=c.bottom-i)return;
+this.scrollEditorTo(Number(y.scrollTop||0)+l);
 }).exec();
 }
 }
 
-this.queryRects(state.selector,(rects)=>{
-if(state.ending|| !rects.length)return;
-const insertIndex=rowInsertionIndex(rects,state.touchY);
-const ghostTop=dragGhostTop(state);
-const update={};
-if(insertIndex!==this.data.dragInsertIndex)update.dragInsertIndex=insertIndex;
-if(ghostTop!==this.data.ghostTop)update.ghostTop=ghostTop;
-if(Object.keys(update).length)this.setData(update);
+this.queryRects(a.selector,(d)=>{
+if(a.ending|| !d.length)return;
+const k=rowInsertionIndex(d,a.touchY);
+const ghostTop=dragGhostTop(a);
+const o={};
+if(k!==this.data.dragInsertIndex)o.dragInsertIndex=k;
+if(ghostTop!==this.data.ghostTop)o.ghostTop=ghostTop;
+if(Object.keys(o).length)this.setData(o);
 });
 },
 
-endRowDrag(cancelled,touchY){
-const state=this._drag;
-if(!state||(state.ending&& !cancelled))return;
-if(cancelled){
+endRowDrag(z,f){
+const a=this._drag;
+if(!a||(a.ending&& !z))return;
+if(z){
 this.resetRowDrag();
 return;
 }
 
-state.ending=true;
-if(Number.isFinite(touchY))state.touchY=touchY;
-this.queryRects(state.selector,rects=>{
+a.ending=true;
+if(Number.isFinite(f))a.touchY=f;
+this.queryRects(a.selector,d=>{
 this.resetRowDrag();
-const fields=this.data.form&&this.data.form.fields;
-if(fields!==state.fields|| !rects[state.visibleIndex])return;
-const insertIndex=rowInsertionIndex(rects,state.touchY);
-const toIndex=insertIndex>state.visibleIndex?insertIndex-1:insertIndex;
-if(toIndex===state.visibleIndex)return;
-if(state.kind==='field'){
-this.emit('field-drop',{fromIndex:state.index,toIndex,fieldId:state.fieldId});
+const j=this.data.form&&this.data.form.fields;
+if(j!==a.fields|| !d[a.visibleIndex])return;
+const k=rowInsertionIndex(d,a.touchY);
+const toIndex=k>a.visibleIndex?k-1:k;
+if(toIndex===a.visibleIndex)return;
+if(a.kind==='field'){
+this.emit('field-drop',{fromIndex:a.index,toIndex,fieldId:a.fieldId});
 }else{
-this.emit('option-drop',{index:state.fieldIndex,fromIndex:state.index,toIndex});
+this.emit('option-drop',{index:a.fieldIndex,fromIndex:a.index,toIndex});
 }
 });
 },
@@ -341,41 +341,41 @@ ghostLabel:''
 /** 资料项行：长按排序。 */
 onHandleLongPress(e){
 const index=Number(e.currentTarget.dataset.index);
-const fields=(this.data.form&&this.data.form.fields)||[];
-if(Number.isNaN(index)|| !fields[index])return;
-const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+const j=(this.data.form&&this.data.form.fields)||[];
+if(Number.isNaN(index)|| !j[index])return;
+const g=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
 this.startRowDrag({
 kind:'field',
 selector:'.hr-template-field-item',
 index,
 visibleIndex:index,
-fieldId:String(fields[index].id),
-label:fields[index].label,
-touchY:touch&&touch.clientY
+fieldId:String(j[index].id),
+label:j[index].label,
+touchY:g&&g.clientY
 });
 },
 
 /** 选项行：长按排序（只在展开全部时提供手柄）。 */
 onOptionHandleLongPress(e){
 const fieldIndex=Number(e.currentTarget.dataset.index);
-const optionIndex=Number(e.currentTarget.dataset.optionIndex);
-const fields=(this.data.form&&this.data.form.fields)||[];
-const field=fields[fieldIndex];
-if(!field||Number.isNaN(optionIndex))return;
-const view=field.optionsViewList||[];
-const visibleIndex=view.findIndex((item)=>Number(item.index)===optionIndex);
+const u=Number(e.currentTarget.dataset.optionIndex);
+const j=(this.data.form&&this.data.form.fields)||[];
+const A=j[fieldIndex];
+if(!A||Number.isNaN(u))return;
+const B=A.optionsViewList||[];
+const visibleIndex=B.findIndex((s)=>Number(s.index)===u);
 if(visibleIndex<0)return;
-const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+const g=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
 this.startRowDrag({
 kind:'option',
 selector:'.hr-template-option-row',
-index:optionIndex,
+index:u,
 fieldIndex,
 visibleIndex,
 filterKey:'fieldIndex',
 filterValue:fieldIndex,
-label:view[visibleIndex].text,
-touchY:touch&&touch.clientY
+label:B[visibleIndex].text,
+touchY:g&&g.clientY
 });
 },
 
@@ -383,9 +383,9 @@ onDragMove(e){
 this.moveRowDrag(e);
 },
 
-onDragEnd(event){
-const touch=event&&event.changedTouches&&event.changedTouches[0];
-this.endRowDrag(event&&event.type==='touchcancel',touch&&touch.clientY);
+onDragEnd(m){
+const g=m&&m.changedTouches&&m.changedTouches[0];
+this.endRowDrag(m&&m.type==='touchcancel',g&&g.clientY);
 }
 }
 });

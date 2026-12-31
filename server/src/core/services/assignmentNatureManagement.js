@@ -4,7 +4,7 @@ const pool = require('../../config/db');
 const model = require('../models/assignmentNature');
 const { createAuthorizationSession } = require('./authorizationSession');
 
-function forbidden() { throw Object.assign(new Error('authorization_forbidden'), { code: 'authorization_forbidden' }); }
+const { forbidden } = require('./authorizationError');
 
 function allowed(session, reference, action, id) {
   const decision = session.check({ capability: 'hr.assignmentNatures.' + action,

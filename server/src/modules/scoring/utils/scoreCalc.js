@@ -9,9 +9,11 @@ const { countPendingQuestions } = require('./unknownRatioActivity');
 const { questionBasisSignature, scoringBasisSignature } = require('./questionBasis');
 const natureCondition = require('./natureCondition');
 const participantScope = require('./participantScope');
+const { resolveWeight } = require('./expectedTemplateWeights');
 const objectPresentation = require('../services/objectPresentation');
 const scoreRecord = require('../models/scoreRecord');
 const scoreAnswer = require('../models/scoreAnswer');
+const { groupStoredAnswers, questionOffset } = require('./storedAnswers');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const sharedCache = require('./sharedCache');
 const { logger } = require('../../../utils/logger');
@@ -68,15 +70,6 @@ function calculateGroupResult(item) {
   return { averageScore, contributionScore: scoreArithmetic.weightedScore(averageScore, item.weight), hasScore };
 }
 
-function normalizeCalculationAnswer(value) {
-  if (value && typeof value === 'object') {
-    return {
-      score: toNumber(value.score, 0),
-      isUnknown: value.isUnknown === true || Number(value.isUnknown) === 1
-    };
-  }
-  return { score: toNumber(value, 0), isUnknown: false };
-}
 
 function finiteAnswerScore(value) {
   if (value === null || value === undefined || typeof value === 'boolean'
@@ -116,37 +109,23 @@ function validateCalculationAnswers(snapshot, source, expectedCount) {
   const questionCount = Number(expectedCount || questionsByIndex.size);
   const answerMap = new Map();
   let invalidShape = false;
-  if (source instanceof Map) {
-    source.forEach((item, rawIndex) => {
-      const index = Number(rawIndex);
-      if (!Number.isInteger(index) || index < 1 || answerMap.has(index)) {
-        invalidShape = true;
-        return;
-      }
-      const isUnknown = item && (item.isUnknown === true || Number(item.isUnknown) === 1);
-      answerMap.set(index, {
-        score: isUnknown ? 0 : finiteAnswerScore(item && item.score),
-        isUnknown
-      });
+  const rows = source instanceof Map
+    ? Array.from(source, ([index, item]) => ({ questionIndex: Number(index), score: item?.score, isUnknown: item?.isUnknown }))
+    : Array.isArray(source) ? source : [];
+  const offset = questionOffset(rows);
+  rows.forEach((item, position) => {
+    const index = item?.questionIndex == null ? position + 1 : Number(item.questionIndex) + offset;
+    if (!Number.isInteger(index) || index < 1 || answerMap.has(index)) {
+      invalidShape = true;
+      return;
+    }
+    const isUnknown = item && (item.isUnknown === true || Number(item.isUnknown) === 1
+      || item.is_unknown === true || Number(item.is_unknown) === 1);
+    answerMap.set(index, {
+      score: isUnknown ? 0 : finiteAnswerScore(item && item.score),
+      isUnknown
     });
-  } else {
-    const rows = Array.isArray(source) ? source : [];
-    const hasZeroBased = rows.some(item => Number(item && item.questionIndex) === 0);
-    rows.forEach((item, position) => {
-      const rawIndex = item && item.questionIndex != null ? Number(item.questionIndex) : position + 1;
-      const index = hasZeroBased && item && item.questionIndex != null ? rawIndex + 1 : rawIndex;
-      if (!Number.isInteger(index) || index < 1 || answerMap.has(index)) {
-        invalidShape = true;
-        return;
-      }
-      const isUnknown = item && (item.isUnknown === true || Number(item.isUnknown) === 1
-        || item.is_unknown === true || Number(item.is_unknown) === 1);
-      answerMap.set(index, {
-        score: isUnknown ? 0 : finiteAnswerScore(item && item.score),
-        isUnknown
-      });
-    });
-  }
+  });
   if (invalidShape || answerMap.size !== questionCount) {
     return { ok: false, reason: 'answer_count_mismatch', answerMap };
   }
@@ -171,19 +150,24 @@ function validateCalculationAnswers(snapshot, source, expectedCount) {
 
 function calculateTemplateAnswer(template, answers, snapshotVersion, countsOnly = false) {
   const weightedQuestions = Number(snapshotVersion) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
-  const score = scoreArithmetic.createScoreSum();
+  const score = countsOnly ? null : scoreArithmetic.createScoreSum();
   let unknownCount = 0;
   let unknownEligibleCount = 0;
   for (const question of template.questions || []) {
-    const answer = normalizeCalculationAnswer(answers.get(Number(question.globalQuestionIndex)));
     const allowUnknown = weightedQuestions && question.allowUnknown === true;
-    const weight = weightedQuestions ? Number(question.weight) : 1;
-    if (allowUnknown) unknownEligibleCount += 1;
-    if (allowUnknown && answer.isUnknown) {
-      unknownCount += 1;
-      continue;
+    if (!score && !allowUnknown) continue;
+    const answer = answers.get(Number(question.globalQuestionIndex ?? question.questionIndex));
+    if (allowUnknown) {
+      unknownEligibleCount++;
+      if (answer?.isUnknown === true || Number(answer?.isUnknown) === 1) {
+        unknownCount++;
+        continue;
+      }
     }
-    if (!countsOnly) score.add(answer.score, weight);
+    if (score) {
+      const value = answer && typeof answer === 'object' ? answer.score : answer;
+      score.add(toNumber(value, 0), weightedQuestions ? Number(question.weight) : 1);
+    }
   }
   const unknownPercent = unknownEligibleCount
     ? roundScore((unknownCount / unknownEligibleCount) * 100)
@@ -270,14 +254,14 @@ function buildAggregationPolicySignature(snapshot) {
   });
 }
 
-function validateCalculationSnapshot(record, activityId) {
+function validateCalculationSnapshot(record, activityId, verifiedPolicies) {
   const snapshot = parseJsonObject(record.calculation_context_snapshot);
   if (!snapshot) return { ok: false, reason: 'missing_calculation_snapshot' };
   if (!isSupportedCalculationSnapshotVersion(snapshot.version)) {
     return { ok: false, reason: 'unsupported_snapshot_version' };
   }
   if (Number(snapshot.version) >= CALCULATION_SNAPSHOT_VERSION
-    && !isCanonicalCalculationSnapshot(snapshot)) {
+    && !isCanonicalCalculationSnapshot(snapshot, verifiedPolicies)) {
     return { ok: false, reason: 'non_canonical_snapshot' };
   }
   if (safeString(snapshot.activityId) !== safeString(activityId)) {
@@ -488,8 +472,7 @@ function historicalScopeMatches(plan, target, scopeType) {
   if (!allowed) return false;
   const relative = {};
   for (const key of participantScope.dimensions) {
-    const same = criteria[key] === 'same' || (key === 'departmentIds' && criteria.workGroupIds === 'same');
-    relative[key] = same ? allowed[key] : null;
+    relative[key] = participantScope.isRelative(criteria, key) ? allowed[key] : null;
   }
   return participantScope.matchesCriteria(relative, context);
 }
@@ -499,6 +482,7 @@ function buildExpectedTemplateWeightsByTarget(planRows, targetSnapshots, current
   if (!Array.isArray(planRows) || !planRows.length || !(targetSnapshots instanceof Map)) {
     return expectedByTarget;
   }
+  const weights = new Map();
   targetSnapshots.forEach((target, targetId) => {
     const context = target && target.context || {};
     const targetKind = safeString(policyValue(target, 'targetKind', 'target_kind', policyValue(context, 'targetKind', 'target_kind', 'person')));
@@ -542,11 +526,12 @@ function buildExpectedTemplateWeightsByTarget(planRows, targetSnapshots, current
         }
       }
       if (!matches) continue;
-      const row = plan;
-      const key = safeString(policyValue(row, 'ruleId', 'rule_id', '')) + '::'
-        + safeString(policyValue(row, 'templateId', 'template_id', ''));
-      const currentWeight = currentTemplateWeights.get(key);
-      expected.set(key, currentWeight === undefined ? Number(row.weight) : Number(currentWeight));
+      if (!weights.has(plan)) {
+        weights.set(plan, resolveWeight(policyValue(plan, 'ruleId', 'rule_id', ''),
+          policyValue(plan, 'templateId', 'template_id', ''), plan.weight, currentTemplateWeights));
+      }
+      const [key, weight] = weights.get(plan);
+      expected.set(key, weight);
     }
     if (expected.size) expectedByTarget.set(safeString(targetId), expected);
   });
@@ -622,6 +607,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   const candidates = [];
   const completionBuckets = new Map();
   const completionPolicyKey = createCompletionPolicyKeyResolver();
+  const verifiedPolicies = new Map();
   const targetSnapshots = new Map();
   const questionSignatures = new Map();
   const ruleQuestions = new Map();
@@ -634,29 +620,22 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       connection: options.connection, includeTargetContext: Boolean(options.onRecord)
     });
     if (!records.length) break;
-    const answerMap = new Map();
     const fresh = projection ? records.filter(row => !row.fact) : records;
     const answerRows = fresh.length ? await scoreAnswer.getCalculationScores(fresh.map(record => record.id), orgId, options.connection) : [];
-    for (const answer of answerRows) {
-      if (!answerMap.has(answer.record_id)) answerMap.set(answer.record_id, new Map());
-      answerMap.get(answer.record_id).set(Number(answer.question_index), {
-        score: finiteAnswerScore(answer.score),
-        isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1
-      });
-    }
+    const answersByRecord = groupStoredAnswers(answerRows);
     for (const record of records) {
       if (options.onRecord) options.onRecord(record);
       if (!diagnosticRecordIds || diagnosticRecordIds.has(record.id)) diagnostics.totalRecords++;
       if (record.fact) register(record.fact);
-      else collectCandidate(record, answerMap.get(record.id));
+      else collectCandidate(record, answersByRecord.get(record.id));
     }
     if (records.length < batchSize) break;
     const last = records[records.length - 1];
     cursor = { submitted_at: last.submitted_at, id: last.id };
   }
 
-  function collectCandidate(record, answers = new Map()) {
-    const validation = validateCalculationSnapshot(record, activityId);
+  function collectCandidate(record, answers = []) {
+    const validation = validateCalculationSnapshot(record, activityId, verifiedPolicies);
     if (!validation.ok) {
       addDiagnostic(diagnostics, record.id, validation.reason, diagnosticRecordIds);
       return;
@@ -1112,11 +1091,7 @@ function buildUnknownRatioSummary(groups, ruleExceeded = new Map(), restricted =
       }))
     })),
     scorerCategories: [...categories.values()]
-      .filter(item => {
-        const template = templates.get(item.summaryKey);
-        return (template && template.unknownRatioRules || [])
-          .some(rule => ['scorer_category', 'scorer_total'].includes(rule.scopeType));
-      })
+      .filter(item => templates.get(item.summaryKey)?.hasScorerCategoryRule)
       .map(item => ({
         ...item,
         unknownPercent: ratio(item)

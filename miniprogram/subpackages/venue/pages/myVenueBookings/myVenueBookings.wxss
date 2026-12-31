@@ -195,6 +195,9 @@ page {
   font-size: var(--ui-type-control);
 }
 
+.booking-board { margin-bottom: var(--ui-list-gap, 14rpx); }
+.section-title.booking-board-title { margin: 0; }
+
 .inner-scroll.large-scroll {
   max-height: 780rpx;
 }

@@ -539,6 +539,38 @@ async function run() {
     const pendingBooking = (await call('listAllVenueBookings')).bookings.find(item => item.id === 'visible-booking');
     assert.equal(pendingBooking.userCanApprove, false);
     assert.equal(pendingBooking.approvalProgress.flowSnapshotAvailable, false);
+
+    // 在同一页混合 40 份正常待审和 1 份历史流程缺失的申请。每次 HTTP 请求独立确认一次当前任职。
+    const flows = require('../src/modules/venue/services/venueApprovalMultiFlow');
+    const definition = flows.buildFlowDefinitionSnapshot([{ id: 'review-flow', name: '审批' }], {
+      'review-flow': [{ id: 'review-step', name: '确认', approval_mode: 'hr_rule',
+        rules: [{ department_scope: 'all', work_group_scope: 'all', identity_scope: 'all' }] }]
+    }, 'review-flow', 'org', { id: 'hr', department_id: 'department', identity_id: 'identity' });
+    await db.query(`INSERT INTO venue_bookings
+      (id,venue_id,title,time_start,time_end,status,creator_org_id,approval_org_id,
+       approval_flow_id,approval_total_steps,approval_current_step,approval_flow_snapshot_json,approval_snapshots_json)
+      VALUES ?`, [Array.from({ length: 40 }, (_, i) => ['review-' + i, 'venue', '待审',
+      '2026-10-01 10:00:00', '2026-10-01 11:00:00', 'pending', 'org', 'org', 'review-flow', 1, 0,
+      JSON.stringify(definition), '[]'])]);
+    const query = pool.query;
+    let members = 0, assignments = 0;
+    try {
+      pool.query = function(sql, args) {
+        if (sql.includes('FROM hr_info h') && args[0] === 'hr') members++;
+        if (sql.includes('FROM membership_assignments ma') && args[0] === 'assignment') assignments++;
+        return query.call(this, sql, args);
+      };
+      for (const count of [1, 2]) {
+        const page = await call('listAllVenueBookings', { status: 'pending' });
+        assert.equal(page.status, 'success', JSON.stringify(page));
+        assert.equal(page.bookings.length, 41);
+        assert.equal(page.bookings.filter(row => row.userCanApprove).length, 40);
+        assert.equal(page.bookings.find(row => row.id === 'visible-booking').userCanApprove, false);
+        assert.deepEqual([members, assignments], [count, count]);
+      }
+    } finally {
+      pool.query = query;
+    }
     await db.query("DELETE FROM authorization_rules WHERE id='booking-read'");
     assert.deepEqual((await call('listAllVenueBookings')).bookings, []);
     await db.query("UPDATE membership_assignments SET status='inactive' WHERE id='assignment'");

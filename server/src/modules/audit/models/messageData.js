@@ -5,7 +5,11 @@ const { getSystemDate } = require('../../../utils/dateTime');
 
 async function getPendingVenueBookings(orgId) {
   const [rows] = await pool.query(
-    `SELECT b.*, v.name AS venue_name, v.location AS venue_location
+    `SELECT b.id, b.venue_id, b.user_hr_id, b.title, b.time_start, b.time_end, b.created_at, v.name AS venue_name,
+            b.creator_org_id, b.creator_assignment_id, b.creator_person_id, b.creator_admin_grant_id,
+            b.creator_context_snapshot, b.approval_org_id, b.approval_flow_id, b.approval_flow_state_json,
+            b.approval_flow_snapshot_json, b.approval_snapshots_json, b.approval_current_step,
+            b.approval_total_steps, b.approval_reject_step
        FROM venue_bookings b
        JOIN venues v ON v.id = b.venue_id
       WHERE b.status = 'pending'
@@ -44,7 +48,7 @@ async function getHrPeople(ids, orgId) {
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
   const [rows] = await pool.query(
-    `SELECT id, name, department_id, identity_id, work_group_id
+    `SELECT id, name
        FROM hr_info
       WHERE id IN (${placeholders}) AND org_id = ?`,
     [...ids, orgId]
@@ -64,7 +68,10 @@ async function getPendingHrProfiles(orgId) {
   return rows;
 }
 
-async function listBoundUsersInOrg(orgId) {
+async function listBoundUsersInOrg(orgId, actor) {
+  // 群发需要组织目录，个人通知只核对当前任职。两处沿用相同的有效账号和成员条件。
+  const filter = actor ? ' AND h.id = ? AND om.person_id = ? AND ma.id = ?' : '';
+  const params = actor ? [orgId, actor.id, actor.personId, actor.assignmentId] : [orgId];
   const [rows] = await pool.query(
     `SELECT h.id, h.name, om.person_id, ma.id AS assignment_id,
             ma.department_id, ma.identity_id, ma.work_group_id
@@ -73,9 +80,9 @@ async function listBoundUsersInOrg(orgId) {
        JOIN persons p ON p.id = om.person_id AND p.status = 'active'
        JOIN membership_assignments ma ON ma.membership_id = om.id AND ma.org_id = om.org_id AND ma.status = 'active'
        JOIN hr_info h ON h.id = om.legacy_hr_id AND h.org_id = om.org_id
-      WHERE om.org_id = ? AND om.status = 'active'
+      WHERE om.org_id = ? AND om.status = 'active'${filter}
       ORDER BY h.id, ma.id`,
-    [orgId]
+    params
   );
   return rows;
 }

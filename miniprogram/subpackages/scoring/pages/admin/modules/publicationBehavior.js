@@ -239,6 +239,7 @@ function emptyMeritSummaryState() {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!applyMeritSummaryFilters applyPubBatchFilter buildPubScorerCategoryList closeDesignationPicker confirmPublicationBatchNatures confirmPublicationNatures confirmPublicationObjectPicker confirmSharedDesignationPicker getGradeBandColor loadMeritListSummary loadPublicationActivityOptions loadPublicationData onClauseGradeBandInput onMeritSummaryFilterChange onPubBatchFilterChange onPubMeritClauseQuotaInput onPubMeritRuleFilterChange onPubViewRuleFilterChange reverseSelectBatch saveDesignations toggleBatchSelection togglePublicationRuleDetails toggleSelectAllBatch validatePublicationObjectClause')],
   data: { publicationTargetKind: 'person', publicationObjectCandidates: [], publicationObjectGroups: [], publicationObjectPickerFilters:null, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationCopy: localeCopy, publicationNatureCopy: natureCopy, publicationNatures: [], publicationLoadFailed: false, meritScopeOptions: meritScopeOptions('all_people') },
   methods: {
     async togglePublicationNature(e) {

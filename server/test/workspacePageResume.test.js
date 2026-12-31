@@ -23,7 +23,7 @@ function loadPage(relative, dependencies) {
       if (basename === 'dialogKeyboard') {
         return require('./helpers/dialogKeyboardFixture')(localRequire.resolve(name));
       }
-      if (name.includes('/locales/') || ['authorizationEntryView', 'messageFactsView'].includes(basename)) return localRequire(name);
+      if (name.includes('/locales/') || ['authorizationEntryView', 'messageFactsView', 'managementInsights', 'operationEvents'].includes(basename)) return localRequire(name);
       return {};
     }
   }, { filename });

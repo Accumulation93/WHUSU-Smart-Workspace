@@ -44,6 +44,11 @@ test('成绩目录和个人分块原子写入，首写竞争、同版本修复�
   const stored = candidates[writes.indexOf(true)];
   const first = directory(stored);
   await check(first);
+  // 分块键重复应在写入前终止，不向外抛出带内部标识的提示文本。
+  await assert.rejects(save(first, first, [stored[0], stored[0]]), {
+    name: 'TypeError', code: 'invalid_projection_part', message: ''
+  });
+  await check(first);
   assert.equal((await read()).length, stored.length);
   assert.deepEqual(await readParts(pool, 'outside', activityId), []);
   assert.equal(await saveParts('outside', activityId, revision, first.checksum, first.payload, true, null, stored), false);

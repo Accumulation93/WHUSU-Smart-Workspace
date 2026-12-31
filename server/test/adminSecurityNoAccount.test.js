@@ -127,6 +127,30 @@ async function run() {
   authorizationMode = 'enforced';
   assert.strictEqual((await invoke()).status, 'permission_denied', '旧模式读取不得在权限切换后继续返回旧响应');
 
+  let active = 0;
+  const read = async value => {
+    assert.strictEqual(++active, 1, '单个账号安全请求不应并行占用多条数据库连接');
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return value;
+  };
+  identityModel.getPolicy = () => read({ allow_passphrase: 1, allow_recovery_code: 0 });
+  identityModel.listSessions = accountId => {
+    assert.strictEqual(accountId, 'account-actor');
+    return read([{ id: 'session-actor' }]);
+  };
+  const own = await handlerFor('/auth/security')({
+    authSession: { id: 'session-actor' },
+    authAccount: { id: 'account-actor' },
+    authContext: { role: 'user' },
+    logger: { error() {} }
+  }, { status() { return this; }, json(body) { return body; } });
+  assert.strictEqual(own.status, 'success');
+  assert.deepStrictEqual(own.policy, { allowRecoveryCode: false, allowPassphrase: true });
+  assert.strictEqual(own.sessions.length, 1);
+  assert.strictEqual(own.sessions[0].current, true);
+  assert.strictEqual(active, 0);
+
   console.log('管理端无账号成员安全状态查询测试通过');
 }
 

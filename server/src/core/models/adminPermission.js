@@ -62,9 +62,10 @@ async function createAuditLog(connection, data) {
   await connection.query(
     `INSERT INTO admin_permission_audit_logs
       (id, org_id, operator_admin_id, target_admin_id, action, snapshot_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, NOW())`,
-    [data.id, data.orgId, data.operatorId, data.targetAdminId, data.action, JSON.stringify(data.snapshot)]
+     VALUES (?, ?, ?, ?, ?, JSON_OBJECT(), NOW())`,
+    [data.id, data.orgId, data.operatorId, data.targetAdminId, data.action]
   );
+  require('../../utils/operationContext').recordChange({ entity: 'administrator', id: data.targetAdminId, action: data.action }, connection);
 }
 
 module.exports = { getOverrides, listTargets, getTarget, upsertOverrides, createAuditLog, isLegacyReadOnly };

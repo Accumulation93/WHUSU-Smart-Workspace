@@ -12,20 +12,13 @@ const { superAssignmentId } = require('../services/authorizationIdentityModel');
 const READ_CAPABILITIES = ['hr.people.read', 'hr.profileReview.read'];
 const WRITE_CAPABILITIES = ['hr.people.update', 'hr.profileReview.approve'];
 
-// 每个候选行是一条真实岗位；范围条件不能跨岗位拼接，返回前再按人合并。
-async function directoryForSession(connection, session, organizationId, options = {}, admin = false) {
-  if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
-  const capabilities = options.capabilities || READ_CAPABILITIES;
-  if (capabilities.some(key => !READ_CAPABILITIES.concat(WRITE_CAPABILITIES, ['hr.people.export', 'hr.people.delete']).includes(key))) throw authorizationError('authorization_forbidden');
-  const resourceType = capability => capability.slice(0, capability.lastIndexOf('.'));
-  const scopes = capabilities.map(capability => session.queryScope({ resourceType: resourceType(capability),
-    organization: 'c.org_id', id: 'c.id', ownerPersonId: 'c.person_id', assignmentValid: 'c.assignment_valid',
-    assignmentConfigured: 'c.assignment_configured',
-    dimensions: { natureId: 'c.assignment_kind', departmentId: 'c.assignment_department_id',
-      identityCategoryId: 'c.assignment_identity_id', workGroupId: 'c.assignment_work_group_id' } }, capability));
+// 统计与目录使用相同的任职行。统计只取授权和去重所需的键，不取姓名、学号和资料。
+async function directoryRows(connection, organizationId, options, scopes) {
+  const columns = options.peopleOverview ? 'h.id, h.org_id, m.person_id, m.status AS membership_status'
+    : `h.*, m.id AS membership_id, m.person_id, m.status AS membership_status,
+       m.created_at AS joined_at, CASE WHEN m.status='left' THEN m.updated_at ELSE NULL END AS left_at`;
   const [rows] = await connection.query(`WITH c AS (
-    SELECT h.*, m.id AS membership_id, m.person_id, m.status AS membership_status,
-      m.created_at AS joined_at, CASE WHEN m.status='left' THEN m.updated_at ELSE NULL END AS left_at,
+    SELECT ${columns},
       a.id AS assignment_id, a.assignment_kind, a.department_id AS assignment_department_id,
       a.identity_id AS assignment_identity_id, a.work_group_id AS assignment_work_group_id,
       d.name AS assignment_department_name, i.name AS assignment_identity_name,
@@ -45,9 +38,25 @@ async function directoryForSession(connection, session, organizationId, options 
       AND n.org_id=a.org_id COLLATE utf8mb4_unicode_ci
     WHERE h.org_id=? AND m.status IN ('active','left')
       ${options.hrId ? 'AND h.id=?' : ''} ${options.personId ? 'AND m.person_id=?' : ''}
-  ) SELECT c.* FROM c WHERE (${scopes.map(scope => '(' + scope.sql + ')').join(' OR ')}) ORDER BY c.name,c.id,c.assignment_id`,
+  ) SELECT c.* FROM c WHERE (${scopes.map(scope => '(' + scope.sql + ')').join(' OR ')})
+    ${options.peopleOverview ? '' : 'ORDER BY c.name,c.id,c.assignment_id'}`,
   [organizationId, ...(options.hrId ? [options.hrId] : []), ...(options.personId ? [options.personId] : []),
     ...scopes.flatMap(scope => scope.params)]);
+  return rows;
+}
+
+// 每个候选行是一条真实岗位；范围条件不能跨岗位拼接，返回前再按人合并。
+async function directoryForSession(connection, session, organizationId, options = {}, admin = false) {
+  if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
+  const capabilities = options.capabilities || READ_CAPABILITIES;
+  if (capabilities.some(key => !READ_CAPABILITIES.concat(WRITE_CAPABILITIES, ['hr.people.export', 'hr.people.delete']).includes(key))) throw authorizationError('authorization_forbidden');
+  const resourceType = capability => capability.slice(0, capability.lastIndexOf('.'));
+  const scopes = capabilities.map(capability => session.queryScope({ resourceType: resourceType(capability),
+    organization: 'c.org_id', id: 'c.id', ownerPersonId: 'c.person_id', assignmentValid: 'c.assignment_valid',
+    assignmentConfigured: 'c.assignment_configured',
+    dimensions: { natureId: 'c.assignment_kind', departmentId: 'c.assignment_department_id',
+      identityCategoryId: 'c.assignment_identity_id', workGroupId: 'c.assignment_work_group_id' } }, capability));
+  const rows = await directoryRows(connection, organizationId, options, scopes);
     const members = new Map();
     for (const row of rows) {
       const assignment = row.assignment_id ? { id: row.assignment_id, organizationId,
@@ -60,6 +69,11 @@ async function directoryForSession(connection, session, organizationId, options 
           ownerPersonId: row.person_id, assignment }, requestedFields: options.requestedFields || [], businessAllowed: true }));
       const allowed = decisions.filter(decision => decision.allowed);
       if (!allowed.length) continue;
+      if (options.peopleOverview) {
+        addOverviewMember(members, row, allowed.some(item => item.fields.includes('membershipStatus')),
+          allowed.some(item => item.fields.includes('assignments')));
+        continue;
+      }
       let member = members.get(row.id);
       if (!member) {
         member = { row, fields: new Set(), writableFields: new Set(), reviewFields: new Set(), reviewGrants: [], assignments: [],
@@ -68,6 +82,8 @@ async function directoryForSession(connection, session, organizationId, options 
       }
       for (const decision of allowed) decision.fields.forEach(field => member.fields.add(field));
       for (const [capability, destination] of [['hr.people.update', member.writableFields], ['hr.profileReview.approve', member.reviewFields]]) {
+        // 资料保存只接受在职成员。任职状态本身可以不向调用方展示。
+        if (capability === 'hr.people.update' && row.membership_status !== 'active') continue;
         const action = session.check({ capability, resource: { id: row.id, type: resourceType(capability),
           organizationId, ownerPersonId: row.person_id, assignment }, businessAllowed: true });
         if (action.allowed) action.fields.forEach(field => destination.add(field));
@@ -92,6 +108,10 @@ async function directory(reference, options = {}) {
     if (options.capabilities?.includes('hr.people.export') && !session.hasExplicitEntry('hr.people.export')) {
       throw authorizationError('authorization_forbidden');
     }
+    if (options.peopleOverview) {
+      if (!READ_CAPABILITIES.some(capability => session.hasExplicitEntry(capability))) throw authorizationError('authorization_forbidden');
+      return directoryForSession(connection, session, reference.organizationId, options);
+    }
     const [[currentSession]] = await connection.query('SELECT role FROM auth_sessions WHERE id=? AND account_id=? AND context_id=? AND organization_id=?',
       [reference.sessionId, reference.accountId, reference.contextId, reference.organizationId]);
     return directoryForSession(connection, session, reference.organizationId, options, currentSession?.role === 'admin');
@@ -99,7 +119,7 @@ async function directory(reference, options = {}) {
   return options.connection ? run(options.connection) : pool.withTransaction(run);
 }
 
-function basics(member) {
+function visibleMemberFields(member) {
   const { row, fields, assignments } = member;
   const result = { id: row.id };
   if (fields.has('name')) result.name = row.name || '';
@@ -107,7 +127,14 @@ function basics(member) {
   if (fields.has('studentId')) result.studentId = row.student_id || '';
   if (fields.has('membershipStatus')) Object.assign(result, { membershipStatus: row.membership_status,
     joinedAt: row.joined_at, leftAt: row.left_at });
-  if (fields.has('assignments')) Object.assign(result, { assignments, assignmentCount: assignments.length,
+  if (fields.has('assignments')) result.assignments = assignments;
+  return result;
+}
+
+function basics(member) {
+  const result = visibleMemberFields(member);
+  const { assignments } = result;
+  if (assignments) Object.assign(result, { assignmentCount: assignments.length,
     assignmentNatures: [...new Set(assignments.map(item => item.assignmentNature).filter(Boolean))],
     departments: [...new Set(assignments.map(item => item.department).filter(Boolean))],
     identities: [...new Set(assignments.map(item => item.identityCategoryName).filter(Boolean))],
@@ -136,6 +163,51 @@ async function readDirectory(reference, options, build) {
     if (await directoryUnchanged(reference, access.revision, exporting)) return result;
   }
   throw authorizationError('authorization_conflict');
+}
+
+// 仅在本次请求中按自然人合并。每条任职单独裁剪后再去重，不能把不同任职的可见范围相互补齐。
+function addOverviewMember(members, row, showStatus, showAssignments) {
+  if (!row.person_id) throw authorizationError('authorization_conflict');
+  let member = members.get(row.person_id);
+  if (!member) {
+    member = { membershipStatus: '', assignments: new Map() };
+    members.set(row.person_id, member);
+  }
+  if (showStatus) member.membershipStatus = row.membership_status;
+  if (!showAssignments || !row.assignment_id) return;
+  const assignment = {
+    department: row.assignment_department_name || '',
+    identity: row.assignment_identity_name || '',
+    workGroup: row.assignment_work_group_name || ''
+  };
+  if (assignment.department || assignment.identity || assignment.workGroup) {
+    member.assignments.set(JSON.stringify(assignment), assignment);
+  }
+}
+
+function overviewGroups({ members }) {
+  const groups = new Map();
+  for (const { membershipStatus, assignments } of members.values()) {
+    const keys = [...assignments.keys()].sort();
+    const key = JSON.stringify([membershipStatus, keys]);
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { count: 1, membershipStatus, assignments: keys.map(item => assignments.get(item)) });
+  }
+  return [...groups.keys()].sort().map(key => groups.get(key));
+}
+
+async function organizationPeopleOverview(reference, organizationId) {
+  const options = { peopleOverview: true };
+  if (reference) {
+    if (reference.organizationId !== organizationId) throw authorizationError('authorization_forbidden');
+    return readDirectory(reference, options, overviewGroups);
+  }
+  // 旧管理员已通过成员目录读权限检查，范围仅限当前组织。
+  const rows = await directoryRows(pool, organizationId, options, [{ sql: 'c.org_id=?', params: [organizationId] }]);
+  const members = new Map();
+  for (const row of rows) addOverviewMember(members, row, true, true);
+  return overviewGroups({ members });
 }
 
 async function prepareWrite(connection, reference, organizationId) {
@@ -637,9 +709,14 @@ async function exportTable(reference, payload) {
 async function buildExport(reference, payload, access) {
   const copy = require('../../locales/zh-CN/hrImport');
   const members = [...access.members.values()].filter(member => member.row.membership_status === 'active');
-  const template = await require('./hrProfileTemplate').getActiveSnapshot();
-  const fields = payload.includeProfile && template ? await require('./hrProfileField').getByTemplateId(template.id) : [];
-  const visible = new Map(members.map(member => [member.row.id, new Set(visibleProfileFields(member, fields).map(field => field.id))]));
+  const template = payload.includeProfile && members.length ? await require('./hrProfileTemplate').getActiveSnapshot() : null;
+  const fields = template ? await require('./hrProfileField').getByTemplateId(template.id) : [];
+  const visible = new Map();
+  if (fields.length) {
+    for (const member of members) {
+      visible.set(member.row.id, new Set(visibleProfileFields(member, fields).map(field => field.id)));
+    }
+  }
   const exportedFields = fields.filter(field => members.some(member => visible.get(member.row.id).has(field.id)));
   const basic = [['name', 'name'], ['studentId', 'studentId'], ['nature', 'assignments'], ['department', 'assignments'], ['identity', 'assignments'], ['workGroup', 'assignments']]
     .filter(([, permission]) => members.some(member => member.fields.has(permission)));
@@ -656,13 +733,16 @@ async function buildExport(reference, payload, access) {
     }
   }
   for (const member of members) {
-    const person = basics(member);
-    const valueMap = valueMaps.get(member.row.id) || new Map();
+    // 导出逐项列出任职，不需要目录的分类汇总。兼任人员的补充资料只组装一次。
+    const person = visibleMemberFields(member);
+    const valueMap = valueMaps.get(person.id);
+    const fieldIds = visible.get(person.id);
+    const profile = exportedFields.map(({ id }) => fieldIds.has(id) ? valueMap?.get(id) || '' : '');
     const assignments = person.assignments?.length ? person.assignments : [null];
     for (const assignment of assignments) {
       const cells = { name: person.name, studentId: person.studentId, nature: assignment?.assignmentNatureLabel,
         department: assignment?.department, identity: assignment?.identityCategoryName, workGroup: assignment?.workGroup };
-      data.push(basic.map(([key]) => cells[key] || '').concat(exportedFields.map(field => visible.get(member.row.id).has(field.id) ? valueMap.get(field.id) || '' : '')));
+      data.push(basic.map(([key]) => cells[key] || '').concat(profile));
     }
   }
   const headers = basic.map(([key]) => copy[key]).concat(exportedFields.map(field => field.label));
@@ -678,10 +758,15 @@ function visibleProfileFields(member, fields) {
     && (member.admin || !/(学号|学生号|student.?id|password|口令|密码|恢复码|认证码|openid|身份证)/i.test(field.label)));
 }
 
-function profileRow(row, member, fields, emptySummary) {
+function profileRow(row, member, fields, emptySummary, directoryFieldIds) {
   const result = basics(member);
   const visible = visibleProfileFields(member, fields);
-  const keys = new Set(visible.map(field => field.id));
+  const keys = new Set();
+  for (const field of visible) {
+    keys.add(field.id);
+    // 目录只收集表头所需的编号。个人资料始终用本人的可见字段裁剪。
+    directoryFieldIds?.add(field.id);
+  }
   const project = source => Object.fromEntries(Object.entries(source || {}).filter(([key]) => keys.has(key)));
   result.currentValues = project(row.currentValues);
   result.pendingValues = project(row.pendingValues);
@@ -709,4 +794,4 @@ function profileRow(row, member, fields, emptySummary) {
   return result;
 }
 
-module.exports = { directory, basics, readDirectory, prepareWrite, createMember, deletionActor, globalDeletionActor, reviewTodos, profileSnapshotUnchanged, importAccess, templateAccess, governanceDirectory, personIdentities, exportTable, visibleProfileFields, profileRow };
+module.exports = { directory, basics, readDirectory, organizationPeopleOverview, prepareWrite, createMember, deletionActor, globalDeletionActor, reviewTodos, profileSnapshotUnchanged, importAccess, templateAccess, governanceDirectory, personIdentities, exportTable, visibleProfileFields, profileRow };

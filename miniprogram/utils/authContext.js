@@ -205,12 +205,11 @@ function getContexts() {
   return Array.isArray(list) ? list : [];
 }
 
-function saveCatalog(result) {
+function saveCatalog(result, hydrated, catalogSnapshot) {
   const source = result || {};
-  const contextValues = Array.isArray(source.contexts)
-    ? source.contexts
-    : (Array.isArray(source.workContexts) ? source.workContexts : getContexts());
-  const contexts = saveContexts(contextValues);
+  // 比对完成前不能原地改写共享会话里的目录。完整恢复的空目录同样以新会话为准。
+  const contexts = hydrated ? hydrated.contexts : (Array.isArray(source.contexts)
+    ? source.contexts : (Array.isArray(source.workContexts) ? source.workContexts : getContexts()));
   const organizations = Array.isArray(source.organizations) && source.organizations.length
     ? source.organizations
     : organizationsFromContexts(contexts);
@@ -220,8 +219,8 @@ function saveCatalog(result) {
     : (legacyIdentities.length ? legacyIdentities : contexts);
   const workContexts = normalizeWorkContexts(workContextValues, contexts);
   const needsContextSelection = source.identityModel === 'unified' && source.needsContextSelection === true;
-  const selection = needsContextSelection ? { organizationId: '', contextId: '' } : normalizeSelection(source.selection, source.context);
-  const runtime = getAuthenticatedState();
+  const selection = needsContextSelection ? { organizationId: '', contextId: '' } : normalizeSelection(source.selection, source.context, contexts);
+  const runtime = hydrated || getAuthenticatedState();
   if (runtime) {
     runtimeAuthenticatedState = Object.assign({}, runtime, {
       contexts,
@@ -232,7 +231,7 @@ function saveCatalog(result) {
       profile: needsContextSelection ? null : runtime.profile
     });
     if (typeof orgSession.updateAuthenticatedState === 'function') {
-      orgSession.updateAuthenticatedState(compactAuthenticatedState(runtimeAuthenticatedState));
+      orgSession.updateAuthenticatedState(compactAuthenticatedState(runtimeAuthenticatedState), catalogSnapshot);
     }
   }
   const userOrganizations = organizations.filter(function(item) {
@@ -551,6 +550,7 @@ async function refreshCatalog() {
     staleError.status = 'stale_context';
     throw staleError;
   }
+  let hydrated;
   if (result.context && result.user && expectedSnapshot.token) {
     // 分包可能各自持有一份模块内存。切换完成后，旧分包的延迟写入可能留下
     // “外层 contextId 已更新、内层 profile 仍属于上一角色”的紧凑快照。
@@ -560,17 +560,13 @@ async function refreshCatalog() {
     const previousResult = previous.result && typeof previous.result === 'object'
       ? previous.result
       : {};
-    const hydrated = buildAuthenticatedState(Object.assign({}, previousResult, result, {
+    hydrated = buildAuthenticatedState(Object.assign({}, previousResult, result, {
       token: expectedSnapshot.token,
       account: previousResult.account || {},
       availableOrgs: result.organizations || previous.availableOrganizations || []
     }));
-    runtimeAuthenticatedState = hydrated;
-    if (typeof orgSession.updateAuthenticatedState === 'function') {
-      orgSession.updateAuthenticatedState(compactAuthenticatedState(hydrated));
-    }
   }
-  return saveCatalog(result);
+  return saveCatalog(result, hydrated, expectedSnapshot);
 }
 
 async function refreshContexts() {

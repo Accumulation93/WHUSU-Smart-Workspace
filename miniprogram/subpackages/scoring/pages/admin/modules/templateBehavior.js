@@ -12,6 +12,7 @@ const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../
 const orgSession = require('../../../../../utils/orgSession');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!_buildTemplateCsvMapping _flushQuestionInputs _parseTemplateCsvLine endQuestionDrag endTemplateConfigDrag loadTemplateList onQuestionContentFocus onQuestionDragCancel onQuestionDragMove onTemplateConfigDragCancel onTemplateConfigDragMove onTemplateFieldInput onTemplateQuestionBlur onTemplateQuestionInput resetTemplateForm')],
   methods: {
     async loadTemplateList() {
       const request = orgSession.beginRequest(this, 'templateList');
@@ -24,6 +25,7 @@ module.exports = Behavior({
           templateList: result.list,
           ...(!this.data.authorizationEnforced ? { ruleTemplateList: result.list } : {})
         });
+        return true;
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
         appToast.showToast({

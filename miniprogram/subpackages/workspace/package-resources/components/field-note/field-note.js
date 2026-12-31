@@ -3,6 +3,7 @@
 const labels=require('../../../../../locales/zh-CN/contactDirectory');
 
 Component({
+behaviors:[require('../../../../../utils/operationEvents').use('toggle')],
 options:{styleIsolation:'apply-shared'},
 properties:{
 text:{

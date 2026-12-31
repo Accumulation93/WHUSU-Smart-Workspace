@@ -1,0 +1,16 @@
+/home/ubuntu/.pm2/logs/whusu-smart-workspace-api-out.log /home/ubuntu/.pm2/logs/whusu-smart-workspace-api-error.log /home/ubuntu/.pm2/logs/whusu-smart-workspace-notification-worker-out.log /home/ubuntu/.pm2/logs/whusu-smart-workspace-notification-worker-error.log /home/ubuntu/.pm2/logs/whusu-smart-workspace-backup-out.log /home/ubuntu/.pm2/logs/whusu-smart-workspace-backup-error.log {
+    su ubuntu ubuntu
+    daily
+    rotate 14
+    ifempty
+    missingok
+    compress
+    delaycompress
+    create 0640 ubuntu ubuntu
+    sharedscripts
+    postrotate
+        if [ -S /home/ubuntu/.pm2/rpc.sock ]; then
+            /usr/sbin/runuser -u ubuntu -- /usr/bin/env HOME=/home/ubuntu PM2_HOME=/home/ubuntu/.pm2 /usr/local/bin/pm2 reloadLogs >/dev/null
+        fi
+    endscript
+}

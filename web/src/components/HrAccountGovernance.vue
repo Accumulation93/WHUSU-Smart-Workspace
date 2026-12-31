@@ -1,6 +1,6 @@
 <template>
   <section class="stack">
-    <span class="chip">{{ ({verified:ui.copy_8e4abe3d58,frozen:ui.copy_ddaba44b59,recovery_required:ui.copy_16399ef078,pending_verification:ui.accountPendingVerification})[row.auth?.status] || ui.accountStateUnknown }}</span>
+    <span class="chip">{{ accountState(row) }}</span>
     <AppLoading v-if="loading || busy" /><p v-if="notice" role="alert">{{ notice }}</p>
     <div class="card-actions" v-if="loadFailed"><span role="alert">{{ ui.copy_e58fa637eb }}</span><button class="btn btn-secondary" :disabled="busy" @click="load">{{ authorization.retry }}</button></div>
     <div v-if="row.canVerifyIdentity && verify" class="card-actions"><button class="btn btn-secondary" :disabled="busy" @click="verification(false)">{{ admin.copy_6b7249dab1 }}</button><button v-if="row.auth?.hasActiveClaimCode || row.auth?.hasActiveInvite" class="btn btn-secondary" :disabled="busy" @click="verification(true)">{{ admin.copy_265032194a }}</button></div>
@@ -22,6 +22,7 @@
 <script setup>
 import { computed,ref,watch,onBeforeUnmount } from 'vue';
 import { useAdminCapability } from '@/runtime/adminCapabilities.js';
+import { accountState } from '@/runtime/hrAccountState.js';
 import { callApi,requireSuccess,errorText } from '@/runtime/api.js';
 import { confirmAction } from '@/runtime/notify.js';
 import { session } from '@/runtime/session.js';

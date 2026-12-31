@@ -1,60 +1,29 @@
-<view class="unknown-summary-card" wx:if="{{viewModel.rows.length || viewModel.activityPolicies.length}}">
-  <view class="summary-head">
-    <view class="summary-title">{{scoringExtension.unknownRatio.results.title}}</view>
-    <view class="summary-alert" wx:if="{{viewModel.hasWarning}}">{{scoringExtension.unknownRatio.results.violationLabel}} {{viewModel.violationCount}}</view>
+<view class="unknown-details" aria-label="{{labels.title}}">
+  <view class="unknown-limits unknown-wide" wx:if="{{limits.length}}">
+    <view class="ui-static-badge ui-static-badge--wrap" wx:for="{{limits}}" wx:key="*this">{{item}}</view>
   </view>
-
-  <view class="summary-metrics">
-    <view class="summary-metric">
-      <view class="metric-value">{{viewModel.totalUnknownCount}}</view>
-      <view class="metric-label">{{scoringExtension.unknownRatio.results.unknownCount}}</view>
+  <block wx:for="{{rows}}" wx:key="key">
+    <view class="unknown-wide unknown-heading unknown-head" wx:if="{{item.position === 1}}">
+      <text>{{templatesLabel}} <text class="unknown-value">{{count}}</text></text>
+      <button wx:if="{{count > preview}}" class="secondary-btn ui-motion-button ui-action-compact" aria-expanded="{{expanded}}" catchtap="toggleTemplates" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? collapse : expand}}</button>
     </view>
-    <view class="summary-metric">
-      <view class="metric-value">{{viewModel.totalEligibleCount}}</view>
-      <view class="metric-label">{{scoringExtension.unknownRatio.results.eligibleCount}}</view>
+    <view class="unknown-row {{item.activity ? 'unknown-wide' : ''}}" wx:if="{{item.activity || expanded || item.position <= preview}}">
+      <view class="unknown-head">
+        <view class="unknown-name">{{item.name || unnamedTemplate}}</view>
+        <text class="unknown-value">{{item.value}}</text>
+      </view>
+      <view wx:if="{{item.unknownEligibleCount}}" class="unknown-track" aria-hidden="true">
+        <view class="unknown-fill {{index < 6 && item.progressPercent ? 'ui-metric-rise' : ''}}" style="width: {{item.progressPercent}}%"></view>
+      </view>
+      <view class="unknown-counts">
+        <text>{{labels.unknownCount}} {{item.unknownCount}}</text>
+        <text>{{labels.eligibleCount}} {{item.unknownEligibleCount}}</text>
+      </view>
+      <view class="unknown-limits" wx:if="{{item.limits.length}}">
+        <view class="ui-static-badge ui-static-badge--wrap" wx:for="{{item.limits}}" wx:for-item="limit" wx:for-index="limitIndex" wx:key="*this">{{limit}}</view>
+      </view>
+      <view class="unknown-sample {{item.sampleWarning ? 'unknown-sample-warning' : ''}}" wx:if="{{item.sample}}">{{labels.scorerViolationLabel}} {{item.sample}}</view>
+      <view class="unknown-note" wx:if="{{item.activity}}">{{activityNote}}</view>
     </view>
-    <view class="summary-metric summary-metric-accent">
-      <view class="metric-value">{{viewModel.totalPercent}}%</view>
-      <view class="metric-label">{{scoringExtension.unknownRatio.results.percent}}</view>
-    </view>
-  </view>
-
-  <view class="template-ranking" wx:if="{{viewModel.activityPolicies.length}}">
-    <view class="template-row" wx:for="{{viewModel.activityPolicies}}" wx:key="policyId">
-      <view class="template-row-head">
-        <view class="template-name">{{item.label}}</view>
-        <view class="template-percent template-percent-{{item.progressTone}}">{{item.unknownPercent}}%</view>
-      </view>
-      <view class="ratio-track">
-        <view class="ratio-fill ratio-fill-{{item.progressTone}}" style="width: {{item.progressPercent}}%"></view>
-      </view>
-      <view class="template-row-foot">
-        <view class="template-count">
-          <text>{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}}</text>
-          <text>{{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}}</text>
-        </view>
-        <view class="ui-static-badge ui-static-badge--wrap">{{item.limitText}}</view>
-      </view>
-      <view class="activity-scorer-note" wx:if="{{item.scorerCount}}">{{scoringExtension.unknownRatio.results.scorerViolationLabel}} {{item.violatingScorerCount}} / {{item.scorerCount}}</view>
-    </view>
-  </view>
-
-  <view class="template-ranking">
-    <view class="template-row" wx:for="{{viewModel.rows}}" wx:key="templateId">
-      <view class="template-row-head">
-        <view class="template-name">{{item.templateName}}</view>
-        <view class="template-percent template-percent-{{item.progressTone}}">{{item.unknownPercent}}%</view>
-      </view>
-      <view class="ratio-track">
-        <view class="ratio-fill ratio-fill-{{item.progressTone}}" style="width: {{item.progressPercent}}%"></view>
-      </view>
-      <view class="template-row-foot">
-        <view class="template-count">
-          <text>{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}}</text>
-          <text>{{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}}</text>
-        </view>
-        <view class="ui-static-badge ui-static-badge--wrap" wx:if="{{item.limitText}}">{{item.limitText}}</view>
-      </view>
-    </view>
-  </view>
+  </block>
 </view>

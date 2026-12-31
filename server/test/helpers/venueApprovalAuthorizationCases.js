@@ -82,6 +82,19 @@ module.exports = async function venueApprovalAuthorizationCases(db) {
     subjects: [{ kind: 'assignments', ids: ['dir-assignment'] }], capabilities: ['venue.bookings.approve'],
     scopes: [{ kind: 'records', ids: ['permission-approve', 'permission-reject'] }], fields: null };
   try {
+    // 打开待审列表不清理其他接收人或已读的旧通知。办结后只清理该项的旧待办。
+    const previous = [
+      ['legacy-approve-other', 'other-hr', 'permission-approve', 0],
+      ['legacy-approve-read', 'dir-hr', 'permission-approve', 1],
+      ['legacy-reject-other', 'other-hr', 'permission-reject', 0]
+    ];
+    await db.query(`INSERT INTO notifications
+      (id, recipient_id, target_id, is_read, org_id, target_type, type, title)
+      VALUES ?`, [previous.map(row => [...row, 'dir-auth', 'booking', 'pending_approval', row[0]])]);
+    const readLegacy = async () => (await db.query(
+      'SELECT id, recipient_id, target_id, is_read FROM notifications WHERE id IN (?) ORDER BY id',
+      [previous.map(row => row[0])]
+    ))[0].map(row => [row.id, row.recipient_id, row.target_id, row.is_read]);
     let pending = await call('listPendingVenueApprovals');
     assert.equal(pending.status, 'success', JSON.stringify(pending));
     assert.equal(pending.pending.filter(item => item.id.startsWith('permission-')).length, 2);
@@ -123,10 +136,13 @@ module.exports = async function venueApprovalAuthorizationCases(db) {
     await db.query("DELETE FROM authorization_rules WHERE id='venue-admin-allow'");
     activeContext = context;
     await db.query("UPDATE venue_bookings SET approval_flow_snapshot_json=? WHERE id='permission-approve'", [JSON.stringify(definition)]);
+    assert.deepEqual(await readLegacy(), previous);
     const approved = await call('approveVenueBookingStep', { id: 'permission-approve', flowId: 'permission-flow', comment: '同意使用' });
     assert.equal(approved.status, 'success', JSON.stringify(approved));
+    assert.deepEqual(await readLegacy(), [previous[2]]);
     const rejected = await call('rejectVenueBookingStep', { id: 'permission-reject', flowId: 'permission-flow', comment: '时间需调整' });
     assert.equal(rejected.status, 'success', JSON.stringify(rejected));
+    assert.deepEqual(await readLegacy(), []);
     const [saved] = await db.query("SELECT id,status,approval_snapshots_json,approval_flow_state_json FROM venue_bookings WHERE id IN ('permission-approve','permission-reject') ORDER BY id");
     assert.deepEqual(saved.map(item => item.status), ['approved', 'rejected']);
     const snapshots = typeof saved[0].approval_snapshots_json === 'string' ? JSON.parse(saved[0].approval_snapshots_json) : saved[0].approval_snapshots_json;
@@ -267,9 +283,16 @@ module.exports = async function venueApprovalAuthorizationCases(db) {
     assert.equal(old.approvalCurrentStep, 0);
     reviewer = first;
     const initial = (await call('listPendingVenueApprovals')).pending.find(item => item.id === old.id);
-    const accepted = await send(initial, 'approve', '初审通过');
-    assert.equal(accepted.status, 'success', JSON.stringify(accepted));
-    assert.equal(accepted.processedStepCount, 1);
+    const notificationModel = require('../../src/modules/audit/models/notification');
+    const cleanup = require('node:test').mock.method(notificationModel, 'deleteByTarget');
+    try {
+      const accepted = await send(initial, 'approve', '初审通过');
+      assert.equal(accepted.status, 'success', JSON.stringify(accepted));
+      assert.equal(accepted.processedStepCount, 1);
+      assert.deepEqual(cleanup.mock.calls.map(call => call.arguments), [['booking', old.id]]);
+    } finally {
+      cleanup.mock.restore();
+    }
     const beforeStale = await read();
     assert.equal(beforeStale.status, 'pending');
     assert.equal(beforeStale.approval_current_step, 1);

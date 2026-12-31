@@ -18,7 +18,19 @@ test('个人评分明细和授权检查用同一组索引，兼容三类编号�
     answers: form.templateBundle.questions.map((_, i) => ({ questionIndex: i + 1, score: 8 }))
   });
   const lookup = (id = targetId) => orgStorage.run(org, () => records.getByTarget(activityId, id));
-  assert.equal((await lookup())[0].id, saved.recordId);
+  const answers = require('../src/modules/scoring/models/scoreAnswer');
+  const detailFields = ['calculation_context_snapshot', 'id', 'submitted_at', 'template_config_signature'];
+  const [targetRecord] = await lookup();
+  assert.equal(targetRecord.id, saved.recordId);
+  assert.deepEqual(Object.keys(targetRecord).sort(), detailFields);
+  const record = await orgStorage.run(org, () => records.getById(saved.recordId));
+  assert.deepEqual(record, { ...targetRecord, activity_id: activityId });
+  const stored = await orgStorage.run(org, () => answers.getByRecordId(saved.recordId));
+  assert.deepEqual(Object.keys(stored[0]).sort(), ['is_unknown', 'question_index', 'record_id', 'score']);
+  assert.deepEqual(stored.map(row => [row.record_id, row.question_index, Number(row.score), row.is_unknown]),
+    form.templateBundle.questions.map((_, i) => [saved.recordId, i + 1, 8, 0]));
+  assert.equal(await orgStorage.run('other-org', () => records.getById(saved.recordId)), null);
+  assert.deepEqual(await orgStorage.run('other-org', () => answers.getByRecordId(saved.recordId)), []);
 
   await pool.query("INSERT INTO score_activities(id, name, org_id) VALUES ('other', 'other', ?)", [org]);
   const insert = rows => pool.query(`INSERT INTO score_records

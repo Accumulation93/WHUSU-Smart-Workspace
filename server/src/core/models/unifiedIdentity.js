@@ -4,6 +4,8 @@ const securityCopy = require('../../locales/zh-CN/core/security');
 const pool = require('../../config/db');
 const crypto = require('crypto');
 const { memo } = require('../../utils/requestWork');
+const { recordChange, currentAudit, safeId } = require('../../utils/operationContext');
+const { MAX_IMPORTANT_DAYS } = require('../../utils/logRetention');
 const { usableLoginCredentialSql } = require('./accountLoginState');
 const { generateId, safeString } = require('../../utils/helpers');
 const assignmentNature = require('./assignmentNature');
@@ -793,6 +795,17 @@ async function refreshLegacyHrCompatibilitySnapshot(connection, membership) {
   );
 }
 
+function assignmentChangeState(row) {
+  if (!row) return { exists: false };
+  return {
+    status: row.status,
+    type: ['staff', 'liaison', 'other'].includes(row.assignment_kind) ? row.assignment_kind : 'custom',
+    departmentId: row.department_id || null,
+    identityId: row.identity_id || null,
+    workGroupId: row.work_group_id || null
+  };
+}
+
 async function saveMembershipAssignment(data, actor, authorize) {
   const organizationId = safeString(data.organizationId);
   const legacyHrId = safeString(data.legacyHrId);
@@ -897,6 +910,12 @@ async function saveMembershipAssignment(data, actor, authorize) {
       contextId: actor && actor.contextId,
       detail: { assignmentId: nextId, assignmentKind }
     });
+    recordChange({
+      entity: 'membership_assignment', id: nextId, action: existing ? 'update' : 'create',
+      before: assignmentChangeState(existing),
+      after: assignmentChangeState({ status: 'active', assignment_kind: assignmentKind,
+        department_id: departmentId, identity_id: identityId, work_group_id: workGroupId })
+    }, connection);
     return { id: nextId };
   });
 }
@@ -939,6 +958,9 @@ async function revokeMembershipAssignment(data, actor, authorize) {
       contextId: actor && actor.contextId,
       detail: { assignmentId }
     });
+    const before = assignmentChangeState(assignment);
+    recordChange({ entity: 'membership_assignment', id: assignmentId, action: 'revoke',
+      before, after: { ...before, status: 'revoked' } }, connection);
     return { revoked: true };
   });
 }
@@ -954,7 +976,7 @@ async function removeLegacyHrRecord(connection, legacyHrId, organizationId, acto
   const membership = rows[0];
   if (!membership) return { removed: false };
   const departureBatchId = generateId();
-  await connection.query(
+  const [revoked] = await connection.query(
     `UPDATE membership_assignments
         SET status = 'revoked', revoked_by_departure_id = ?, updated_at = NOW()
       WHERE membership_id = ? AND org_id = ? AND status = 'active'`,
@@ -994,6 +1016,8 @@ async function removeLegacyHrRecord(connection, legacyHrId, organizationId, acto
       departureBatchId
     }
   });
+  recordChange({ entity: 'membership', id: membership.id, action: 'leave',
+    before: { status: 'active', count: revoked.affectedRows }, after: { status: 'left', count: 0 } }, connection);
   return { removed: true, left: true, personId: membership.person_id, membershipId: membership.id };
 }
 
@@ -1050,6 +1074,8 @@ async function reactivateMembership(data, actor, authorize) {
       contextId: actor && actor.contextId,
       detail: { membershipId: membership.id }
     });
+    recordChange({ entity: 'membership', id: membership.id, action: 'reactivate',
+      before: { status: membership.status }, after: { status: 'active' } }, connection);
     return { reactivated: true, membershipId: membership.id };
   });
 }
@@ -1082,7 +1108,7 @@ async function syncLegacyAdminGrant(connection, legacyAdminId) {
   }
   const personId = personRows[0].id;
   const [grantRows] = await connection.query(
-    'SELECT id, person_id FROM admin_grants WHERE legacy_admin_id = ? LIMIT 1 FOR UPDATE',
+    'SELECT id, person_id, status, admin_level FROM admin_grants WHERE legacy_admin_id = ? LIMIT 1 FOR UPDATE',
     [admin.id]
   );
   if (grantRows[0] && grantRows[0].person_id !== personId) {
@@ -1116,6 +1142,13 @@ async function syncLegacyAdminGrant(connection, legacyAdminId) {
         WHERE id = ?`,
       [openid, admin.id]
     );
+  }
+  // 唯一键冲突时实际授权行可能沿用旧主键，按本次锁定的管理员行记录映射变化。
+  const grant = grantRows[0];
+  if (!grant || grant.status !== 'active' || grant.admin_level !== admin.admin_level) {
+    recordChange({ entity: 'administrator', id: admin.id, action: 'grant',
+      before: grant ? { assigned: grant.status === 'active', role: grant.admin_level } : { assigned: false },
+      after: { assigned: true, role: admin.admin_level } }, connection);
   }
   return { personId };
 }
@@ -1189,6 +1222,10 @@ async function revokeLegacyAdminGrant(connection, legacyAdminId) {
         WHERE account_id = ? AND context_type = 'admin' AND status = 'active'`,
       [grant.account_id]
     );
+  }
+  if (grant.status === 'active') {
+    recordChange({ entity: 'administrator', id: grant.legacy_admin_id, action: 'revoke',
+      before: { assigned: true, role: grant.admin_level }, after: { assigned: false, role: grant.admin_level } }, connection);
   }
   return { revoked: true };
 }
@@ -1829,6 +1866,12 @@ async function revokeVerificationCodes(claimIds, actor, metadata) {
   });
 }
 
+function recordAccountVerification(connection, id, action, previous) {
+  recordChange({ entity: 'account', id, action,
+    before: previous ? { status: previous.status, version: previous.token_version } : { exists: false },
+    after: { status: 'verified', version: previous ? Number(previous.token_version) + 1 : 1 } }, connection);
+}
+
 async function verifyClaim(bootstrapId, claimId, code, metadata) {
   const result = await pool.withTransaction(async (connection) => {
     const bootstrap = await getBootstrapSession(bootstrapId, true, connection);
@@ -1969,6 +2012,7 @@ async function verifyClaim(bootstrapId, claimId, code, metadata) {
         WHERE a.id = ?`,
       [accountId]
     );
+    recordAccountVerification(connection, accountId, 'claim', account);
     return freshRows[0];
   });
   if (result && result.authenticationFailure) {
@@ -2058,7 +2102,7 @@ async function configureRecoveryCredential(accountId, method, value, connection)
     throw new IdentityError('weak_passphrase', localeCopy.copy_a1708b8b9d, 400);
   }
   const credential = hashPassphrase(plaintext);
-  await executor.query(
+  const write = await executor.query(
     `INSERT INTO account_recovery_credentials
        (id, account_id, method, credential_hash, salt, status)
      VALUES (?, ?, ?, ?, ?, 'active')
@@ -2067,6 +2111,10 @@ async function configureRecoveryCredential(accountId, method, value, connection)
        used_at = NULL, updated_at = NOW()`,
     [generateId(), accountId, method, credential.hash, credential.salt]
   );
+  // 唯一键更新可能覆盖已撤销的旧记录，不能把存在旧记录推断为原来可以登录。
+  const affected = write?.[0]?.affectedRows;
+  if (affected) recordChange({ entity: 'account_credential', id: accountId, action: 'configure',
+    before: { exists: affected === 2 }, after: { exists: true, configured: true } }, executor);
   return method === 'recovery_code' ? { recoveryCode: plaintext } : { configured: true };
 }
 
@@ -2097,7 +2145,7 @@ async function startRecovery(bootstrapId, data, metadata) {
     if (rows[0].account_status === 'frozen') {
       return { recoveryRequestId: publicRequestId, accepted: true };
     }
-    await connection.query(
+    const [superseded] = await connection.query(
       `UPDATE account_recovery_requests
           SET status = 'superseded', updated_at = NOW()
         WHERE account_id = ? AND status = 'pending'`,
@@ -2118,6 +2166,9 @@ async function startRecovery(bootstrapId, data, metadata) {
       requestId: metadata && metadata.requestId,
       ip: metadata && metadata.ip
     });
+    // 恢复申请编号用于后续认证，日志只关联内部账号编号。
+    recordChange({ entity: 'account_recovery', id: rows[0].account_id, action: 'request',
+      before: { pendingCount: superseded.affectedRows }, after: { pendingCount: 1, status: 'pending' } }, connection);
     return { recoveryRequestId: publicRequestId, accepted: true };
   });
 }
@@ -2190,7 +2241,7 @@ async function completeRecoveryWithCredential(bootstrapId, recoveryRequestId, me
 
 async function transferWechatBinding(connection, data) {
   const [accountRowsForUpdate] = await connection.query(
-    `SELECT a.status, a.person_id, p.status AS person_status
+    `SELECT a.status, a.person_id, a.token_version, p.status AS person_status
        FROM accounts a
        JOIN persons p ON p.id = a.person_id
       WHERE a.id = ? AND a.person_id = ?
@@ -2324,6 +2375,11 @@ async function transferWechatBinding(connection, data) {
     [data.accountId]
   );
   const account = accountRows[0];
+  recordAccountVerification(connection, data.accountId, 'recover', accountRowsForUpdate[0]);
+  if (data.recoveryRequestId) {
+    recordChange({ entity: 'account_recovery', id: data.accountId, action: 'complete',
+      before: { status: 'pending' }, after: { status: 'completed' } }, connection);
+  }
   if (account && rotatedRecoveryCode) account.rotatedRecoveryCode = rotatedRecoveryCode;
   return account;
 }
@@ -2485,6 +2541,9 @@ async function setAccountFrozen(personId, frozen, actor, metadata) {
       requestId: metadata && metadata.requestId,
       ip: metadata && metadata.ip
     });
+    recordChange({ entity: 'account', id: account.id, action: frozen ? 'freeze' : 'unfreeze',
+      before: { status: account.status, version: account.token_version },
+      after: { status: nextStatus, version: Number(account.token_version) + 1 } }, connection);
     return { accountId: account.id, status: nextStatus };
   });
 }
@@ -2651,6 +2710,8 @@ async function ensureAccountForActiveMember(personId, orgId, connection) {
      VALUES (?, ?, 'verified', 1, NOW())`,
     [accountId, subject.person_id]
   );
+  recordChange({ entity: 'account', id: accountId, action: 'initialize',
+    before: { exists: false }, after: { status: 'verified', version: 1 } }, connection);
   return Object.assign({}, subject, {
     account_id: accountId,
     account_status: 'verified',
@@ -2676,6 +2737,10 @@ async function revokeRecoveryCredential(accountId, method, connection) {
       WHERE account_id = ? AND method = ? AND status = 'active'`,
     [safeString(accountId), safeString(method)]
   );
+  if (result.affectedRows > 0) {
+    recordChange({ entity: 'account_credential', id: accountId, action: 'revoke',
+      before: { configured: true }, after: { configured: false } }, executor);
+  }
   return Number(result.affectedRows || 0) > 0;
 }
 
@@ -2713,7 +2778,7 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
       throw new IdentityError('last_bound_super_admin', localeCopy.copy_23d656758f, 409);
     }
   }
-  await connection.query(
+  const [bindings] = await connection.query(
     `UPDATE account_wechat_bindings
         SET status = 'revoked', active_account_id = NULL,
             revoked_at = NOW(), updated_at = NOW()
@@ -2763,6 +2828,8 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
     contextId: actor && actor.contextId,
     detail: { reason: safeString(reason) || 'administrator_reset' }
   });
+  recordChange({ entity: 'account_binding', id: account.account_id, action: 'reset',
+    before: { configured: bindings.affectedRows > 0 }, after: { configured: false } }, connection);
   return {
     accountId: account.account_id,
     personId: account.person_id,
@@ -2771,8 +2838,25 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
   };
 }
 
+// 旧表与接口日志同时写入。只保留重放、迁移和借用经办关系需要的内部编号。
+function auditReferences(eventType, detail) {
+  if (!detail) return null;
+  const refs = {};
+  if (eventType === 'persons_merged') refs.sourcePersonId = safeId(detail.sourcePersonId);
+  if (eventType === 'membership_assignment_revoked') refs.assignmentId = safeId(detail.assignmentId);
+  if (['venue_booking_cancelled', 'venue_booking_ended', 'venue_booking_direct_approved'].includes(eventType)) {
+    refs.bookingId = safeId(detail.bookingId);
+    const assignmentId = safeId(detail.assignmentId || detail.actorSnapshot?.assignmentSnapshot?.assignmentId);
+    const adminGrantId = safeId(detail.adminGrantId || detail.actorSnapshot?.adminGrantId);
+    if (assignmentId) refs.assignmentId = assignmentId;
+    if (adminGrantId) refs.adminGrantId = adminGrantId;
+  }
+  return Object.keys(refs).length ? JSON.stringify(refs) : null;
+}
+
 async function appendAuditEvent(data) {
   const executor = data.connection || pool;
+  const targetPersonId = safeString(data.targetPersonId) || null;
   await executor.query(
     `INSERT INTO auth_audit_events
        (id, event_type, actor_person_id, target_person_id, account_id,
@@ -2782,14 +2866,14 @@ async function appendAuditEvent(data) {
       generateId(),
       safeString(data.eventType),
       safeString(data.actorPersonId) || null,
-      safeString(data.targetPersonId) || null,
-      safeString(data.accountId) || null,
+      targetPersonId,
+      targetPersonId ? null : safeString(data.accountId) || null,
       safeString(data.organizationId) || null,
-      safeString(data.contextId) || null,
-      safeString(data.requestId) || null,
-      data.ip ? hmac('ip:' + safeString(data.ip)) : null,
+      data.eventType === 'auth_context_activated' ? safeString(data.contextId) || null : null,
+      currentAudit()?.traceId || null,
+      null,
       safeString(data.outcome) || 'success',
-      data.detail ? JSON.stringify(data.detail) : null
+      auditReferences(data.eventType, data.detail)
     ]
   );
 }
@@ -2797,22 +2881,17 @@ async function appendAuditEvent(data) {
 async function listAuditEvents(organizationId, limit) {
   const count = Math.min(Math.max(Number(limit) || 50, 1), 100);
   const orgId = safeString(organizationId);
-  const params = [];
-  let scopeSql = '';
-  if (orgId) {
-    scopeSql = 'WHERE e.organization_id = ?';
-    params.push(orgId);
-  }
-  params.push(count);
+  if (!orgId) return [];
   const [rows] = await pool.query(
-    `SELECT e.*, actor.name AS actor_name, target.name AS target_name
+    `SELECT e.id, e.event_type, e.organization_id, e.outcome, e.created_at,
+            actor.name AS actor_name, target.name AS target_name
        FROM auth_audit_events e
        LEFT JOIN persons actor ON actor.id = e.actor_person_id
        LEFT JOIN persons target ON target.id = e.target_person_id
-       ${scopeSql}
+      WHERE e.organization_id = ? AND e.created_at >= UTC_TIMESTAMP() - INTERVAL ? DAY
       ORDER BY e.created_at DESC
       LIMIT ?`,
-    params
+    [orgId, MAX_IMPORTANT_DAYS, count]
   );
   return rows;
 }
@@ -2983,6 +3062,7 @@ async function redeemInitialInvite(bootstrapId, data, metadata) {
       accountId, organizationId: orgId, requestId: metadata && metadata.requestId, ip: metadata && metadata.ip });
     const [fresh] = await connection.query(`SELECT a.*, b.openid_hash, p.name, p.student_id FROM accounts a
       JOIN account_wechat_bindings b ON b.account_id = a.id AND b.status = 'active' JOIN persons p ON p.id = a.person_id WHERE a.id = ?`, [accountId]);
+    recordAccountVerification(connection, accountId, 'redeem', account);
     return fresh[0];
   });
   return result;
@@ -3156,6 +3236,8 @@ async function bindWechatAfterPassphraseLogin(accountId, openid, metadata) {
       requestId: metadata && metadata.requestId,
       ip: metadata && metadata.ip
     });
+    recordChange({ entity: 'account_binding', id: normalizedAccountId, action: 'bind',
+      before: { configured: false }, after: { configured: true } }, connection);
     return Object.assign({}, account, { openid_hash: hmac(normalizedOpenid) });
   });
 }

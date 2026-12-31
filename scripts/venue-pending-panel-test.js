@@ -17,31 +17,35 @@ const deferred = () => {
 async function verifyPendingAccess() {
   const { getErrorText, createResultError } = require('../miniprogram/utils/api');
   const feedback = require('../miniprogram/locales/zh-CN/requestFeedback');
-  const calls = [], replies = [], notices = [];
-  const session = {
-    beginRequest(host, key) {
-      host.seq = host.seq || {};
-      host.seq[key] = (host.seq[key] || 0) + 1;
-      return { key, seq: host.seq[key] };
-    },
-    isRequestCurrent(host, request) { return host.seq[request.key] === request.seq; }
-  };
+  const calls = [], replies = [], notices = [], requests = [];
+  const sessionModule = { exports: {} };
+  const sessionFile = nativeRequire.resolve('../../../../utils/orgSession');
+  vm.runInNewContext(fs.readFileSync(sessionFile, 'utf8'), {
+    module: sessionModule, require: createRequire(sessionFile), wx: { getStorageSync: () => '' }
+  }, { filename: sessionFile });
+  const session = sessionModule.exports;
+  const bus = nativeRequire('../../../../utils/eventBus');
+  const changes = [];
+  const changed = data => changes.push(data);
+  bus.on('venue:changed', changed);
 
   const report = [];
+  let bookingPage;
   for (const [file, load, detail, failure] of [
-    [filename, 'loadData', 'viewDetail', 'loadFailed'],
-    [path.join(root, 'miniprogram/subpackages/venue/pages/venueBooking/venueBooking.js'), 'loadPendingData', 'viewApprovalDetail', 'pendingLoadFailed']
+    [path.join(root, 'miniprogram/subpackages/venue/pages/venueBooking/venueBooking.js'), 'loadPendingData', 'viewApprovalDetail', 'pendingLoadFailed'],
+    [filename, 'loadData', 'viewDetail', 'loadFailed']
   ]) {
     const localRequire = createRequire(file);
     let host;
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
-      Component(value) { host = { ...value.methods, data: value.data }; },
+      Component(value) { host = { ...value.methods, data: value.data, _attached: true, triggerEvent() {} }; },
       Page(value) { host = value; },
       require(request) {
         if (request.endsWith('/utils/api')) return {
           getErrorText, createResultError, showShortToast(message) { notices.push(message); },
           async callFunction(options) {
             calls.push(options.name);
+            requests.push(options);
             const value = replies.shift();
             if (value instanceof Error) throw value;
             return value;
@@ -100,7 +104,129 @@ async function verifyPendingAccess() {
     await polling;
     row.recovered = !host.data[failure] && host.data.pending.length === 1;
     report.push(row);
+    host._boundVenueChanged = host._onVenueChanged.bind(host);
+    bus.on('venue:changed', host._boundVenueChanged);
+    const other = { ...success.pending[0], id: 'b2' };
+    const otherEvent = { currentTarget: { dataset: { id: other.id } } };
+    const readOnly = { ...success.pending[0], canProcessInCurrentContext: false, currentStepName: '复核' };
+    const two = { status: 'success', pending: [readOnly, other] };
+    const remaining = { status: 'success', pending: [other] };
+    host[detail](event);
+    replies.push(two);
+    const pollStart = calls.length;
+    await host.checkForUpdates();
+    assert.equal(calls.length, pollStart + 1, '轮询已读到整份待办，不再二次读取');
+    assert.equal(host.data.pending.length, 2);
+    assert.equal(host.data.approvalTarget.currentStepName, '复核', '跨岗位可只读查看当前进度');
+    replies.push({ status: 'success', pending: [{ ...readOnly, title: '新标题' }, other] });
+    await host.checkForUpdates();
+    assert.equal(host.data.approvalTarget.title, '新标题', '只读详情展示同一步骤下更新的内容');
+    replies.push(remaining);
+    await host.checkForUpdates();
+    assert.equal(calls.length, pollStart + 3);
+    assert.equal(host.data.approvalVisible, false, '撤回后不保留过期详情');
+    assert.equal(host.data.approvalTarget, null);
+
+    host.openApprove(otherEvent);
+    replies.push(new Error('offline'));
+    await host.openNextApproverPicker();
+    assert.equal(host.data.nextApproverLoading, false, '请求失败后可重新选择');
+    assert.equal(host.data.nextApproverPickerVisible, false);
+    const read = deferred();
+    replies.push(read.promise);
+    const start = calls.length;
+    const picker = host.openNextApproverPicker();
+    await host.openNextApproverPicker();
+    await host.submitApproval();
+    assert.deepEqual(calls.slice(start), ['listVenueApproverCandidates']);
+    read.resolve({ status: 'success', candidates: [{ assignmentId: 'a1', name: '候选人' }] });
+    await picker;
+    assert.equal(host.data.nextApproverPickerVisible, true);
+    await host.submitApproval();
+    assert.equal(calls.length, start + 1, '选择器未确认时不提交');
+    host.confirmNextApprovers({ detail: { keys: ['a1'], items: host.data.nextApproverCandidates } });
+    host.onApprovalCommentInput({ detail: { value: '原意见' } });
+    if (bookingPage) {
+      bookingPage.setData({ activeTab: 'management', canSubmitVenueBooking: true, pendingApprovalCount: 7 });
+      bookingPage._boundVenueChanged = bookingPage._onVenueChanged.bind(bookingPage);
+      bus.on('venue:changed', bookingPage._boundVenueChanged);
+    }
+    const write = deferred();
+    replies.push(write.promise, success);
+    const completed = host.submitApproval();
+    host.closeApproval();
+    host.openReject(event);
+    host[detail](otherEvent);
+    host.onApprovalCommentInput({ detail: { value: '迟到输入' } });
+    await host.submitApproval();
+    assert.equal(host.data.approvalTarget.id, other.id);
+    assert.equal(host.data.approvalAction, 'approve');
+    assert.equal(host.data.approvalComment, '原意见');
+    assert.deepEqual(requests.at(-1).data, {
+      id: other.id, flowId: 'f1', expectedStepIndex: 0, comment: '原意见', nextApproverAssignmentIds: ['a1']
+    });
+    const changeStart = changes.length;
+    write.resolve({ status: 'success', processedStepCount: 1, bookingStatus: 'approved' });
+    await completed;
+    assert.deepEqual(calls.slice(start), ['listVenueApproverCandidates', 'approveVenueBookingStep', 'listPendingVenueApprovals']);
+    assert.equal(host.data.pending[0].id, 'b1');
+    assert.equal(host.data.approvalVisible, false);
+    assert.equal(changes.length, changeStart + 1);
+    if (bookingPage) {
+      assert.equal(bookingPage.data.pendingApprovalCount, 1, '管理页和宿主角标共用审批成功后的待办结果');
+      bus.off('venue:changed', bookingPage._boundVenueChanged);
+    }
+    replies.push(remaining);
+    bus.emit('venue:changed', { reason: 'approve', bookingId: other.id });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(host.data.pending[0].id, other.id, '其他页面同一申请的通知仍然生效');
+
+    const hidden = deferred();
+    replies.push(hidden.promise);
+    host.openApprove(otherEvent);
+    const old = host.submitApproval();
+    if (host.onHide) host.onHide();
+    else host._suspend();
+    const hiddenState = [calls.length, notices.length, changes.length, JSON.stringify(host.data)];
+    hidden.resolve({ status: 'success', bookingStatus: 'approved' });
+    await old;
+    assert.deepEqual([calls.length, notices.length, changes.length, JSON.stringify(host.data)], hiddenState,
+      '离页后回执不提示、不刷新、不改数据');
+    assert.equal(host.data.approvalSubmitting, false);
+    assert.equal(host.data.approvalVisible, false);
+    host._isPageVisible = true;
+    replies.push(success);
+    await host[load]();
+    host.openReject(event);
+    host.onApprovalCommentInput({ detail: { value: '新意见' } });
+    assert.equal(host.data.approvalComment, '新意见');
+    const lateError = deferred();
+    replies.push(lateError.promise);
+    const previous = host.submitApproval();
+    if (host.onHide) host.onHide();
+    else host._suspend();
+    host._isPageVisible = true;
+    replies.push(remaining);
+    await host[load]();
+    host.openReject(otherEvent);
+    host.onApprovalCommentInput({ detail: { value: '另一单' } });
+    const beforeError = notices.length;
+    lateError.resolve({ status: 'invalid_state', code: 'venue_approval_changed' });
+    await previous;
+    assert.equal(notices.length, beforeError);
+    assert.equal(host.data.approvalTarget.id, other.id);
+    assert.equal(host.data.approvalComment, '另一单');
+    const duringWrite = deferred();
+    replies.push(duringWrite.promise, { status: 'invalid_state', code: 'venue_approval_changed' }, success);
+    const oldRead = host.checkForUpdates();
+    await host.submitApproval();
+    duringWrite.resolve(remaining);
+    await oldRead;
+    assert.equal(host.data.pending[0].id, 'b1', '提交前的轮询不得覆盖提交后的回读');
+    assert.equal(host.data.approvalSubmitting, false);
+    if (host.onHide) bookingPage = host;
   }
+  bus.off('venue:changed', changed);
   for (const row of report) {
     assert.equal(row.retained, 1);
     assert.ok(row.networkBlocked);
@@ -316,6 +442,6 @@ async function run() {
   assert.equal(context.data.activeTab, 'pending', '管理端待办必须留在当前页签');
   page.switchTab.call(context, { currentTarget: { dataset: { tab: 'purposes' } } });
   assert.equal(context.data.activeTab, 'pending', '无授权页签不能进入');
-  console.log('场地待办组件验证通过：页内切换、授权入口、单次加载、隐藏清理、迟到列表与候选、重复提交、写入中关闭和迟到写响应。');
+  console.log('场地待办验证通过，覆盖普通页与管理面板的轮询、宿主角标、撤回详情、候选加载重试、重复提交、隐藏和迟到回执。');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

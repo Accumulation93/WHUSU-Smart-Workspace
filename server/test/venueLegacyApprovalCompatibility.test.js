@@ -20,7 +20,7 @@ const rejectSource = routeSource('/rejectVenueBooking', '/listVenueBookingPurpos
 
 for (const endpoint of [approveSource, rejectSource]) {
   const guardIndex = endpoint.indexOf('isFlowManagedBooking(booking)');
-  const authorizationIndex = endpoint.indexOf('canReviewVenueBooking(req, booking)');
+  const authorizationIndex = endpoint.indexOf('canReviewVenueBooking(req, booking, conn)');
   assert.ok(guardIndex >= 0, '旧审批端点必须识别流程型借用');
   assert.ok(authorizationIndex > guardIndex, '流程型借用必须在旧授权和写入前安全拒绝');
   assert.ok(endpoint.indexOf('return rejectLegacyFlowEndpoint(req, res)', guardIndex) > guardIndex);

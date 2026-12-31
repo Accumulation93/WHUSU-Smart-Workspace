@@ -1,0 +1,51 @@
+<template name="metric-inline-value">
+  <view class="metric-line">
+    <text wx:if="{{item.label}}" class="metric-label">{{item.label}}</text>
+    <text class="metric-count">{{item.displayValue != null ? item.displayValue : item.value}}</text>
+  </view>
+  <view wx:if="{{item.total > 0 && item.value != null}}" class="metric-track" aria-hidden="true">
+    <view class="metric-segment ui-metric-rise" style="width: {{item.value * 100 / item.total}}%;"></view>
+  </view>
+</template>
+<view wx:if="{{model && model.layout === 'compact'}}" class="metric-board metric-compact">
+  <view class="metric-line">
+    <slot></slot>
+    <text class="metric-number">{{model.value}}</text>
+  </view>
+  <text wx:if="{{model.note}}" class="metric-note">{{model.note}}</text>
+  <view wx:if="{{model.items.length}}" class="metric-highlights">
+    <view wx:for="{{model.items}}" wx:key="key" class="metric-line">
+      <text class="metric-label">{{item.label}}</text>
+      <text class="metric-count">{{item.value}}</text>
+    </view>
+  </view>
+</view>
+<view wx:elif="{{model && model.items.length}}" class="metric-board {{model.layout === 'inline' ? 'metric-inline' : 'metric-card'}}">
+  <view class="metric-head" wx:if="{{model.title || model.note}}">
+    <text class="metric-title">{{model.title}}</text>
+    <text class="metric-note" wx:if="{{model.note}}">{{model.note}}</text>
+    <text class="metric-number" wx:if="{{model.value != null}}">{{model.value}}</text>
+  </view>
+  <view wx:if="{{model.layout === 'inline'}}" class="metric-links">
+    <block wx:for="{{model.items}}" wx:key="key">
+      <view wx:if="{{item.action}}" class="metric-link metric-{{item.tone}} ui-action-link ui-motion-chip metric-action"
+        data-key="{{item.key}}" catchtap="choose" aria-role="button" aria-label="{{item.ariaLabel}}"
+        hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <template is="metric-inline-value" data="{{item:item}}" />
+      </view>
+      <view wx:else class="metric-link metric-{{item.tone}}">
+        <template is="metric-inline-value" data="{{item:item}}" />
+      </view>
+    </block>
+  </view>
+  <block wx:else>
+    <view class="metric-track ui-metric-rise" wx:if="{{model.value > 0}}" aria-hidden="true">
+      <view wx:for="{{model.items}}" wx:key="key" wx:if="{{item.value > 0}}" class="metric-segment metric-{{item.tone}}" style="width: {{item.value * 100 / model.value}}%;"></view>
+    </view>
+    <view class="metric-legend">
+      <view class="metric-line metric-{{item.tone}}" wx:for="{{model.items}}" wx:key="key" wx:if="{{item.value > 0 || model.items.length === 2}}">
+        <view class="metric-dot" aria-hidden="true"></view><text class="metric-label">{{item.label}}</text><text class="metric-count">{{item.value}}</text>
+      </view>
+    </view>
+  </block>
+</view>

@@ -3,7 +3,7 @@ const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const ui = require('../../../../locales/zh-CN/authorization');
 const { backToPortal } = require('../../../../locales/zh-CN/home').text;
 const personnelPicker = require('../../../../locales/zh-CN/personnelPicker');
-const { groupLabels } = require('../../package-resources/utils/workGroupLabels');
+const { groupLabels } = require('../../../../utils/workGroupLabels');
 const { normalizeOptions, roleTags, roleRows } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const natureText = require('../../../../locales/zh-CN/identityNatureRelations');
 const scoringText = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
@@ -62,7 +62,7 @@ function displayBatch(item) {
     targetOrganizations: (item.targetOrganizations || []).map(org => Object.assign({}, org, { stateText: batchText[org.state] || '' })) });
 }
 Page({
-  behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!applicationItems batchAt call cancelOrganizations clear closePicker confirmDictionary confirmOrganizations confirmPicker current editCopy locked mutationLocked noop onHide onResize onShow onUnload openDraft prepare refreshGroupChoices renderList renderTargets resetPrivate search setReference updateComplete'), dialogKeyboardBehavior, pageKeyboardBehavior],
   data: { ui, text, batchText, backToPortal, accessDenied: false, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
     dialogLockKeys: ['sharing', 'organizationPicker', 'picker', 'confirmation'], organizationPicker: false, shareScrollTarget: '', organizationPickerValue: [], selectedOrganizations: [], shareUnknown: false,
     query: '', selectedOnly: false, allVisibleSelected: false, next: '', selectedCount: 0, selectedText: '', targetCount: 0, targetText: '', maxItems: 100, maxTargets: 100,

@@ -11,11 +11,12 @@ SHARED_DIR="${WHUSU_SMART_WORKSPACE_SHARED_DIR:-/home/ubuntu/whusu-smart-workspa
 DEPLOY_DIR="${WHUSU_SMART_WORKSPACE_DEPLOY_DIR:-/home/ubuntu/whusu-smart-workspace-deploy}"
 STATE_DIR="$DEPLOY_DIR/state"
 LOG_DIR="$DEPLOY_DIR/logs"
-BACKUP_DIR="$DEPLOY_DIR/backups"
+DEPLOY_SNAPSHOT_DIR="$DEPLOY_DIR/backups"
 MAINTENANCE_FLAG="${WHUSU_SMART_WORKSPACE_MAINTENANCE_FLAG:-/var/lib/whusu-smart-workspace-deploy/maintenance.flag}"
 LOCK_FILE="$DEPLOY_DIR/deploy.lock"
 PUBLIC_HEALTH_URL="${WHUSU_SMART_WORKSPACE_PUBLIC_HEALTH_URL:-https://accumulation93.com/api/health}"
-RELEASE_KEEP_COUNT="${WHUSU_SMART_WORKSPACE_RELEASE_KEEP_COUNT:-5}"
+RELEASE_KEEP_COUNT="${WHUSU_SMART_WORKSPACE_RELEASE_KEEP_COUNT:-2}"
+[[ "$RELEASE_KEEP_COUNT" =~ ^[1-9][0-9]{0,3}$ ]] && (( RELEASE_KEEP_COUNT >= 2 )) || { echo "至少保留当前版本和上一版本" >&2; exit 1; }
 GIT_TIMEOUT_SECONDS="${WHUSU_SMART_WORKSPACE_GIT_TIMEOUT_SECONDS:-90}"
 
 if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -49,7 +50,7 @@ if ! flock -n 9; then
   exit 75
 fi
 
-mkdir -p "$RELEASES_DIR" "$STATE_DIR" "$LOG_DIR" "$BACKUP_DIR"
+mkdir -p "$RELEASES_DIR" "$STATE_DIR" "$LOG_DIR" "$DEPLOY_SNAPSHOT_DIR"
 [[ -d "$SHARED_DIR/uploads/audit/_tmp" ]] || { echo "共享附件目录尚未配置，拒绝发布" >&2; exit 1; }
 
 mapfile -t EXISTING_RELEASES < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -print)
@@ -256,6 +257,73 @@ check_authorization_release() {
   [[ -z "$checker" ]] || node "$checker" check-release "$candidate"
 }
 
+# 生产机用独立工作树的稀疏检出。Git 历史不变，开发端仍使用完整检出。
+production_checkout() {
+  local tree="$1" phase="$2"
+  local -a paths=(
+    '/.gitattributes' '/.gitignore' '/server/' '!/server/test/' '!/server/.env.example'
+    '!/server/db/' '/server/db/deploy/' '!/server/scripts/checkPdfInteroperability.js'
+    '/shared/' '/web/package.json'
+  )
+  case "$phase" in
+    build)
+      paths+=( '/scripts/retain-web-assets.js' '/web/package-lock.json' '/web/index.html' '/web/vite.config.js' '/web/public/' '/web/src/' )
+      if [[ "${WHUSU_DEPLOY_RECHECK:-0}" == 1 ]]; then
+        paths+=( '/server/test/deploymentAutomation.test.js' '/scripts/remote-collab.ps1' '/scripts/ci/run.js' '/.github/workflows/ci.yml' )
+      fi
+      ;;
+    runtime) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "${paths[@]}" '!*.md' | git -C "$tree" sparse-checkout set --no-cone --stdin
+  [[ -f "$tree/server/src/index.js" && -f "$tree/server/package-lock.json" ]]
+}
+
+finish_web_build() {
+  local modules="$NEW_RELEASE/web/node_modules"
+  [[ "$NEW_RELEASE" == "$RELEASES_DIR/$TARGET_SHA" && "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ "$(readlink -f "$modules")" == "$modules" && -d "$modules" && -s "$NEW_RELEASE/web/dist/index.html" ]] || return 1
+  [[ "$(git -C "$NEW_RELEASE" rev-parse HEAD)" == "$TARGET_SHA" && "$NEW_RELEASE" != "$OLD_RELEASE" ]] || return 1
+  # 仅移除新版本 npm ci 产生的网页构建依赖，不动运行依赖和当前版本。
+  rm -rf --one-file-system -- "$modules"
+  production_checkout "$NEW_RELEASE" runtime
+  [[ -s "$NEW_RELEASE/web/dist/index.html" && -d "$NEW_RELEASE/server/node_modules" ]]
+}
+
+# 独立的网页发布不会切换后台进程，须另保留上次启动 API 的版本。
+prune_releases() {
+  local AUTHORIZATION_PROTECTED_SHAS CAN_PRUNE_RELEASES=1 running release sha logs unknown
+  local -a releases
+  running="$(cat "$STATE_DIR/server_sha" 2>/dev/null)" || return 0
+  [[ "$running" =~ ^[0-9a-f]{40}$ ]] || return 0
+  if ! AUTHORIZATION_PROTECTED_SHAS="$(node "$NEW_RELEASE/server/scripts/authorizationDeployment.js" protected-shas)"; then
+    log "无法读取授权兼容版本记录，本轮保留全部版本"
+    CAN_PRUNE_RELEASES=0
+  fi
+  (( CAN_PRUNE_RELEASES )) || return 0
+  mapfile -t releases < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -nr | cut -d' ' -f2-)
+  for release in "${releases[@]:$RELEASE_KEEP_COUNT}"; do
+    sha="${release##*/}"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$running" && "$sha" != "$TARGET_SHA" ]] || continue
+    [[ "$(readlink -f "$release")" == "$RELEASES_DIR/$sha" && "$release" != "$OLD_RELEASE" ]] || continue
+    if [[ $'\n'"$AUTHORIZATION_PROTECTED_SHAS"$'\n' == *$'\n'"$sha"$'\n'* ]]; then continue; fi
+    [[ "$(git -C "$release" rev-parse HEAD)" == "$sha" ]] || continue
+    git -C "$REPO_DIR" merge-base --is-ancestor "$sha" "$TARGET_SHA" || continue
+    git -C "$release" diff --quiet HEAD -- || continue
+    unknown="$(git -C "$release" ls-files --others --exclude-standard -- . ':!server/uploads')" || continue
+    [[ -z "$unknown" ]] || continue
+    [[ "$(readlink "$release/server/uploads")" == "$SHARED_DIR/uploads" ]] || continue
+    [[ "$(readlink "$release/server/.env")" == "$SHARED_DIR/server.env" ]] || continue
+    # 保留原始运行日志；归档失败时保留完整旧版本。
+    logs="$release/server/logs"
+    if [[ -d "$logs" ]]; then
+      [[ ! -L "$logs" && ! -e "$LOG_DIR/release-$sha" ]] || continue
+      cp -al -- "$logs" "$LOG_DIR/release-$sha" || continue
+    fi
+    git -C "$REPO_DIR" worktree remove --force "$release" || log "旧版本保留在 $release"
+  done
+}
+
 rollback() {
   local failed_line="$1"
   trap - ERR TERM INT HUP
@@ -387,6 +455,8 @@ git -C "$REPO_DIR" switch "$BRANCH"
 git_with_timeout -C "$REPO_DIR" pull --ff-only origin "$BRANCH"
 [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" == "$TARGET_SHA" ]] || { log "拉取结果与目标 SHA 不一致"; exit 1; }
 
+production_checkout "$REPO_DIR" runtime
+
 if [[ -n "$OLD_SHA" && "$OLD_SHA" =~ ^[0-9a-f]{40}$ ]] && git -C "$REPO_DIR" diff --quiet "$OLD_SHA" "$TARGET_SHA" -- server web ':!server/test' ':!web/tests' ':!web/playwright.config.js' ':!server/scripts/deployProduction.sh'; then
   printf '%s\n' "$TARGET_SHA" > "$STATE_DIR/repository_sha"
   log "服务端与网页运行文件均未变化，仅同步远端仓库"
@@ -403,6 +473,7 @@ if [[ -e "$NEW_RELEASE" ]]; then
   git -C "$REPO_DIR" worktree remove --force "$NEW_RELEASE"
 fi
 git -C "$REPO_DIR" worktree add --detach "$NEW_RELEASE" "$TARGET_SHA"
+production_checkout "$NEW_RELEASE" build
 ln -s "$SHARED_DIR/server.env" "$NEW_RELEASE/server/.env"
 if [[ -e "$NEW_RELEASE/server/uploads" || -L "$NEW_RELEASE/server/uploads" ]]; then
   log "新 release 内存在非预期 uploads 路径，拒绝覆盖"
@@ -432,6 +503,7 @@ if [[ ! -s "$NEW_RELEASE/web/dist/index.html" ]]; then
   exit 1
 fi
 node "$NEW_RELEASE/scripts/retain-web-assets.js" "$NEW_RELEASE/web/dist" "${OLD_RELEASE:+$OLD_RELEASE/web/dist}" "$RELEASES_DIR"
+finish_web_build
 # Nginx 以独立的系统用户运行，静态产物必须沿路径可进入、可读取。
 # 只放开网页子树：release 根目录仅给其他用户通过权限（不列目录），
 # 服务端源码、.env 与上传目录维持构建时的收紧权限。
@@ -471,9 +543,20 @@ if [[ "$FRONTEND_ONLY" -eq 1 ]]; then
   printf '%s\n' "$TARGET_SHA" > "$STATE_DIR/web_sha"
   printf '%s\n' "$TARGET_SHA" > "$STATE_DIR/repository_sha"
   trap - ERR TERM INT HUP
+  prune_releases || log "旧版本清理未完成，已保留运行版本"
   log "部署成功，网页版本 $TARGET_SHA，服务端进程保持运行"
   exit 0
 fi
+# 只阻止新日志首次上线，不影响正在运行的服务、网页独立切换或紧急回退。
+# 独立迁移完成后 pending 可能为空，因此必须按实际运行的服务版本判断。
+check_first_log_release_space() {
+  local running="$WHUSU_RETIRE_CURRENT_SHA"
+  if [[ "$running" =~ ^[0-9a-f]{40}$ && -f "$RELEASES_DIR/$running/server/src/core/models/operationLedger.js" ]]; then
+    return 0
+  fi
+  timeout --signal=TERM --kill-after=10s 60s node "$NEW_RELEASE/server/scripts/preflightLogCapacity.js"
+}
+check_first_log_release_space
 if [[ "$PLAN_JSON" == *"20260825234500_score_calculation_context_snapshot.sql"* ]]; then
   log "执行旧评分记录不可变快照只读预检"
   timeout --signal=TERM --kill-after=30s 600s \
@@ -518,7 +601,7 @@ if [[ "$PLAN_DESTRUCTIVE" -eq 0 && "$UTC_CUTOVER_REQUIRED" -eq 0 ]]; then
 fi
 if [[ "$PENDING_COUNT" -gt 0 || "$UTC_CUTOVER_REQUIRED" -eq 1 ]]; then
   require_data_maintenance
-  SNAPSHOT="$BACKUP_DIR/pre-${TARGET_SHA}-$(date +%Y%m%d-%H%M%S).sql.gz"
+  SNAPSHOT="$DEPLOY_SNAPSHOT_DIR/pre-${TARGET_SHA}-$(date +%Y%m%d-%H%M%S).sql.gz"
   if [[ "$PENDING_COUNT" -gt 0 && "$UTC_CUTOVER_REQUIRED" -eq 0 && "$PLAN_DESTRUCTIVE" -eq 0 ]]; then
     # 加列、建表、数据回填这类迁移对旧版本同样兼容，可以在线执行；此时保持服务可
     # 用（mysqldump 使用 --single-transaction，快照仍是一致的），只有破坏性 DDL
@@ -545,7 +628,7 @@ if [[ "$PENDING_COUNT" -gt 0 || "$UTC_CUTOVER_REQUIRED" -eq 1 ]]; then
     timeout --signal=TERM --kill-after=30s 600s node "$NEW_RELEASE/server/scripts/deploymentDatabase.js" backup "$SNAPSHOT"
   fi
   if [[ "$PLAN_JSON" == *"20260913120000_retire_global_profile_values.sql"* ]]; then
-    ARCHIVE_PATH="$BACKUP_DIR/global-profile-values-${TARGET_SHA}-$(date +%Y%m%d-%H%M%S).json"
+    ARCHIVE_PATH="$DEPLOY_SNAPSHOT_DIR/global-profile-values-${TARGET_SHA}-$(date +%Y%m%d-%H%M%S).json"
     log "归档全局补充资料并校验行数与 SHA256"
     timeout --signal=TERM --kill-after=30s 600s \
       node "$NEW_RELEASE/server/scripts/archiveGlobalProfileValues.js" "$ARCHIVE_PATH"
@@ -602,6 +685,7 @@ if ! preflight_new_release "$(read_port)"; then
   exit 1
 fi
 
+check_first_log_release_space
 log "原子切换服务版本"
 atomic_link "$NEW_RELEASE"
 RELEASE_SWITCHED=1
@@ -673,23 +757,7 @@ if [[ "$MAINTENANCE_ACTIVE" -eq 1 ]]; then
   MAINTENANCE_ACTIVE=0
 fi
 
-mapfile -t RELEASES < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -nr | awk '{print $2}')
-AUTHORIZATION_PROTECTED_SHAS=""
-CAN_PRUNE_RELEASES=1
-if ! AUTHORIZATION_PROTECTED_SHAS="$(node "$NEW_RELEASE/server/scripts/authorizationDeployment.js" protected-shas)"; then
-  log "无法读取授权兼容版本记录，本轮保留全部release"
-  CAN_PRUNE_RELEASES=0
-fi
-if [[ "$CAN_PRUNE_RELEASES" -eq 1 && "${#RELEASES[@]}" -gt "$RELEASE_KEEP_COUNT" ]]; then
-  for release in "${RELEASES[@]:$RELEASE_KEEP_COUNT}"; do
-    resolved="$(readlink -f "$release")"
-    [[ "$resolved" == "$RELEASES_DIR/"* ]] || continue
-    [[ "$resolved" == "$(readlink -f "$CURRENT_LINK")" ]] && continue
-    if [[ $'\n'"$AUTHORIZATION_PROTECTED_SHAS"$'\n' == *$'\n'"$(basename "$resolved")"$'\n'* ]]; then continue; fi
-    git -C "$REPO_DIR" worktree remove --force "$resolved" || true
-  done
-fi
-git -C "$REPO_DIR" worktree prune
+prune_releases || log "旧版本清理未完成，已保留运行版本"
 
 trap - ERR
 ELAPSED="$(( $(date +%s) - STARTED_AT ))"

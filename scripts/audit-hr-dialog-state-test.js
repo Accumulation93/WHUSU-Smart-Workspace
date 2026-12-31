@@ -12,6 +12,7 @@ vm.runInNewContext(fs.readFileSync(path.join(admin, 'modules/auditBehavior.js'),
   module: { exports: {} },
   Behavior(value) { behavior = value; return value; },
   require(name) {
+    if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
     if (name.includes('locales/')) return require(path.resolve(admin, 'modules', name));
     if (name.endsWith('/adminUtils')) return { showShortToast() {}, getErrorText: error => error.message };
     if (name.endsWith('/auditConditionView')) return require(path.join(root, 'shared/auditConditionView'));

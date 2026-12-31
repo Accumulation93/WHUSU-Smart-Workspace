@@ -142,11 +142,12 @@ async function checkTabs() {
   for (const key of admin.data.visibleTabs) assert(definition.data.tabLabels[key]);
   const pending = [];
   const reads = [];
-  const slow = { ...admin, data: { ...admin.data, activeTab: 'activities', currentActivityId: 'one',
+  const slow = { ...admin, data: { ...admin.data, activeTab: 'activities', currentActivityId: 'one', authorizationEnforced: true,
     departmentList: [{}], identityList: [{}], activitySourceLoading: true,
     loadingMap: { activities: true, templates: true, rules: true, publications: true, results: true,
       workGroups: true, departments: true, identities: true } },
     loadActivityList() { return new Promise(resolve => pending.push(resolve)); },
+    loadTemplateList() { return new Promise(resolve => pending.push(resolve)); },
     loadPublicationActivityOptions() {},
     loadRuleList() { reads.push('rules'); },
     loadScoreResults() { reads.push('results'); }

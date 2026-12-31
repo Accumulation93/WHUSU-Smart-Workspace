@@ -1,4 +1,5 @@
 const participantScope = require('../utils/participantScope');
+const { groupRowsBy } = require('../utils/groupRows');
 const scopeModel = require('../models/participantScope');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/rules');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
@@ -704,21 +705,9 @@ router.post('/listRateRules', async (req, res) => {
       ? await activityUnknownRatioPolicyModel.getByActivity(orgId, activityId)
       : null;
 
-    const clausesByRule = new Map();
-    allClauses.forEach((c) => {
-      if (!clausesByRule.has(c.rule_id)) clausesByRule.set(c.rule_id, []);
-      clausesByRule.get(c.rule_id).push(c);
-    });
-    const configsByClause = new Map();
-    allConfigs.forEach((cfg) => {
-      if (!configsByClause.has(cfg.clause_id)) configsByClause.set(cfg.clause_id, []);
-      configsByClause.get(cfg.clause_id).push(cfg);
-    });
-    const ratioPoliciesByRule = new Map();
-    allUnknownRatioPolicies.forEach((policy) => {
-      if (!ratioPoliciesByRule.has(policy.ruleId)) ratioPoliciesByRule.set(policy.ruleId, []);
-      ratioPoliciesByRule.get(policy.ruleId).push(policy);
-    });
+    const clausesByRule = groupRowsBy(allClauses, 'rule_id');
+    const configsByClause = groupRowsBy(allConfigs, 'clause_id');
+    const ratioPoliciesByRule = groupRowsBy(allUnknownRatioPolicies, 'ruleId');
 
     const result = rules.map((item) => {
       const ratioPolicies = ratioPoliciesByRule.get(item.id) || [];

@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { behaviorLifecycle, hasRegisteredLifecycle } = require('./lib/registeredPageBehavior');
 const packageResources = require('./miniprogram-package-resources');
 packageResources.sync();
 
@@ -21,6 +22,8 @@ const calendarRedirects = new Set(['calendarEdit', 'calendarDetail', 'calendarRu
   .map(name => 'subpackages/workspace/pages/' + name + '/' + name));
 
 function isCalendarRedirect(source) {
+  // 仅剥离已登记的埋点声明，其他模块导入、额外网络行为仍按原规则检查。
+  source = source.replace("behaviors: [require('../../../../utils/operationEvents').use('!')],", '');
   const allowedImports = new Set(['../../../../locales/zh-CN/calendar', '../../../../locales/zh-CN/common', '../../../../utils/navigationBarMetrics']);
   const imports = Array.from(source.matchAll(/require\(['"]([^'"]+)['"]\)/g), match => match[1]);
   const wxCalls = source.match(/\bwx\s*\.\s*\w+/g) || [];
@@ -37,10 +40,6 @@ const rawNetworkExempt = new Set([
   'subpackages/main/pages/login/login.js'
 ]);
 const issues = [];
-const behaviorLifecycle = new Map([
-  ['subpackages/workspace/pages/admin/admin', { binding: 'adminWorkbenchBehavior', source: 'subpackages/workspace/package-resources/subpackages/scoring/pages/admin/adminWorkbenchBehavior', prefix: 'workbench' }],
-  ['subpackages/venue/pages/venueManage/venueManage', { binding: 'venueManagementBehavior', source: 'subpackages/venue/pages/venueManage/venueManagementBehavior', prefix: 'management' }]
-]);
 const delegatedLifecycle = new Map([
   ['subpackages/org/pages/assignmentNatures/assignmentNatures', {
     tag: 'assignment-nature-editor', source: 'subpackages/org/package-resources/components/assignment-nature-editor/assignment-nature-editor', eventDriven: true
@@ -78,9 +77,7 @@ for (const page of pages) {
     let lifecycleSource = source;
     const behavior = behaviorLifecycle.get(page);
     if (behavior) {
-      const imported = source.match(new RegExp('const\\s+' + behavior.binding + '\\s*=\\s*require\\([\'\"]([^\'\"]+)[\'\"]\\)'));
-      const resolved = imported && path.posix.normalize(path.posix.join(path.posix.dirname(page), imported[1]));
-      if (resolved !== behavior.source || !source.includes('behaviors: [' + behavior.binding + ']')) {
+      if (!hasRegisteredLifecycle(page, source, behavior)) {
         add('invalid-behavior-lifecycle', relativeFile, '生命周期必须由实际注册的Behavior提供');
       } else {
         lifecycleSource = fs.readFileSync(path.join(miniRoot, behavior.source + '.js'), 'utf8');
@@ -155,10 +152,34 @@ if (process.argv.includes('--self-test')) {
   const assert = require('node:assert/strict');
   const redirect = fs.readFileSync(path.join(miniRoot, 'subpackages/workspace/pages/calendarEdit/calendarEdit.js'), 'utf8');
   assert.equal(isCalendarRedirect(redirect), true);
+  assert.equal(isCalendarRedirect(redirect + "\nrequire('../../../../utils/operationEvents');"), false);
   assert.equal(isCalendarRedirect(redirect + "\nrequire('../../../../utils/api');"), false);
   assert.equal(isCalendarRedirect(redirect + '\nwx.request({});'), false);
   assert.equal(isCalendarRedirect(redirect.replace('wx.redirectTo', 'wx.navigateTo')), false);
   assert.equal(isCalendarRedirect(redirect.replace('/pages/calendar/calendar?', '/pages/calendarEdit/calendarEdit?')), false);
+  for (const [page, behavior] of behaviorLifecycle) {
+    const source = fs.readFileSync(path.join(miniRoot, page + '.js'), 'utf8');
+    const check = input => hasRegisteredLifecycle(page, input, behavior);
+    const binding = behavior.binding;
+    const specifier = path.posix.relative(path.posix.dirname(page), behavior.source);
+    const statement = 'const ' + binding + ' = require(\'' + (specifier.startsWith('.') ? '' : './') + specifier + '\');\n';
+    const host = entries => statement + 'Page({ behaviors: [' + entries + '] });';
+    const events = "require('../../../../utils/operationEvents').use('onLoad')";
+    assert.equal(check(source), true, page);
+    assert.equal(check(host(binding)), true);
+    assert.equal(check(host(events + ', ' + binding)), true);
+    assert.equal(check(host(binding + ', ' + events)), true);
+    assert.equal(check(host(events)), false);
+    assert.equal(check(host(binding).slice(statement.length)), false);
+    assert.equal(check(statement + 'Page({});'), false);
+    assert.equal(check(host('otherBehavior') + ' // behaviors: [' + binding + ']'), false);
+    assert.equal(check(host(binding).replace(specifier, 'wrongModule')), false);
+    assert.equal(check(host(binding + ', ' + binding)), false);
+    assert.equal(check(host(binding + ', ' + events.replace('operationEvents', 'other'))), false);
+    assert.equal(check(host(binding + ', ' + events.replace("'onLoad'", 'dynamicSelection'))), false);
+    assert.equal(check(statement + 'Page({ data: { behaviors: [' + binding + '] } });'), false);
+    assert.equal(check(statement + 'Page({ behaviors: [' + binding + '], behaviors: [] });'), false);
+  }
   const component = fs.readFileSync(path.join(miniRoot, 'components/assignment-nature-editor/assignment-nature-editor.js'), 'utf8');
   assert.equal(hasEventDrivenLifecycle(component), true);
   for (const fragment of ['session.invalidateRequests(this)', 'session.isRequestCurrent(this,', "eventBus.on('auth:selectionChanged', this._changed)", "eventBus.off('org:changed', this._changed)", 'hide() { this.stop(); }', 'detached() { this.stop(); }']) {

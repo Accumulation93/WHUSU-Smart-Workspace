@@ -17,6 +17,7 @@ function fixture(canEdit = true) {
     Component(definition) { declaration = definition; },
     wx: { showModal(options) { options.success({ confirm: state.confirm }); } },
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
       if (name.endsWith('/appToast')) return sandbox.wx;
       if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
       if (name.endsWith('/workGroupScope')) return require('../../miniprogram/subpackages/workspace/package-resources/utils/workGroupScope');

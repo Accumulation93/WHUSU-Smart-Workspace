@@ -34,6 +34,9 @@ function css(file, width) {
 
 const venue = 'miniprogram/subpackages/venue/';
 const audit = 'miniprogram/subpackages/audit/';
+const metric = 'miniprogram/components/metric-board/metric-board';
+const { buildAuditBoard } = require(path.join(root, 'shared/workflowBoard.js'));
+const boardCopy = require(path.join(root, 'shared/locales/zh-CN/workflowBoard.js')).audit;
 const cases = [
   { name: 'ordinary', file: `${venue}pages/venueBooking/venueBooking`, locale: 'venue/pages/venueBooking/venueBooking', styles: [] },
   { name: 'management', file: `${venue}components/pendingApprovals/pendingApprovals`, locale: 'venue/pages/pendingVenueApprovals/pendingVenueApprovals', styles: [`${venue}pages/venueManage/venueManage.wxss`] },
@@ -43,28 +46,44 @@ const cases = [
 async function render(page, size, item, state = {}) {
   const data = {
     localeCopy: require(path.join(root, `shared/locales/zh-CN/generated/subpackages/${item.locale}.js`)),
-    pending: [], lastUpdateTime: '', loading: false, hasActiveAssignment: true, canCreateVenueResources: true,
+    pending: [], pendingBoard: null, loadError: '', lastUpdateTime: '', loading: false, hasActiveAssignment: true, canCreateVenueResources: true,
     venueSaving: false, deletingVenue: '', historyAvailable: true,
     ...state
   };
-  const markup = fragment(`${item.file}.wxml`, item.className || 'pending-toolbar')
-    .replace(/\{\{([\s\S]*?)\}\}/g, (_, expression) => String(vm.runInNewContext(expression, data)));
+  const interpolate = (source, values) => source.replace(/\{\{([\s\S]*?)\}\}/g, (_, expression) => {
+    if (expression.startsWith('pendingBoard.') && !values.pendingBoard) return '';
+    return String(vm.runInNewContext(expression, values));
+  });
+  const markup = interpolate(fragment(`${item.file}.wxml`, item.className || 'pending-toolbar'), data);
+  const compact = data.pendingBoard && interpolate(fragment(`${metric}.wxml`, 'metric-board metric-compact'),
+    { model: data.pendingBoard, item: {} });
   const sheets = ['miniprogram/app.wxss', ...item.styles, `${item.cssFile || item.file}.wxss`];
+  if (compact) sheets.push(`${metric}.wxss`);
   await page.setViewportSize(size);
   await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}${sheets.map(file => css(file, size.width)).join('\n')}*{animation:none!important;transition:none!important}</style><page><view class="page"><view class="card">${markup}</view></view></page>`);
-  await page.evaluate(() => {
+  await page.evaluate(content => {
+    const board = document.querySelector('metric-board');
+    if (board && content) {
+      const title = [...board.childNodes];
+      board.innerHTML = content;
+      board.querySelector('slot').replaceWith(...title);
+    }
     for (const node of document.querySelectorAll('*')) {
       const condition = node.getAttribute('wx:if');
-      if (condition !== null && ['false', 'undefined', 'null', '0', ''].includes(condition)) node.remove();
+      if (condition !== null) {
+        if (['false', 'undefined', 'null', '0', ''].includes(condition)) node.remove();
+        else if (node.nextElementSibling?.hasAttribute('wx:else')) node.nextElementSibling.remove();
+      }
       if (node.getAttribute('disabled') === 'false') node.removeAttribute('disabled');
     }
-  });
+  }, compact);
 }
 
 for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1280, height: 800 }]) {
   for (const item of cases) {
     test(`native ${item.name} empty pending toolbar keeps compact inline actions at ${size.width}px`, async ({ page }) => {
       await render(page, size, item);
+      await expect(page.locator('metric-board')).toHaveCount(0);
       const buttons = page.locator('.pending-toolbar-action');
       await expect(buttons).toHaveCount(item.name === 'audit' ? 1 : 2);
       const boxes = await buttons.evaluateAll(nodes => nodes.map(node => {
@@ -94,6 +113,30 @@ for (const size of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { 
       }
     });
   }
+
+  test(`native audit totals and refresh share the pending toolbar at ${size.width}px`, async ({ page }) => {
+    const item = cases.find(entry => entry.name === 'audit');
+    const labels = require(path.join(root, `shared/locales/zh-CN/generated/subpackages/${item.locale}.js`));
+    const pending = Array.from({ length: 10 }, (_, index) => ({ round: index < 2 ? 2 : 1 }));
+    const pendingBoard = buildAuditBoard(pending, boardCopy, labels);
+    await render(page, size, item, { pending, pendingBoard });
+    const row = page.locator('.pending-toolbar');
+    const refresh = row.locator('[bindtap="loadData"]');
+    await expect(refresh).toBeEnabled();
+    await expect(row.locator('.section-title')).toHaveText(labels.copy_5aaf844f1e);
+    await expect(row.locator('.metric-number')).toHaveText('10');
+    await expect(row.locator('.metric-note')).toHaveText(boardCopy.resubmitted(2));
+    await expect(row.locator('.metric-legend, .metric-track')).toHaveCount(0);
+    const summary = await row.locator('.metric-compact').boundingBox();
+    const button = await refresh.boundingBox();
+    const toolbar = await row.boundingBox();
+    expect(summary.x + summary.width).toBeLessThanOrEqual(button.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(toolbar.x + toolbar.width + 1);
+    expect(Math.abs(summary.y + summary.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+    await render(page, size, item, { pending, pendingBoard, loading: true });
+    await expect(row.locator('metric-board')).toHaveCount(0);
+    await expect(refresh).toBeDisabled();
+  });
 
   test(`native venue add leaves space for heading at ${size.width}px`, async ({ page }) => {
     const header = {

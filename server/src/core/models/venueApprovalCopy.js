@@ -6,7 +6,8 @@ const { lockOrganizationDictionaryWrites } = require('../services/dictionaryUsag
 const { normalizeFlowSteps } = require('../../modules/venue/utils/approvalFlowValidation');
 const natureRulePolicy = require('../services/natureRulePolicy');
 const identityNatureRule = require('./identityNatureRule');
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const { ID, sortedReferences, targetResolver } = require('./organizationCopyReferences');
+const MAX_REFERENCES = 1000;
 const DIMENSIONS = [['department', 'Department'], ['identity', 'Identity'], ['workGroup', 'WorkGroup']];
 function fail(code = 'config_copy_invalid') { throw Object.assign(new Error(code), { code }); }
 function translateRule(raw, translate) {
@@ -29,7 +30,7 @@ function translateRule(raw, translate) {
 }
 function normalize(raw) {
   if (!raw || typeof raw.name !== 'string' || !raw.name.trim() || Array.from(raw.name).length > 200
-    || !Array.isArray(raw.references) || raw.references.length > 1000 || !ID.test(raw.venueReference || '')
+    || !Array.isArray(raw.references) || raw.references.length > MAX_REFERENCES || !ID.test(raw.venueReference || '')
     || !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > 12
     || ['allowUserSelect', 'allowDesignateFirst', 'allowDesignateNext'].some(key => typeof raw[key] !== 'boolean')) fail();
   const entries = new Map();
@@ -66,13 +67,7 @@ function indexes(data) {
 }
 module.exports = {
   normalize,
-  references(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > 1000) fail('config_copy_reference');
-    return Object.fromEntries(Object.keys(raw).sort().map(key => {
-      if (!ID.test(key) || typeof raw[key] !== 'string' || !ID.test(raw[key])) fail('config_copy_reference');
-      return [key, raw[key]];
-    }));
-  },
+  references(raw) { return sortedReferences(raw, MAX_REFERENCES); },
   async source(connection, orgId, id) {
     const [flows] = await connection.query('SELECT * FROM venue_approval_flows WHERE org_id=? AND id=? FOR SHARE', [orgId, id]);
     if (!flows.length) fail('config_copy_missing');
@@ -116,11 +111,7 @@ module.exports = {
     if (!venues.length) fail('config_copy_reference');
     await lockOrganizationDictionaryWrites(orgId, connection);
     const data = indexes(await directory.catalog(connection, orgId, true));
-    const translate = (kind, token) => {
-      const id = mapping[token];
-      if (!data[kind].has(id)) fail('config_copy_reference');
-      return id;
-    };
+    const translate = targetResolver(mapping, data);
     const steps = payload.steps.map(step => Object.assign({}, step, { rules: step.rules.map(rule => translateRule(rule, translate)) }));
     for (const rule of steps.flatMap(step => step.rules)) {
       await identityNatureRule.validate(connection, orgId, rule.natureIds, rule.specificIdentityId);

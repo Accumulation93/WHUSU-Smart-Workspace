@@ -21,6 +21,20 @@ page,
 .ui-sheet-overlay,
 .ui-portal-surface {
   --ui-blue-700: #2563eb;
+  --ui-metric-teal: #008b85;
+  --ui-metric-mint: #35caa5;
+  --ui-metric-amber: #dd771b;
+  --ui-metric-gold: #f8b94d;
+  --ui-metric-sky: #0489c8;
+  --ui-metric-ice: #4ac8e7;
+  --ui-metric-indigo: #455cc9;
+  --ui-metric-periwinkle: #829af4;
+  --ui-blue-400: #60a5fa;
+  --ui-chip-sky-bg: rgba(224, 242, 254, 0.76);
+  --ui-result-progress-bg: rgba(226,232,240,0.9);
+  --ui-card-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.8), rgba(248, 251, 255, 0.72));
+  --ui-field-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(246, 249, 255, 0.88));
+  --ui-field-shadow: 0 4px 9px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.84);
   --ui-weight-object: 700;
   --ui-weight-body: 400;
   --ui-choice-fill: linear-gradient(135deg, rgba(255,255,255,.98), rgba(242,247,255,.94));
@@ -3815,4 +3829,21 @@ page .ui-overlay .ui-dialog-shell:focus-within {
   .ui-portal-surface--typing .personnel-picker-footer > .object-picker-feedback {
     max-width: min(120px, max(72px, calc(100vw - 308px)));
   }
+}
+
+@keyframes ui-metric-extend {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes ui-metric-fade {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+.ui-metric-rise {
+  transform-origin: left center;
+  animation: ui-metric-extend 360ms cubic-bezier(.22,.75,.24,1);
+}
+.ui-metric-reveal { animation: ui-metric-fade 300ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-metric-rise, .ui-metric-reveal { animation: none; }
 }

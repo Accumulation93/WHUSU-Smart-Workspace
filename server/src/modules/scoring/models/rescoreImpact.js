@@ -1,6 +1,7 @@
 'use strict';
 
 const { safeString } = require('../../../utils/helpers');
+const scoreAudit = require('./scoreAuditHistory');
 
 async function lockRuleBasis(connection, orgId, ruleId) {
   const [[rule], [clauses], [configs], [policies]] = await Promise.all([
@@ -67,6 +68,7 @@ async function deleteRecords(connection, orgId, recordIds) {
   const ids = (Array.isArray(recordIds) ? recordIds : []).map(safeString).filter(Boolean);
   for (let offset = 0; offset < ids.length; offset += 500) {
     const batch = ids.slice(offset, offset + 500);
+    await scoreAudit.invalidate(connection, orgId, batch);
     const [result] = await connection.query(
       `DELETE FROM score_records WHERE org_id = ? AND id IN (${batch.map(() => '?').join(',')})`,
       [orgId, ...batch]
@@ -110,6 +112,8 @@ async function lockEntryRecords(connection, orgId, items) {
 }
 
 async function resetEntries(connection, orgId, templateId, count) {
+  const captured = await scoreAudit.captureObjectives(connection, orgId, { templateId });
+  if (captured !== count) throw Object.assign(new Error(), { code: 'rescore_record_count_changed' });
   const [result] = await connection.query(
     `DELETE v FROM score_objective_values v JOIN score_objective_items i
        ON i.org_id=v.org_id AND i.activity_id=v.activity_id AND i.id=v.item_id

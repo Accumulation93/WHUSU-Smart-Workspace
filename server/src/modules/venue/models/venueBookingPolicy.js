@@ -12,6 +12,23 @@ async function getByVenueId(venueId) {
   return rows[0] || null;
 }
 
+async function getByVenueIdsForOrg(venueIds, orgId) {
+  const ids = [...new Set(venueIds)];
+  const rows = [];
+  for (let start = 0; start < ids.length; start += 500) {
+    const batch = ids.slice(start, start + 500);
+    const [policies] = await pool.query(
+      `SELECT id, venue_id, org_id, open_advance_mode, open_advance_days, open_advance_minutes,
+              deadline_advance_mode, deadline_advance_days, deadline_advance_minutes
+         FROM venue_booking_policies
+        WHERE org_id = ? AND venue_id IN (${batch.map(() => '?').join(',')})`,
+      [orgId, ...batch]
+    );
+    rows.push(...policies);
+  }
+  return rows;
+}
+
 async function upsert(venueId, data, conn) {
   const orgId = await getCurrentOrgId();
   const db = conn || pool;
@@ -42,4 +59,4 @@ async function upsert(venueId, data, conn) {
   );
 }
 
-module.exports = { getByVenueId, upsert };
+module.exports = { getByVenueId, getByVenueIdsForOrg, upsert };

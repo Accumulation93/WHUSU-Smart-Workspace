@@ -1,153 +1,153 @@
 'use strict';
 
-function groupTitle(group,copy,extension){
-const source=group||{};
-if(extension&&['all_objects','object_groups','specific_objects'].includes(source.scopeType))return({all_objects:extension.allObjects,object_groups:extension.objectGroups,specific_objects:extension.specifiedObjects})[source.scopeType];
-return({own_results:copy.publicationGroupOwn,
-same_department_identity:copy.publicationGroupDepartment,same_department_all:copy.publicationGroupDepartment,
-same_work_group_identity:copy.publicationGroupWorkGroup,same_work_group_all:copy.publicationGroupWorkGroup,
-all_people:copy.publicationGroupOrganization})[source.scopeType]||copy.publicationGroupUnknown;
+function groupTitle(a,b,d){
+const r=a||{};
+if(d&&['all_objects','object_groups','specific_objects'].includes(r.scopeType))return({all_objects:d.allObjects,object_groups:d.objectGroups,specific_objects:d.specifiedObjects})[r.scopeType];
+return({own_results:b.publicationGroupOwn,
+same_department_identity:b.publicationGroupDepartment,same_department_all:b.publicationGroupDepartment,
+same_work_group_identity:b.publicationGroupWorkGroup,same_work_group_all:b.publicationGroupWorkGroup,
+all_people:b.publicationGroupOrganization})[r.scopeType]||b.publicationGroupUnknown;
 }
 
-function groupIdentity(group){
-return['same_department_identity','same_work_group_identity'].includes(group.scopeType)
-?String(group.targetIdentityName||'').trim():'';
+function groupIdentity(a){
+return['same_department_identity','same_work_group_identity'].includes(a.scopeType)
+?String(a.targetIdentityName||'').trim():'';
 }
 
 function memberView(member){
-const facts=member.displayFacts||{};
-return Object.assign({},member,{department:facts.departmentName||'',identity:facts.identityCategoryName||'',
-workGroup:facts.workGroupName||'',grade:facts.gradeName||''});
+const o=member.displayFacts||{};
+return Object.assign({},member,{department:o.departmentName||'',identity:o.identityCategoryName||'',
+workGroup:o.workGroupName||'',grade:o.gradeName||''});
 }
 
-const ROWS_PER_PAGE=16;
+const k=16;
 
-function appendResultBatch(previous,response){
-if(!response.page|| !response.page.offset)return response;
-const prior=new Map(previous.groups.map(group=>[group.clauseId,group.members]));
-return Object.assign({},response,{page:Object.assign({},response.page,{stats:previous.page.stats}),
-groups:response.groups.map(group=>Object.assign({},group,{
-members:(prior.get(group.clauseId)||[]).concat(group.members)
+function appendResultBatch(y,j){
+if(!j.page|| !j.page.offset)return j;
+const E=new Map(y.groups.map(a=>[a.clauseId,a.members]));
+return Object.assign({},j,{page:Object.assign({},j.page,{stats:y.page.stats}),
+groups:j.groups.map(a=>Object.assign({},a,{
+members:(E.get(a.clauseId)||[]).concat(a.members)
 }))});
 }
 
-function resultPage(group,pageIndex){
-const members=group.members;
-const count=Number.isSafeInteger(group.memberCount)?group.memberCount:members.length;
-const page=Math.max(0,Math.min(pageIndex||0,Math.ceil(count/ROWS_PER_PAGE)-1));
-const start=page*ROWS_PER_PAGE;
-const shown=members.slice(start,start+ROWS_PER_PAGE).map((member,index)=>Object.assign({},member,{rank:start+index+1}));
-return Object.assign({},group,{members:shown,memberCount:count,page,hasPrevious:page>0,hasNext:start+ROWS_PER_PAGE<count,
-awaitingPage:shown.length<Math.min(ROWS_PER_PAGE,count-start)});
+function resultPage(a,F){
+const z=a.members;
+const p=Number.isSafeInteger(a.memberCount)?a.memberCount:z.length;
+const page=Math.max(0,Math.min(F||0,Math.ceil(p/k)-1));
+const l=page*k;
+const A=z.slice(l,l+k).map((member,G)=>Object.assign({},member,{rank:l+G+1}));
+return Object.assign({},a,{members:A,memberCount:p,page,hasPrevious:page>0,hasNext:l+k<p,
+awaitingPage:A.length<Math.min(k,p-l)});
 }
 
-function formatAward(template,values){
-return template.replace(/\{([a-z]+)\}/g,(match,key)=>Object.prototype.hasOwnProperty.call(values,key)?values[key]:match);
+function formatAward(H,B){
+return H.replace(/\{([a-z]+)\}/g,(I,key)=>Object.prototype.hasOwnProperty.call(B,key)?B[key]:I);
 }
 
-function targetIdentityOf(item){
-return item.targetIdentityId||item.targetIdentity||'';
+function targetIdentityOf(c){
+return c.targetIdentityId||c.targetIdentity||'';
 }
 
-function targetKey(item){
-return item.targetKind==='object'?item.objectId||item.targetObjectId||item.id:item.targetAssignmentId||item.assignmentId;
+function targetKey(c){
+return c.targetKind==='object'?c.objectId||c.targetObjectId||c.id:c.targetAssignmentId||c.assignmentId;
 }
 
-function awardGroups(merit,home,copy,extension){
-const objectMode=merit.targetKind==='object'&&extension;
-const groups=new Map();
-const byClause=new Map();
-const byIdentity=new Map();
-for(const clause of merit.clauses||[]){
-const identity=targetIdentityOf(clause);
-const key=clause.ruleId?JSON.stringify([clause.ruleId,identity]):clause.id;
-let group=groups.get(key);
-if(!group){
-group={key:clause.id||key,label:objectMode?groupTitle(clause,home.text,extension):clause.targetIdentity||home.text.unclassified,clauses:[],members:[],limit:0,exact:false};
-groups.set(key,group);
-const matches=byIdentity.get(identity)||[];
-matches.push(group);
-byIdentity.set(identity,matches);
+function awardGroups(s,h,b,d){
+const t=s.targetKind==='object'&&d;
+const f=new Map();
+const C=new Map();
+const u=new Map();
+for(const clause of s.clauses||[]){
+const i=targetIdentityOf(clause);
+const key=clause.ruleId?JSON.stringify([clause.ruleId,i]):clause.id;
+let a=f.get(key);
+if(!a){
+a={key:clause.id||key,label:t?groupTitle(clause,h.text,d):clause.targetIdentity||h.text.unclassified,clauses:[],members:[],limit:0,exact:false};
+f.set(key,a);
+const m=u.get(i)||[];
+m.push(a);
+u.set(i,m);
 }
-group.clauses.push(clause);
-group.limit=Math.max(group.limit,Number(clause.quotaLimit)||0);
-group.exact=group.exact||Boolean(clause.requireExactQuota);
-if(clause.id)byClause.set(clause.id,group);
-}
-
-for(const member of merit.meritList||[]){
-const identity=member.identityCategoryId||member.identityId||member.identity||'';
-const matches=byIdentity.get(identity)||[];
-let group=byClause.get(member.clauseId);
-if(!group&& !member.clauseId&&matches.length===1)group=matches[0];
-if(!group){
-const key='saved:'+(member.clauseId||identity);
-group=groups.get(key);
-if(!group){
-group={key,label:objectMode?extension.objectAwardList:member.identity||home.text.unclassified,clauses:[],members:[],limit:0,exact:false};
-groups.set(key,group);
-}
-}
-group.members.push(member);
+a.clauses.push(clause);
+a.limit=Math.max(a.limit,Number(clause.quotaLimit)||0);
+a.exact=a.exact||Boolean(clause.requireExactQuota);
+if(clause.id)C.set(clause.id,a);
 }
 
-return Array.from(groups.values(),group=>({...group,
-quota:objectMode?(group.limit?formatAward(group.exact?extension.exactObjectQuota:extension.maximumObjectQuota,{count:group.limit}):group.clauses.length?extension.unlimitedObjects:''):group.limit?(group.exact?home.format.exactQuota(group.limit):home.format.maximumQuota(group.limit)):group.clauses.length?home.text.unlimitedPeople:'',
-savedCount:formatAward(copy.savedCount,{saved:group.members.length}),
-overCount:group.limit&&group.members.length>group.limit?formatAward(copy.savedOverCount,{extra:group.members.length-group.limit}):''
+for(const member of s.meritList||[]){
+const i=member.identityCategoryId||member.identityId||member.identity||'';
+const m=u.get(i)||[];
+let a=C.get(member.clauseId);
+if(!a&& !member.clauseId&&m.length===1)a=m[0];
+if(!a){
+const key='saved:'+(member.clauseId||i);
+a=f.get(key);
+if(!a){
+a={key,label:t?d.objectAwardList:member.identity||h.text.unclassified,clauses:[],members:[],limit:0,exact:false};
+f.set(key,a);
+}
+}
+a.members.push(member);
+}
+
+return Array.from(f.values(),a=>({...a,
+quota:t?(a.limit?formatAward(a.exact?d.exactObjectQuota:d.maximumObjectQuota,{count:a.limit}):a.clauses.length?d.unlimitedObjects:''):a.limit?(a.exact?h.format.exactQuota(a.limit):h.format.maximumQuota(a.limit)):a.clauses.length?h.text.unlimitedPeople:'',
+savedCount:formatAward(b.savedCount,{saved:a.members.length}),
+overCount:a.limit&&a.members.length>a.limit?formatAward(b.savedOverCount,{extra:a.members.length-a.limit}):''
 }));
 }
 
-function awardSummary(groups,roster,home,extension){
+function awardSummary(f,D,h,d){
 return{
-savedCount:roster.length,
-requiredCount:groups.length&&groups.every(group=>group.exact&&group.limit)
-?extension?formatAward(extension.exactObjectQuota,{count:groups.reduce((total,group)=>total+group.limit,0)}):home.format.exactQuota(groups.reduce((total,group)=>total+group.limit,0)):'',
-departmentCount:new Set(roster.map(member=>member.departmentId||member.department).filter(Boolean)).size
+savedCount:D.length,
+requiredCount:f.length&&f.every(a=>a.exact&&a.limit)
+?d?formatAward(d.exactObjectQuota,{count:f.reduce((v,a)=>v+a.limit,0)}):h.format.exactQuota(f.reduce((v,a)=>v+a.limit,0)):'',
+departmentCount:new Set(D.map(member=>member.departmentId||member.department).filter(Boolean)).size
 };
 }
 
-function awardPicker(group,candidates){
-const clauseIds=group.clauses.map(clause=>clause.id);
-const identity=targetIdentityOf(group.clauses[0]||{});
-const saved=new Set(group.members.map(targetKey).filter(Boolean));
-const options=candidates.filter(item=>Array.isArray(item.clauseIds)?item.clauseIds.some(id=>clauseIds.includes(id)):targetIdentityOf(item)===identity)
-.map(item=>item.targetKind==='object'?{...item,id:targetKey(item)}:({...item,assignmentId:item.assignmentId||item.targetAssignmentId||item.id}));
-return{clauseIds,options,selected:options.filter(item=>saved.has(targetKey(item))
-||(!Array.isArray(item.clauseIds)&& !saved.size&&group.members.length&&item.isSelected))};
+function awardPicker(a,J){
+const clauseIds=a.clauses.map(clause=>clause.id);
+const i=targetIdentityOf(a.clauses[0]||{});
+const q=new Set(a.members.map(targetKey).filter(Boolean));
+const options=J.filter(c=>Array.isArray(c.clauseIds)?c.clauseIds.some(id=>clauseIds.includes(id)):targetIdentityOf(c)===i)
+.map(c=>c.targetKind==='object'?{...c,id:targetKey(c)}:({...c,assignmentId:c.assignmentId||c.targetAssignmentId||c.id}));
+return{clauseIds,options,selected:options.filter(c=>q.has(targetKey(c))
+||(!Array.isArray(c.clauseIds)&& !q.size&&a.members.length&&c.isSelected))};
 }
 
-function awardSelectionNotice(group,selected,copy){
-if(group.limit&&selected>group.limit)return formatAward(copy.selectFewer,{extra:selected-group.limit});
-if(group.exact&&selected<group.limit)return formatAward(copy.selectMore,{missing:group.limit-selected});
+function awardSelectionNotice(a,e,b){
+if(a.limit&&e>a.limit)return formatAward(b.selectFewer,{extra:e-a.limit});
+if(a.exact&&e<a.limit)return formatAward(b.selectMore,{missing:a.limit-e});
 return'';
 }
 
-function awardSaveNotice(result,group,selected,copy){
-const codes=[result.code,result.status];
-if(codes.includes('quota_mismatch')||codes.includes('quota_exceeded')){
-const required=Number(result.quotaLimit)||group.limit;
-if(!required||selected===required)return copy.saveRulesChanged;
-if(codes.includes('quota_exceeded'))return selected>required
-?formatAward(copy.saveOverMaximum,{required,extra:selected-required}):copy.saveRulesChanged;
-return selected<required?formatAward(copy.saveTooFew,{required,missing:required-selected})
-:formatAward(copy.saveTooMany,{required,extra:selected-required});
+function awardSaveNotice(w,a,e,b){
+const g=[w.code,w.status];
+if(g.includes('quota_mismatch')||g.includes('quota_exceeded')){
+const required=Number(w.quotaLimit)||a.limit;
+if(!required||e===required)return b.saveRulesChanged;
+if(g.includes('quota_exceeded'))return e>required
+?formatAward(b.saveOverMaximum,{required,extra:e-required}):b.saveRulesChanged;
+return e<required?formatAward(b.saveTooFew,{required,missing:required-e})
+:formatAward(b.saveTooMany,{required,extra:e-required});
 }
-if(codes.includes('duplicate_hr')||codes.includes('designation_conflict'))return copy.saveAlreadyAssigned;
-if(['invalid_hr','out_of_scope'].some(code=>codes.includes(code)))return copy.saveCandidateChanged;
-if(['invalid_params','invalid_clause','not_found'].some(code=>codes.includes(code)))return copy.saveRulesChanged;
-if(codes.includes('not_published'))return copy.savePublicationClosed;
-if(['forbidden','no_permission','authorization_forbidden','work_context_required'].some(code=>codes.includes(code)))return copy.saveNoPermission;
-return copy.saveFailed;
-}
-
-function awardSaveIsUnknown(error){
-return!error.status||error.status==='network_failed'||error.statusCode>=500;
+if(g.includes('duplicate_hr')||g.includes('designation_conflict'))return b.saveAlreadyAssigned;
+if(['invalid_hr','out_of_scope'].some(n=>g.includes(n)))return b.saveCandidateChanged;
+if(['invalid_params','invalid_clause','not_found'].some(n=>g.includes(n)))return b.saveRulesChanged;
+if(g.includes('not_published'))return b.savePublicationClosed;
+if(['forbidden','no_permission','authorization_forbidden','work_context_required'].some(n=>g.includes(n)))return b.saveNoPermission;
+return b.saveFailed;
 }
 
-function awardSavedMatches(group,selected){
-const saved=new Set(group.members.map(targetKey));
-return group.members.length===selected.length&&selected.every(id=>saved.has(id));
+function awardSaveIsUnknown(x){
+return!x.status||x.status==='network_failed'||x.statusCode>=500;
+}
+
+function awardSavedMatches(a,e){
+const q=new Set(a.members.map(targetKey));
+return a.members.length===e.length&&e.every(id=>q.has(id));
 }
 
 module.exports={groupTitle,groupIdentity,memberView,appendResultBatch,resultPage,

@@ -204,6 +204,7 @@ async function run() {
       '../../config/db': failDatabase
     }
   );
+  assert.strictEqual(routeHandler(hrProfileRouter, '/saveHrProfileTemplate'), require('../src/middleware/retiredEndpoint'));
   assertRetiredResponse(await invoke(hrProfileRouter, '/saveHrProfileTemplate'), '/saveHrProfileTemplate');
 
   const venueApprovalAdminRouter = loadRouter(

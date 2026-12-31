@@ -239,7 +239,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
             if (name.endsWith('/utils/orgSession')) return {
               beginRequest() { return {}; }, isRequestCurrent() { return true; }, getSnapshot() { return { role: 'user' }; }
             };
-            if (name.includes('/locales/') || name.endsWith('/scoringPublicationView')) {
+            if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/scoringPublicationView')) {
               return require(path.resolve(path.dirname(source), name));
             }
             return {};

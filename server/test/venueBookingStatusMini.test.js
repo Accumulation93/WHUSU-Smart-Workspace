@@ -33,7 +33,7 @@ function setup(t, name) {
   const state = { rows: [row('a')], pending: [], denied: false };
   let page;
   const env = { wx, Date, setTimeout, clearTimeout, Page(value) { page = value; }, require(key) {
-    if (key.includes('/locales/') || key.endsWith('/dateTime') || key.endsWith('/venueBookingDetail')) return load(key);
+    if (key.endsWith('/operationEvents') || key.includes('/locales/') || key.endsWith('/dateTime') || key.endsWith('/venueBookingDetail')) return load(key);
     if (key.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 80 }) };
     if (key.endsWith('/authContext')) return { getRuntimeProfile: () => ({}) };
     if (key.endsWith('/orgSession')) return session;
@@ -127,7 +127,12 @@ test('嵌入式场地管理退到后台和卸载后不再更新，身份变化�
   let component;
   const file = path.join(pages, 'venueManage/venueManagement.js');
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Component(value) { component = value; },
-    require: () => page.behaviors[0] }, { filename: file });
+    require(name) {
+      assert.equal(name, './venueManagementBehavior');
+      const behavior = page.behaviors.find(item => item.methods && item.methods.loadBookingsData);
+      assert.ok(behavior);
+      return behavior;
+    } }, { filename: file });
   await page.loadBookingsData();
   assert.ok(page._stopBookingStatusClock);
   component.pageLifetimes.hide.call(page);

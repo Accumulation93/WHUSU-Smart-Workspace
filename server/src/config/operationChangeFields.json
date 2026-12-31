@@ -1,0 +1,12 @@
+[
+  "status", "version", "enabled", "exists", "configured",
+  "startAt", "endAt", "start", "end", "startTime", "endTime", "timeStart", "timeEnd",
+  "currentStep", "stepCount", "stepIndex", "step", "currentStepIndex", "round", "approvalRound",
+  "participantCount", "count", "type", "scope", "action", "active", "isActive",
+  "role", "frozen", "assigned", "validFrom", "validUntil",
+  "departmentId", "identityId", "workGroupId",
+  "rejectStep", "targetCount", "attending", "allDay",
+  "publishedVersion", "effect", "capabilityCount", "subjectCount", "scopeCount",
+  "affectedRuleCount", "natureCount", "departmentChanged", "pendingCount", "fieldCount",
+  "nameChanged", "descriptionChanged"
+]

@@ -1,6 +1,6 @@
 'use strict';
-const pickerList = require('../../utils/pickerList');
-const { groupLabels, shortGroupName, buildAssignmentLabelSearch } = require('../../utils/workGroupLabels');
+const pickerList = require('../../../../../utils/pickerList');
+const { groupLabels, shortGroupName, buildAssignmentLabelSearch } = require('../../../../../utils/workGroupLabels');
 const personnelPicker = require('../../../../../locales/zh-CN/personnelPicker');
 
 function text(value) {

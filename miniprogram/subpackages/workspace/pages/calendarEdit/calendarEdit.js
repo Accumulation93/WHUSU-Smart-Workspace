@@ -3,6 +3,7 @@ const copy = require('../../../../locales/zh-CN/calendar');
 const common = require('../../../../locales/zh-CN/common');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('!')],
   data: { copy, common, navTopPx: 0, navigationTitle: copy.title + ' - ' + common.brandName, failed: false },
   onLoad: function(options) {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });

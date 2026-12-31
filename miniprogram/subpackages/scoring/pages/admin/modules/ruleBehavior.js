@@ -270,6 +270,7 @@ function requireRuleSelection(page) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!addClauseTemplateConfig buildClauseTemplateListPatch callRuleSaveWithRescore cancelClauseTemplateConfigEdit closeRuleObjectPicker closeRuleScorerPicker confirmRuleNatureScope confirmRuleObjectPicker confirmRuleScorerPicker editRule generateDefaultRules generateRuleCategories generateRuleCategoriesSafe loadRuleList onRuleFieldInput onRuleFilterChange onRuleScorerDepartmentChange onRuleScorerIdentityChange onRuleTargetIdentityChange onUnknownRatioRuleEditorUpdate openScorerTaskPage refreshRuleNatureChoices reloadRuleListAfterSave reloadRuleListWithRetry resetRuleClauseDraft saveActivityUnknownRatioPolicy setRuleListState toggleRuleNature upsertRuleListItem validateRuleNatures')],
   data: { ruleTemplateModes: ['subjective', 'objective'], ruleCommon, ruleActivityUnknownRatioMaxPercent:'', ruleScorerSelectionOptions:[scopeCopy.conditions,scopeCopy.assignments],ruleWorkGroups:[],rulePickingTarget:false,ruleTargetPeople:[],ruleScorerRows:[],ruleTargetRows:[],ruleTargetSummaries:[],ruleScorerPicker:false,ruleObjectPicker:false,ruleCriterionTitle:'',ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupSummary:'',ruleObjects:[], ruleRelations: relations, ruleNatureList: [], ruleScorerNatureOptions: [], ruleTargetNatureOptions: [], ruleScorerIdentities: [], ruleTargetIdentities: [] },
   methods: {
     onRuleScorerSelection(e) {

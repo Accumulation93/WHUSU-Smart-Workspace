@@ -87,6 +87,7 @@ async function openResults(page, capabilities = [readResults, readTasks, 'scorin
       filterOptions: { objectGroups: ['Projects', 'Clubs'], sourceTypes: ['custom'] },
       stats: {
         totalMembers: overviewRows.length, scoredMembers: overviewRows.filter(row => row.finalScore != null).length,
+        unknownRatio: state.unknownRatio,
         recordCount: overviewRows.reduce((sum, row) => sum + row.submittedScorerCount, 0), completedMembers: 1
       }
     });
@@ -96,16 +97,30 @@ async function openResults(page, capabilities = [readResults, readTasks, 'scorin
   return state;
 }
 
+async function expectPendingBars(page) {
+  const colors = await board(page).locator('.dashboard-bars .dashboard-track > span').evaluateAll(nodes =>
+    nodes.map(node => getComputedStyle(node).getPropertyValue('--ui-progress-end').trim()));
+  expect(colors).toHaveLength(2);
+  for (const color of colors) expect(color).toMatch(/^hsl\(216, 90%, \d+%\)$/);
+  const lightness = colors.map(color => Number(color.match(/(\d+)%\)$/)[1]));
+  expect(lightness[0]).toBeLessThan(lightness[1]);
+  const ring = await board(page).locator('.dashboard-ring').evaluate(node =>
+    getComputedStyle(node).getPropertyValue('--ui-progress-end'));
+  expect(ring).toMatch(/^hsl\(/);
+  expect(ring).not.toContain('hsl(216,');
+}
+
 async function capture(page, info, key) {
   const card = page.locator('.dashboard-card.card');
   await expect(card.locator('.dashboard-controls .section-title')).toBeVisible();
   await expect(card.getByRole('group', { name: copy.label })).toBeVisible();
   await expect(card.locator('.score-dashboard, .result-summary')).toHaveCount(1);
   await expect(card.locator('.card')).toHaveCount(0);
-  await card.evaluate(element => element.scrollIntoView({ block: 'center' }));
-  const { y, height } = await card.boundingBox();
-  const clip = { x: 0, y, width: page.viewportSize().width, height };
-  await page.screenshot({ path: info.outputPath(key + '.png'), clip, scale: 'css' });
+  const clip = await card.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return { x: 0, y: box.y + scrollY, width: innerWidth, height: box.height };
+  });
+  await page.screenshot({ path: info.outputPath(key + '.png'), fullPage: true, clip, scale: 'css', animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await card.locator('dt, dd, strong').evaluateAll(nodes =>
     nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
@@ -180,10 +195,12 @@ test('selection survives a delayed filter, resets across activities and views, a
   await tab(page, 'scorers').click();
   await expect(board(page).locator('.dashboard-ring')).toHaveText('60%');
   await expect(board(page).locator('.dashboard-bars dd')).toHaveText(['3', '1']);
+  await expectPendingBars(page);
   await capture(page, info, 'scorers');
   await tab(page, 'tasks').click();
   await expect(board(page).locator('.dashboard-ring')).toHaveText('75%');
   await expect(board(page).locator('.dashboard-bars dd')).toHaveText(['8', '2']);
+  await expectPendingBars(page);
   await capture(page, info, 'tasks');
   expect(state.calls).toHaveLength(requests);
   await view(page).selectOption('overview');
@@ -201,6 +218,157 @@ test('selection survives a delayed filter, resets across activities and views, a
   await expect(board(page).locator('.dashboard-counts dd')).toHaveText(['0', '6']);
   await expect(board(page).locator('.dashboard-chart')).toHaveCount(0);
   await capture(page, info, 'empty');
+});
+
+test('unknown answers stay inside the dashboard and activity quotas keep a separate denominator', async ({ page }, info) => {
+  const state = await openResults(page);
+  const policy = { scopeType: 'scorer_activity_total', maxPercent: 15, unknownCount: 9,
+    unknownEligibleCount: 100, scorerCount: 8, violatingScorerCount: 1 };
+  const group = { templateId: 'A', templateName: 'Template A', unknownCount: 1, unknownEligibleCount: 4 };
+  state.unknownRatio = { policies: [policy], templates: [
+    group, { ...group, unknownCount: 2, unknownEligibleCount: 20 },
+    { templateId: 'B', templateName: 'Template B', unknownCount: 0, unknownEligibleCount: 6,
+      scopes: [{ scopeType: 'record', maxPercent: 0 }] }
+  ] };
+  const refresh = page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true });
+  await refresh.click();
+  await expect(controls(page).getByRole('button')).toHaveText(
+    ['summary', 'progress', 'scores', 'records', 'objective', 'unknown', 'comparison'].map(key => copy.tabs[key]));
+  await expect(page.locator('.unknown-summary')).toHaveCount(0);
+  await page.locator('.result-rank-card').first().click();
+  await expect(page.locator('.result-record')).toContainText('Alex');
+  const requests = state.calls.length;
+  await tab(page, 'unknown').click();
+  const cards = board(page).locator('.unknown-summary article');
+  await expect(cards).toHaveCount(3);
+  await expect(board(page).locator('.dashboard-ring')).toHaveText('10%');
+  await expect(board(page).locator('.dashboard-focus span')).toHaveText(copy.unknownTemplateTotal);
+  await expect(board(page).locator('.dashboard-metrics dd')).toHaveText(['3', '30', '1']);
+  await expect(cards.locator('.unknown-value')).toHaveText(['9%', '12.5%', '0%']);
+  await expect(cards.first().locator('.unknown-warning')).toContainText(copy.comparison.ratioSample(1, 8));
+  await expect(cards.locator('.ui-metric-rise')).toHaveCount(2);
+  await expect(board(page).locator('svg')).toHaveCSS('animation-name', 'ui-metric-fade');
+  await expect(cards.first().locator('.ui-metric-rise')).toHaveCSS('animation-name', 'ui-metric-extend');
+  await expect(cards.last()).toContainText(copy.unknownLimit(extension.unknownRatio.scopes.record, 0));
+  await expect(page.locator('.result-record')).toContainText('Alex');
+  expect(state.calls).toHaveLength(requests);
+  await capture(page, info, 'unknown-panel');
+  const percentages = await cards.locator('.dashboard-track').evaluateAll(tracks => tracks.map(track =>
+    Math.round(1000 * track.firstElementChild.getBoundingClientRect().width / track.getBoundingClientRect().width) / 10));
+  expect(percentages).toEqual([9, 12.5, 0]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(board(page).locator('svg')).toHaveCSS('animation-name', 'none');
+  await expect(cards.first().locator('.ui-metric-rise')).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const original = page.viewportSize();
+  for (const width of [320, 390, 520, 900]) {
+    await page.setViewportSize({ width, height: 1024 });
+    expect(await controls(page).evaluate(rail => rail.scrollWidth <= rail.clientWidth + 1)).toBe(true);
+    const lineLengths = await controls(page).locator('button').evaluateAll(buttons => {
+      const lines = new Map();
+      for (const button of buttons) lines.set(button.offsetTop, (lines.get(button.offsetTop) || 0) + 1);
+      return Array.from(lines.values());
+    });
+    expect(lineLengths).not.toContain(1);
+    expect(await cards.evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1))).toBe(true);
+  }
+  await page.setViewportSize(original);
+  state.unknownRatio = { policies: [{ ...policy, unknownCount: 0, unknownEligibleCount: 0,
+    scorerCount: 0, violatingScorerCount: 0 }] };
+  await page.getByLabel(ui.copy_7ee1272d5b, { exact: true }).selectOption('Design');
+  await expect(tab(page, 'unknown')).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.locator('.unknown-value')).toHaveText(copy.missing);
+  await expect(cards).not.toContainText(extension.unknownRatio.results.scorerViolationLabel);
+  await expect(board(page).locator('.dashboard-overview')).toHaveCount(0);
+  await capture(page, info, 'unknown-activity');
+  state.unknownRatio = null;
+  await refresh.click();
+  await expect(tab(page, 'summary')).toHaveAttribute('aria-pressed', 'true');
+  await expect(tab(page, 'unknown')).toHaveCount(0);
+  state.unknownRatio = { templates: [group] };
+  await refresh.click();
+  await expect(tab(page, 'unknown')).toBeVisible();
+  await expect(tab(page, 'summary')).toHaveAttribute('aria-pressed', 'true');
+  await tab(page, 'unknown').click();
+  await expect(board(page).locator('.dashboard-ring')).toHaveText('25%');
+  await expect(board(page).locator('.unknown-summary')).toHaveCount(0);
+  await expect(board(page).locator('.dashboard-focus span')).toHaveText(group.templateName);
+  await view(page).selectOption('completion');
+  await expect(tab(page, 'unknown')).toHaveCount(0);
+  await expect(tab(page, 'summary')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('unknown template preview keeps activity warnings visible and expands without fetching', async ({ page }, info) => {
+  const state = await openResults(page);
+  const refresh = page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true });
+  const templates = Array.from({ length: 8 }, (_, i) => ({
+    templateId: String(i), templateName: 'Template ' + String.fromCharCode(65 + i),
+    unknownCount: i % 3 === 0 ? 1 : 0, unknownEligibleCount: 4
+  }));
+  const policies = [{ scopeType: 'scorer_activity_total', maxPercent: 15, unknownCount: 9,
+    unknownEligibleCount: 100, scorerCount: 8, violatingScorerCount: 1 }];
+  const activity = board(page).locator('.unknown-activity');
+  const cards = board(page).locator('.unknown-summary article:not(.unknown-activity)');
+  const toggle = board(page).locator('.unknown-heading button');
+  const exportButton = page.getByRole('button', { name: ui.copy_03f903662b, exact: true });
+  const top = () => exportButton.evaluate(el => el.getBoundingClientRect().top + scrollY);
+  const positions = [];
+  state.unknownRatio = { templates: templates.slice(0, 1), policies };
+  await page.setViewportSize({ width: 320, height: 750 });
+  await refresh.click();
+  await tab(page, 'unknown').click();
+  await expect(board(page).locator('.dashboard-ring')).toHaveText('25%');
+  await expect(board(page).locator('.dashboard-metrics dd')).toHaveText(['1', '4', '1']);
+  await expect(cards).toHaveCount(0);
+  await expect(activity.locator('.unknown-value')).toHaveText('9%');
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await capture(page, info, 'unknown-single');
+  state.unknownRatio = { templates, policies };
+  await refresh.click();
+  await expect(board(page).locator('.dashboard-ring')).toHaveText('9.38%');
+  await expect(board(page).locator('.dashboard-metrics dd')).toHaveText(['3', '32', '1']);
+  await expect(board(page).locator('.unknown-heading strong')).toHaveText(copy.unknownTemplates + ' 8');
+  const requests = state.reads.length;
+  for (const width of [320, 519, 520, 768, 1024]) {
+    await page.setViewportSize({ width, height: 920 });
+    const count = width < 520 ? 2 : 4;
+    await expect(cards).toHaveCount(count);
+    await expect(activity.locator('.unknown-warning')).toContainText(copy.comparison.ratioSample(1, 8));
+    await expect(toggle).toHaveText(ui.copy_0addb950ff);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await capture(page, info, 'unknown-folded-' + width);
+    if (width === 320) await page.screenshot({ path: info.outputPath('unknown-context.png'),
+      fullPage: true, scale: 'css', animations: 'disabled' });
+    const before = await top();
+    await toggle.click();
+    await expect(toggle).toHaveText(ui.copy_5fd0089e2a);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(cards).toHaveCount(8);
+    await expect(cards.last()).toContainText(templates.at(-1).templateName);
+    await expect(activity.locator('.unknown-warning')).toBeVisible();
+    const after = await top();
+    expect(after).toBeGreaterThan(before);
+    positions.push({ width, folded: before, expanded: after });
+    if (width === 320 || width === 520) {
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await capture(page, info, 'unknown-expanded-' + width);
+    }
+    expect(await board(page).locator('.unknown-summary').evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    await toggle.click();
+    await expect(cards).toHaveCount(count);
+  }
+  await info.attach('unknown-export-top', { contentType: 'application/json', body: JSON.stringify(positions) });
+  expect(state.reads.length).toBe(requests);
+  await toggle.click();
+  state.unknownRatio = { templates: templates.slice(0, 4), policies };
+  await refresh.click();
+  await expect(toggle).toHaveCount(0);
+  await expect(cards).toHaveCount(4);
+  await page.setViewportSize({ width: 320, height: 750 });
+  await expect(cards).toHaveCount(2);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('task-only access never loads individual results or offers score charts', async ({ page }) => {
@@ -270,7 +438,10 @@ test('compare object groups and the authorized completion rows independently', a
     await capture(page, info, 'object-' + key);
   }
   await tab(page, 'comparison').click();
-  await expect(dimensions(page).getByRole('button')).toHaveText([copy.comparison.groupName]);
+  await expect(dimensions(page)).toHaveCount(0);
+  await expect(board(page).locator('.dashboard-options strong')).toHaveText([copy.comparison.groupName]);
+  await expect(metrics(page).getByRole('button')).toHaveText(
+    [copy.mean, copy.progressRate, copy.recordTotal, copy.objectiveRate]);
   await expect(board(page).locator('dt strong')).toHaveText(['Projects', 'Clubs']);
   await expect(board(page).locator('.dashboard-reading .muted')).toHaveText([3, 2].map(n => copy.comparison.meanSample(n, true)));
   await capture(page, info, 'comparison-object');
@@ -329,6 +500,10 @@ test('scroll the whole comparison to its last group and display negative scores 
   await expect(summary(page)).toHaveText(['9', '8', '0', '0']);
   await tab(page, 'comparison').click();
   await expect(readings(page)).toHaveText(['90', '80', '75', '50', '30', '10', '0', '-10', copy.missing]);
+  const options = board(page).locator('.dashboard-options');
+  await expect(options.getByRole('button')).toHaveCount(0);
+  await expect(options.locator('strong')).toHaveText([copy.comparison.department, copy.mean]);
+  expect(await options.locator('strong').evaluateAll(nodes => nodes[0].offsetTop === nodes[1].offsetTop)).toBe(true);
   const rows = page.locator('.dashboard-comparison-rows');
   await expect(rows.locator('.dashboard-track i')).toHaveCount(9);
   await capture(page, info, 'comparison-scroll-top');
@@ -341,6 +516,13 @@ test('scroll the whole comparison to its last group and display negative scores 
   const zero = await negative.locator('i').boundingBox();
   expect(Math.abs(fill.x + fill.width - zero.x)).toBeLessThan(1);
   await capture(page, info, 'comparison-scroll-end');
+  overviewRows.forEach((row, index) => { row.identity = index % 2 ? 'Member' : 'Lead'; });
+  await page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true }).click();
+  await expect(metrics(page)).toHaveCount(0);
+  await expect(options.locator('strong')).toHaveText([copy.mean]);
+  await selectDimension(page, 'identity');
+  await expect(readings(page)).toHaveCount(2);
+  await capture(page, info, 'comparison-single-metric');
 });
 
 test('object group and task department filters update the selected dashboard, list and scope together', async ({ page }, info) => {
@@ -410,6 +592,16 @@ test('narrow result-only controls keep the last choice in view and discard incom
   } }));
   await page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true }).click();
   await expect(summary(page)).toHaveText(['3', '2', '2', '1']);
+  await expect(controls(page)).toHaveCount(0);
+  await expect(board(page)).toHaveCount(0);
+  await page.route('**/api/getScoreResults', route => route.fulfill({ json: {
+    status: 'success', stats: { totalMembers: 1, scoredMembers: 1, recordCount: 1, completedMembers: 1,
+      unknownRatio: { templates: [{ templateId: 't', unknownCount: 1, unknownEligibleCount: 4 }] } },
+    overviewRows: [{ targetId: 'p1', name: 'P1', department: 'Design', finalScore: 50 }],
+    pagination: { offset: 1, total: 2, hasMore: false }
+  } }));
+  await page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true }).click();
+  await expect(summary(page)).toHaveText(['1', '1', '1', '1']);
   await expect(controls(page)).toHaveCount(0);
   await expect(board(page)).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 Component({
+behaviors:[require('../../../../../utils/operationEvents').use('save toggle touchField')],
 options:{styleIsolation:'apply-shared'},
 properties:{copy:Object,allowed:Boolean,editing:Boolean,busy:Boolean,savedId:String,name:String,notice:String,fieldFocused:Boolean},
 methods:{

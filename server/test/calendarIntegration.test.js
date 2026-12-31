@@ -296,8 +296,8 @@ async function main() {
     assert.equal(httpActions.length,3);
     httpActions.forEach(row=>{
       const detail=typeof row.detail_json==='string'?JSON.parse(row.detail_json):row.detail_json;
-      assert.equal(detail.actorSnapshot.organizationId,'org');
-      assert.equal(detail.actorSnapshot.assignmentSnapshot.assignmentId,currentActor.assignmentId);
+      assert.ok(detail.bookingId);
+      assert.deepEqual(detail,{bookingId:detail.bookingId,assignmentId:currentActor.assignmentId});
     });
     await root.query("DELETE FROM auth_audit_events WHERE event_type IN ('venue_booking_cancelled','venue_booking_ended')");
     await root.query("UPDATE accounts SET status='frozen' WHERE id='account-a'");
@@ -313,7 +313,7 @@ async function main() {
     assert.equal(actionRows.length,2);
     actionRows.forEach(row=>{
       const detail=typeof row.detail_json==='string' ? JSON.parse(row.detail_json) : row.detail_json;
-      assert.equal(detail.actorSnapshot.assignmentSnapshot.departmentName,'部门甲');
+      assert.deepEqual(detail,{bookingId:'action-test',assignmentId:'joba'});
     });
     await assert.rejects(pool.withTransaction(async connection=>{
       await bookings.updateTimeEnd('action-test','2026-11-05 01:45:00',connection,bookingActor);
@@ -331,9 +331,8 @@ async function main() {
     assert.equal(managerResult.actor.adminGrantId,'test-admin-grant');assert.equal(managerResult.actor.adminLevel,'super_admin');
     await bookings.updateStatus('action-test','cancelled','', '管理取消',null,managerResult.actor);
     const managerAudit=(await root.query("SELECT detail_json FROM auth_audit_events WHERE event_type='venue_booking_cancelled' ORDER BY created_at,id"))[0]
-      .map(row=>typeof row.detail_json==='string'?JSON.parse(row.detail_json):row.detail_json).find(detail=>detail.actorSnapshot.role==='admin');
-    assert.equal(managerAudit.actorSnapshot.adminGrantId,'test-admin-grant');assert.equal(managerAudit.actorSnapshot.adminLevel,'super_admin');
-    assert.equal(managerAudit.actorSnapshot.assignmentSnapshot,null);
+      .map(row=>typeof row.detail_json==='string'?JSON.parse(row.detail_json):row.detail_json).find(detail=>detail.adminGrantId==='test-admin-grant');
+    assert.deepEqual(managerAudit,{bookingId:'action-test',adminGrantId:'test-admin-grant'});
     await root.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261102193000_authorization_runtime_transition.sql'),'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261122153000_unified_identity_assignment_links.sql'),'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261122170000_authorization_grant_sources.sql'),'utf8'));
@@ -366,6 +365,24 @@ async function main() {
     const ordinaryItems=await (await post('getCalendar',window)).json();
     assert.equal(ordinaryItems.status,'success',JSON.stringify(ordinaryItems));
     assert(!ordinaryItems.items.some(event=>event.id===superSaved.id));
+    // 私人日程不锁其他成员。并发重发只创建一条，竞争修改只接受相同版本中的一次。
+    const selfDirectory=await require('../src/core/models/contactDirectory').catalog(root,'org',true,null,'a');
+    assert.deepEqual(selfDirectory.people.map(item=>item.personId),['a']);
+    assert.deepEqual(selfDirectory.people[0].assignments.map(item=>item.id),[currentActor.assignmentId]);
+    const concurrentInput={...input,clientRequestId:'calendar-concurrent-create',recurrence:{frequency:'none'},reminders:[]};
+    const [duplicateCreates,concurrentReads]=await Promise.all([
+      Promise.all(Array.from({length:6},()=>send(concurrentInput))),
+      Promise.all(Array.from({length:3},async()=> (await post('getCalendar',window)).json()))
+    ]);
+    assert(concurrentReads.every(item=>item.status==='success'&&!item.items.some(event=>event.id===superSaved.id)));
+    assert(duplicateCreates.every(item=>item.status==='success'&&item.id&&item.id===duplicateCreates[0].id&&item.version===1));
+    const concurrentId=duplicateCreates[0].id;
+    const modifications=await Promise.all([0,1].map(i=>send({...concurrentInput,id:concurrentId,version:1,title:'并发日程'+i})));
+    assert.deepEqual(modifications.map(item=>item.status).sort(),['calendar_conflict','success']);
+    const [[concurrentRow]]=await root.query('SELECT version,spec_json,creator_context_json FROM calendar_events WHERE org_id=? AND id=?',['org',concurrentId]);
+    assert.equal(concurrentRow.version,2);
+    assert.equal(concurrentRow.spec_json.title,'并发日程'+modifications.findIndex(item=>item.status==='success'));
+    assert.equal(concurrentRow.creator_context_json.assignmentId,currentActor.assignmentId);
     await root.query("UPDATE venue_bookings SET status='approved' WHERE id='booking'");
     const subscriptionResponse=await post('manageCalendarSubscription',{action:'create'});
     assert.equal(subscriptionResponse.status,200);
@@ -423,6 +440,7 @@ async function main() {
     assert.equal((await settingsRevoked.json()).revoked,true);
     const revokedFeed=await fetch('http://127.0.0.1:'+server.address().port+'/api/calendarFeed',{headers:{Authorization:accessHeader}});
     assert.equal(revokedFeed.status,401);
+    await require('./helpers/calendarReminderBatch')(root,pool,input);
     console.log('PASS 日程及场地动作隔离数据库：创建岗位保存回读、真实小程序范围切换后本次及以后保存回读、管理员无岗位、取消保留审批人、提前结束及审计同事务回滚');
   } finally {
     Date.now=realNow;

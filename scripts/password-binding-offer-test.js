@@ -131,7 +131,7 @@ console.log('登录后微信绑定资格、失败隔离、取消及身份切换�
       if (name === './orgSession') return { getSnapshot: () => Object.assign({}, state) };
       if (name === './dateTime') return {};
       if (name === '../locales/zh-CN/generated/utils/api') return {};
-      if (name.startsWith('../locales/') || ['./appToast', './responseFeedback', './apiContracts', './venueFactsView'].includes(name)) return require(path.resolve(__dirname, '../miniprogram/utils', name));
+      if (name.startsWith('../locales/') || ['./appToast', './operationEvents', './responseFeedback', './apiContracts', './venueFactsView'].includes(name)) return require(path.resolve(__dirname, '../miniprogram/utils', name));
       throw new Error(name);
     },
     wx: { request(options) { requests.push(options); return { abort() {} }; } }

@@ -8,6 +8,12 @@ const { superAssignmentId } = require('../services/authorizationIdentityModel');
 async function loadActor(connection, reference, lock = false) {
   if (!reference || !reference.accountId || !reference.sessionId || !reference.contextId
     || !reference.organizationId || !reference.personId) return null;
+  // MySQL 可能先锁人再锁组织，而同组织日程会读取其他成员。先锁定原查询已锁的组织行，
+  // 避免并发请求各持有人与组织互相等待。仍用原关联查询核对账号、会话、组织及角色。
+  if (lock === true) {
+    const [organizations] = await connection.query('SELECT id FROM organizations WHERE id = ? FOR UPDATE', [reference.organizationId]);
+    if (!organizations.length) return null;
+  }
   const suffix = lock ? ' FOR UPDATE' : '';
   const [rows] = await connection.query(`SELECT a.id AS accountId, a.person_id AS personId,
     s.id AS sessionId, s.context_id AS contextId, s.organization_id AS organizationId,

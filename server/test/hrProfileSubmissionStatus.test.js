@@ -6,6 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const Module = require('module');
+const audit = require('../src/utils/operationContext');
 
 function loadIsolated(relative, dependencies) {
   const filename = path.resolve(__dirname, relative);
@@ -23,7 +24,14 @@ function createHarness(options) {
   const settings = options || {};
   const events = [];
   const state = { record: settings.record || null };
-  const connection = {};
+  const connection = { async query(sql, params) {
+    assert.match(sql, /INSERT INTO hr_profile_review_events/);
+    assert.doesNotMatch(sql, /effective_values_snapshot|pending_values_snapshot/);
+    assert.equal(params.length, 7);
+    assert.doesNotMatch(JSON.stringify(params), /有值|待审值/);
+    return [{ affectedRows: 1 }];
+  } };
+  const reviewModel = loadIsolated('../src/core/models/hrProfileReviewEvent.js', { '../../config/db': {} });
   let directoryRows = [];
 
   const router = loadIsolated('../src/core/routes/hrProfile.js', {
@@ -67,12 +75,15 @@ function createHarness(options) {
       getActiveSnapshot: async () => ({ id: 'template-a', edit_mode: settings.editMode || 'direct' })
     },
     '../models/hrProfileField': {
-      getByTemplateId: async () => [
+      getByIds: async (ids) => ids.map(id => ({ id })),
+      getByTemplateId: async () => settings.fields || [
         { id: 'field-required', label: '必填项', type: 'text', required: 1 },
         { id: 'field-optional', label: '选填项', type: 'text', required: 0 }
       ]
     },
-    '../models/hrProfileApplicability': { forMember: async (fields) => fields, applicableFields: (fields) => fields },
+    '../models/hrProfileApplicability': loadIsolated('../src/core/models/hrProfileApplicability.js', {
+      '../../config/db': {}, './hrProfileField': {}, './unifiedIdentity': {}, './authorizationCandidates': {}
+    }),
     '../models/hrProfileRecord': {
       getByHrId: async () => state.record,
       getAll: async () => [],
@@ -81,15 +92,19 @@ function createHarness(options) {
         state.record = { id, audit_status: data.auditStatus };
       },
       update: async (id, data) => {
-        events.push(['record-update', data.auditStatus, data.reviewedAt || null]);
-        state.record = Object.assign({}, state.record, { audit_status: data.auditStatus });
+        const status = data.auditStatus ?? data.audit_status ?? state.record.audit_status;
+        events.push(['record-update', status, data.reviewedAt || null]);
+        state.record = Object.assign({}, state.record, { audit_status: status });
       }
     },
     '../models/hrProfileValue': {
       getByRecordIdAndPending: async (id, pending) => (pending
         ? (settings.pendingRows || [])
         : (settings.effectiveRows || [])),
-      getByRecordIdsAndPending: async () => [],
+      listDirectoryValues: async ids => ids.flatMap(record_id => [
+        ...(settings.effectiveRows || []).map(row => ({ ...row, record_id, is_pending: 0 })),
+        ...(settings.pendingRows || []).map(row => ({ ...row, record_id, is_pending: 1 }))
+      ]),
       removeByRecordIdAndPendingFields: async () => {},
       create: async () => {},
       createMany: async (rows) => {
@@ -98,15 +113,18 @@ function createHarness(options) {
       }
     },
     '../models/hrProfileReviewEvent': {
-      create: async (data) => events.push(['event', data.action, data.reviewerPersonId || '']),
-      listByRecordId: async () => [],
-      getLatestSubmissions: async () => settings.submissions || { self: null, admin: null },
+      create: async (data, conn, change) => {
+        assert.strictEqual(conn, connection);
+        await reviewModel.create(data, conn, change);
+        events.push(['event', data.action, data.reviewerPersonId || '']);
+      },
+      getReviewHistory: async () => ({ reviewHistory: [], submissions: settings.submissions || { self: null, admin: null } }),
       listLatestSubmissionsByRecordIds: async () => new Map()
     },
     '../models/personIdentityOverview': {},
     '../models/unifiedIdentity': {
       lockActiveBusinessSubjects: async () => {},
-      listDirectoryAssignmentSummaries: async () => new Map()
+      listDirectoryAssignmentSummaries: async () => settings.assignmentSummaries || new Map()
     },
     '../../modules/audit/utils/notificationHelper': { createNotification: async () => {} },
     '../../utils/orgContext': { getCurrentOrgId: async () => 'org-a' },
@@ -122,8 +140,10 @@ function createHarness(options) {
       status(code) { statusCode = code; return this; },
       json(value) { result = value; return this; }
     };
-    await layer.route.stack[0].handle(req, res);
-    return { result, statusCode };
+    return audit.runAudit('/api/' + endpoint, () => {}, async () => {
+      await layer.route.stack[0].handle(req, res);
+      return { result, statusCode, changes: audit.currentAudit().changes };
+    });
   }
 
   return {
@@ -185,6 +205,7 @@ async function run() {
   }));
   assert.strictEqual(response.result.status, 'success');
   assert.strictEqual(harness.events[0][1], 'pending', '待审核提交必须保持待审核');
+  assert.deepStrictEqual(response.changes, [{ entity: 'hr_profile_review', id: 'record-a', action: 'maintained' }]);
 
   // 本人提交本来就要求必填齐全：缺必填直接拒绝，不会写库也不留事件。
   harness = createHarness();
@@ -194,6 +215,7 @@ async function run() {
   }));
   assert.strictEqual(response.result.status, 'invalid_params');
   assert.deepStrictEqual(harness.events, [], '缺必填的本人提交不得落库');
+  assert.deepStrictEqual(response.changes, []);
 
   // 必填齐全时本人提交才算生效，并留下本人提交事件。
   harness = createHarness();
@@ -217,6 +239,27 @@ async function run() {
   }));
   assert.strictEqual(response.result.status, 'success');
   assert.strictEqual(harness.events[0][1], 'pending');
+  assert.ok(response.changes[0].id);
+  assert.deepStrictEqual(response.changes, [{ entity: 'hr_profile_review', id: response.changes[0].id, action: 'submitted' }]);
+
+  // 本人直接提交部分字段时，其他待审项仍决定整条记录的状态。
+  harness = createHarness({ record: { id: 'record-a', audit_status: 'pending' },
+    pendingRows: [{ field_id: 'field-optional', field_value: '待审值' }] });
+  response = await harness.request('submitUserHrProfile', userReq({ 'field-required': '有值' }));
+  assert.strictEqual(response.result.status, 'success');
+  assert.strictEqual(harness.events[0][1], 'pending');
+  assert.deepStrictEqual(response.changes, [{ entity: 'hr_profile_review', id: 'record-a', action: 'submitted' }]);
+
+  for (const action of ['approve', 'reject']) {
+    harness = createHarness({ record: { id: 'record-a', audit_status: 'pending' },
+      pendingRows: [{ field_id: 'field-required', field_value: '待审值' }] });
+    const req = adminReq({});
+    req.body = { hrId: 'hr-a', action, reason: '审核意见' };
+    response = await harness.request('reviewHrProfileChange', req);
+    assert.strictEqual(response.result.status, 'success');
+    assert.strictEqual(harness.events.find(item => item[0] === 'record-update')[1], action === 'approve' ? 'approved' : 'rejected');
+    assert.deepStrictEqual(response.changes, [{ entity: 'hr_profile_review', id: 'record-a', action }]);
+  }
 
   // 详情接口必须分别回报本人提交与管理员维护，两者互不覆盖。
   harness = createHarness({
@@ -294,11 +337,39 @@ async function run() {
   assert.strictEqual(response.result.rows[0].maintainedAt, null);
   assert.strictEqual(response.result.rows[0].lastChangedAt, null);
 
+  // 同一请求只读一次字段适用条件，逐个成员保留原字段顺序与同一岗位匹配语义。
+  let ruleReads = 0;
+  let condition = '[{"departmentId":["d1"],"workGroupId":["g1"]}]';
+  const matching = { configurationStatus: 'ready', departmentId: 'd1', workGroupId: 'g1' };
+  const cases = [[matching], [{ ...matching, workGroupId: 'g2' }, { ...matching, departmentId: 'd2' }],
+    [{ ...matching, historical: true }], [{ ...matching, configurationStatus: 'pending' }], []];
+  const members = Array.from({ length: 1000 }, (_, i) => ({ id: 'member-' + i }));
+  const assignmentSummaries = new Map(members.map(({ id }, i) => [id, {
+    assignments: cases[i % cases.length], departments: [], identities: [], workGroups: []
+  }]));
+  harness = createHarness({ assignmentSummaries, fields: [
+    { id: 'scoped', required: 1, get applicability_json() { ruleReads++; return condition; } },
+    { id: 'invalid', required: 1, applicability_json: [{ departmentId: [] }] },
+    { id: 'always', required: 1 }
+  ] });
+  harness.setDirectoryRows(members);
+  for (const matchingIndex of [0, 1]) {
+    response = await harness.request('listHrProfileAdminData', adminReq({}));
+    assert.strictEqual(response.result.status, 'success');
+    assert.strictEqual(response.result.rows.length, members.length);
+    response.result.rows.forEach((row, i) => {
+      assert.equal(row.id, members[i].id);
+      assert.deepStrictEqual(row.missingRequiredFieldIds,
+        i % cases.length === matchingIndex ? ['scoped', 'always'] : ['always']);
+    });
+    condition = '[{"departmentId":["d1"],"workGroupId":["g2"]}]';
+  }
+  assert.strictEqual(ruleReads, 2);
+
   // 表格导入同样是管理员维护：源码契约锁定“写事件 + 记录操作人 + 缺必填按未提交”。
   const importSource = fs.readFileSync(path.resolve(__dirname, '../src/core/models/hrImportV2.js'), 'utf8');
-  assert.match(importSource, /INSERT INTO hr_profile_review_events/, '导入必须写入资料维护事件');
-  assert.match(importSource, /'maintained', NULL, \?, \?, \?, \?, \?/, '导入事件必须是管理员维护并带操作人');
-  assert.match(importSource, /actor\.personId, actor\.contextId/);
+  assert.match(importSource, /profileReviewEvent\.create\(\{ recordId, action: 'maintained', reviewerPersonId: actor\.personId,/);
+  assert.match(importSource, /reviewerContextId: actor\.contextId, organizationId: actor\.organizationId \}, connection\)/);
   assert.match(importSource, /hasPending \? 'pending' : complete \? 'approved' : 'none'/, '导入缺必填只能记未提交且不得覆盖待审核状态');
   const hrRouteSource = fs.readFileSync(path.resolve(__dirname, '../src/core/routes/hr.js'), 'utf8');
   assert.match(hrRouteSource, /hrImportV2\.execute\(req\.body, actor, authorize\)/, '导入路由必须把操作管理员与事务授权传进模型');

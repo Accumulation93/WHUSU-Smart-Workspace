@@ -1,38 +1,39 @@
-const _0=require('../../../../../utils/actionFeedback');
+const j=require('../../../../../utils/actionFeedback');
 const appToast=require('../../../../../../../../utils/appToast');
-const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/departmentBehavior');
+const b=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/departmentBehavior');
 
 
-const _2=require('./adminUtils');
-const{emptyDepartmentForm}=_2;
-const _3=require('../../../../../../../../utils/orgSession');
-const _4=require('../../../../../locales/zh-CN/adminPersonnel');
+const n=require('./adminUtils');
+const{emptyDepartmentForm}=n;
+const f=require('../../../../../../../../utils/orgSession');
+const k=require('../../../../../locales/zh-CN/adminPersonnel');
 const{createResultError,getErrorText}=require('../../../../../../../../utils/api');
 
 module.exports=Behavior({
+behaviors:[require('../../../../../../../../utils/operationEvents').use('!loadDepartmentList onDepartmentFieldInput retryDepartmentList')],
 methods:{
-async loadDepartmentList(_5){
-const _6=this.data.authorizationEnforced&&this.data.activeTab==='departments'&&_5!==true;
-const _7=_3.beginRequest(this,'departmentList');
+async loadDepartmentList(o){
+const h=this.data.authorizationEnforced&&this.data.activeTab==='departments'&&o!==true;
+const i=f.beginRequest(this,'departmentList');
 this.setLoading('departments',true);
 try{
-const _8=_6?await this.callCloud('listAuthorizedDictionary',{kind:'department'}):await this.callCloud('listDepartments');
-if(!_3.isRequestCurrent(this,_7))return;
-if(_8.status!=='success'){
-throw createResultError(_8,_4.dictionaryLoadFailed.departments.description);
+const a=h?await this.callCloud('listAuthorizedDictionary',{kind:'department'}):await this.callCloud('listDepartments');
+if(!f.isRequestCurrent(this,i))return;
+if(a.status!=='success'){
+throw createResultError(a,k.dictionaryLoadFailed.departments.description);
 }
 this.setData({
-[_6?'managedDepartmentList':'departmentList']:_6?_8.list||[]:_8.departments||[]
+[h?'managedDepartmentList':'departmentList']:h?a.list||[]:a.departments||[]
 });
 this.setDictionaryLoadSuccess('departments');
 }catch(error){
-if(!_3.isRequestCurrent(this,_7)||(error&&error.silent))return;
+if(!f.isRequestCurrent(this,i)||(error&&error.silent))return;
 this.setDictionaryLoadFailure(
 'departments',
-_4.dictionaryLoadFailed.departments.description
+k.dictionaryLoadFailed.departments.description
 );
 }finally{
-if(_3.isRequestCurrent(this,_7))this.setLoading('departments',false);
+if(f.isRequestCurrent(this,i))this.setLoading('departments',false);
 }
 },
 
@@ -42,12 +43,12 @@ return this.loadDepartmentList();
 
 onDepartmentFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const _9=e.detail.value;
-const _a=field==='description'?_9:_9.trim();
+const l=e.detail.value;
+const p=field==='description'?l:l.trim();
 this.setData({
 departmentForm:{
 ...this.data.departmentForm,
-[field]:_a
+[field]:p
 }
 });
 },
@@ -60,28 +61,28 @@ activeTab:'departments'
 },
 
 editDepartment(e){
-const _b=Number(e.currentTarget.dataset.index);
-const _c=(this.data.authorizationEnforced?this.data.managedDepartmentList||[]:this.data.departmentList)[_b];
-if(this.data.authorizationEnforced&&(!_c|| !_c.canUpdate))return _0('changed');
-if(!_c){
+const q=Number(e.currentTarget.dataset.index);
+const c=(this.data.authorizationEnforced?this.data.managedDepartmentList||[]:this.data.departmentList)[q];
+if(this.data.authorizationEnforced&&(!c|| !c.canUpdate))return j('changed');
+if(!c){
 return;
 }
 
 this.setData({
 departmentForm:{
-id:_c.id,
-name:_c.name,
-description:_c.description||''
+id:c.id,
+name:c.name,
+description:c.description||''
 },
 activeTab:'departments'
 });
 },
 
 async saveDepartment(){
-const _d=this.data.departmentForm;
-if(!_d.name){
+const g=this.data.departmentForm;
+if(!g.name){
 appToast.showToast({
-title:_1.copy_2531b7527d,
+title:b.copy_2531b7527d,
 icon:'none'
 });
 return;
@@ -89,15 +90,15 @@ return;
 
 this.setLoading('saveDepartment',true);
 try{
-const _8=await this.callCloud('saveDepartment',{
-id:_d.id,
-name:_d.name,
-description:_d.description
+const a=await this.callCloud('saveDepartment',{
+id:g.id,
+name:g.name,
+description:g.description
 });
 
-if(_8.status!=='success'){
+if(a.status!=='success'){
 appToast.showToast({
-title:getErrorText(createResultError(_8,_1.copy_215e3c57da)),
+title:getErrorText(createResultError(a,b.copy_215e3c57da)),
 icon:'none'
 });
 return;
@@ -108,7 +109,7 @@ await this.loadDepartmentList();
 await this.loadWorkGroupList();
 this.updateHrFormOptions();
 appToast.showToast({
-title:_1.copy_89017791b3,
+title:b.copy_89017791b3,
 icon:'success'
 });
 }catch(error){
@@ -126,33 +127,33 @@ const{id}=e.currentTarget.dataset;
 if(!id){
 return;
 }
-const _e=((this.data.authorizationEnforced?this.data.managedDepartmentList:this.data.departmentList)||[]).find((_c)=>String(_c.id)===String(id));
-if(this.data.authorizationEnforced&&(!_e|| !_e.canDelete))return _0('changed');
+const d=((this.data.authorizationEnforced?this.data.managedDepartmentList:this.data.departmentList)||[]).find((c)=>String(c.id)===String(id));
+if(this.data.authorizationEnforced&&(!d|| !d.canDelete))return j('changed');
 
-const _f=await new Promise((_g)=>{
+const r=await new Promise((m)=>{
 appToast.showModal({
-title:_1.copy_21cc5de126,
-content:[_e&&_e.name,_1.copy_8fe7c4c171].filter(Boolean).join('\n\n'),
-confirmText:_1.copy_7f31eec657,
-cancelText:_1.copy_4b213fd88a,
-success:(res)=>_g(!!res.confirm),
-fail:()=>_g(false)
+title:b.copy_21cc5de126,
+content:[d&&d.name,b.copy_8fe7c4c171].filter(Boolean).join('\n\n'),
+confirmText:b.copy_7f31eec657,
+cancelText:b.copy_4b213fd88a,
+success:(res)=>m(!!res.confirm),
+fail:()=>m(false)
 });
 });
 
-if(!_f){
+if(!r){
 return;
 }
 
 try{
-const _8=await this.callCloud('deleteDepartment',{id});
-if(_8.status!=='success'){
-if(_8.status==='in_use'&&this.openDictionaryUsageDialog(
-_e&&_e.name,
-_8.usages
+const a=await this.callCloud('deleteDepartment',{id});
+if(a.status!=='success'){
+if(a.status==='in_use'&&this.openDictionaryUsageDialog(
+d&&d.name,
+a.usages
 ))return;
 appToast.showToast({
-title:getErrorText(createResultError(_8,_1.copy_076bb5d383)),
+title:getErrorText(createResultError(a,b.copy_076bb5d383)),
 icon:'none'
 });
 return;
@@ -162,7 +163,7 @@ await this.loadDepartmentList();
 await this.loadWorkGroupList();
 this.updateHrFormOptions();
 appToast.showToast({
-title:_1.copy_e7dcd6f241,
+title:b.copy_e7dcd6f241,
 icon:'success'
 });
 }catch(error){

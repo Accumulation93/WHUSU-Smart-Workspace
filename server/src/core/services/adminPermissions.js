@@ -191,7 +191,7 @@ mapRoutes('hr.directory.manage', ['/getContactDirectoryConfiguration', '/saveCon
 mapRoutes('calendar.rules.manage', ['/getCalendarRules', '/saveCalendarRule', '/batchCalendarRules']);
 mapRoutes('hr.import', ['/getHrImportPreview', '/getHrImportResult', '/getHrImportMetadata', '/exportHrImportIssues']);
 mapRoutes('hr.people', ['/exportHrAssignmentTable']);
-mapAny(['/listHrProfileAdminData'], ['hr.people', 'hr.profile_review']);
+mapAny(['/listHrProfileAdminData', '/getOrganizationPeopleOverview'], ['hr.people', 'hr.profile_review']);
 mapAny(['/getHrPersonDetail'], ['hr.people', 'hr.profile_review']);
 mapRoutes('hr.people', ['/saveHrPersonFull']);
 mapRoutes('hr.profile_review', ['/reviewHrProfileChange']);

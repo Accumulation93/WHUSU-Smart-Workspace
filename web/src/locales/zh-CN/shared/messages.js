@@ -11,6 +11,12 @@
 
 import common from './common.js';
 const sharedModule = Object.freeze({
+  overview: Object.freeze({
+    scope: '全部组织和工作角色',
+    unread: '未读',
+    unreadRatio: (unread, total) => total > 0 ? `${unread} / ${total}` : '0',
+    notificationLink: (unread, total) => `共 ${total} 条通知，${unread} 条未读。查看全部通知`
+  }),
   navigationTitle: '消息中心 - WHUSU智慧工作台',
   categoryLabels: Object.freeze({
     audit: '审核',

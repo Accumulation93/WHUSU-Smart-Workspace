@@ -4,9 +4,9 @@ const configuration = require('../../../../../locales/zh-CN/authorization').conf
 const selection = configuration.batch;
 const common = require('../../../../../locales/zh-CN/personnelPicker');
 const home = require('../../../../../locales/zh-CN/home').text;
-const pickerList = require('../../utils/pickerList');
+const pickerList = require('../../../../../utils/pickerList');
 const dialogFocus = require('../../../../../utils/dialogFocus');
-const { groupLabels } = require('../../utils/workGroupLabels');
+const { groupLabels } = require('../../../../../utils/workGroupLabels');
 
 // 旧条件目录使用 deptId。普通评分对象仅在系统来源和所属部门都明确时显示职能组简称。
 function displayOptions(options, criterion) {
@@ -122,7 +122,7 @@ function filterView(filters, options, selected) {
   });
 }
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../../../../utils/operationEvents').use('!_pickerInactive bulkState clear noop onKeywordInput onPickerFilter refresh search selectionView updateSelection'), dialogFocus.dialogFocusBehavior],
   options: { styleIsolation: 'apply-shared', multipleSlots: true },
   properties: {
     visible: { type: Boolean, value: false }, title: String,

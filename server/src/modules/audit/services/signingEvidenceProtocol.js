@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const { canonicalBytes, canonicalize, sha256, equalHex, fail, decodeBase64, MAX_RECEIPTS, assertManifest } = require('../utils/signingProtocol');
-const { signCms, verifyCms, MAX_CMS_BYTES } = require('../utils/cmsSignature');
+const { signCmsWithIdentity, verifyCms, MAX_CMS_BYTES } = require('../utils/cmsSignature');
 const { loadKeyring } = require('./signingEvidenceKeys');
 
 function privateIdentity(actor, organizationId) {
@@ -36,7 +36,7 @@ function validatePayload(p) {
     || !['ref', 'inputDigest', 'outputDigest', 'materialsDigest', 'binding', 'identityCommitment'].every(key => typeof p[key] === 'string' && /^[a-f0-9]{64}$/.test(p[key]))
     || (p.previous !== '' && !/^[a-f0-9]{64}$/.test(p.previous))) fail('evidence_payload_invalid');
 }
-function createReceipt(options, keyring = loadKeyring()) {
+async function createReceipt(options, keyring = loadKeyring()) {
   const active = keyring.active;
   if (!active || active.revoked) fail('evidence_key_unavailable');
   const identity = privateIdentity(options.actor, options.organizationId);
@@ -52,7 +52,7 @@ function createReceipt(options, keyring = loadKeyring()) {
   const payload = { ...claims, identityCommitment: commitment(active.hmacKey, identity, claims) };
   validatePayload(payload);
   const content = canonicalBytes(payload);
-  const cms = signCms(content, active.identity, { encapsulated: true });
+  const cms = await signCmsWithIdentity(content, active.identity, { encapsulated: true });
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', active.encryptionKey, iv);
   cipher.setAAD(aad(identity.organizationId, ref));
@@ -98,7 +98,9 @@ function verifyReceipt(cmsBase64, row, keyring = loadKeyring({ forSigning: false
       || identity.personId !== row.person_id || identity.assignmentId !== row.assignment_id
       || identity.organizationId !== row.org_id || identity.name !== payload.name) fail('evidence_identity_mismatch');
     return { ok: true, reasonCode: 'evidence_identity_verified', payload, receiptDigest: sha256(cms),
-      certificateFingerprint: result.certificateFingerprint, certificateTimeValid: result.certificateTimeValid };
+      certificateFingerprint: result.certificateFingerprint, certificateTimeValid: result.certificateTimeValid,
+      timestampToken: result.timestampToken ? Buffer.from(result.timestampToken, 'base64') : null,
+      signatureBase64: result.signatureBase64 };
   } catch (error) { return { ok: false, reasonCode: error.code || 'evidence_ciphertext_invalid' }; }
 }
 function buildManifest(previousRows, receipt, legacyPrefix) {

@@ -336,9 +336,6 @@
 
     <!-- ══════════════ Audit: Stamps ══════════════ -->
     <view class="section-stack" wx:if="{{activeTab === 'auditStamps'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_82f17ccbef}}</view>
-      </view>
       <view class="edit-box" wx:if="{{authorizationEnforced ? (stampForm.id ? actionCapabilities['audit.stamps.update'] : actionCapabilities['audit.stamps.create']) : (isSuperAdmin || user.permissions['audit.stamps'])}}">
         <view class="list-title">{{stampForm.id ? localeCopy.copy_211047f590 : localeCopy.copy_a44e21b978}}</view>
         <view class="field">
@@ -392,9 +389,9 @@
 
     <!-- ══════════════ Audit: Submissions ══════════════ -->
     <view class="section-stack" wx:if="{{activeTab === 'auditSubmissions'}}">
-      <view class="section-control-card section-control-card--stacked">
+      <view class="section-control-card section-control-card--stacked" wx:if="{{!authorizationEnforced || actionCapabilities['audit.submissions.read']}}">
         <view class="section-title">{{localeCopy.copy_be547ba4c7}}</view>
-        <view class="ui-list-filter" wx:if="{{!authorizationEnforced || actionCapabilities['audit.submissions.read']}}">
+        <view class="ui-list-filter">
           <list-filter-row label="{{localeCopy.copy_bff094c480}}" range="{{[localeCopy.copy_31d4595959,localeCopy.copy_f6afc42806,localeCopy.copy_57b008f8c7,localeCopy.copy_0dc99cac16,localeCopy.copy_5d5af942c5,localeCopy.copy_2220286f1c,localeCopy.copy_282e15e226]}}" value="{{auditSubmissionFilters.status === '' ? 0 : (auditSubmissionFilters.status === 'draft' ? 1 : (auditSubmissionFilters.status === 'pending' ? 2 : (auditSubmissionFilters.status === 'in_progress' ? 3 : (auditSubmissionFilters.status === 'rejected' ? 4 : (auditSubmissionFilters.status === 'approved' ? 5 : 6)))))}}" bindchange="onAuditSubmissionStatusFilter" />
         </view>
       </view>

@@ -13,6 +13,7 @@ const extension = require('./activityExtension');
 
 const rules = require('./objectiveRule');
 const mixed = require('./mixedTemplates');
+const scoreAudit = require('./scoreAuditHistory');
 const { reject } = rules;
 
 function identifier(value) {
@@ -235,7 +236,7 @@ async function list(reference, input) {
   });
 }
 
-async function context(connection, reference, input, action) {
+async function context(connection, reference, input, action, audit) {
   const write = ['save', 'remove', 'import'].includes(action);
   const lock = write ? ' FOR UPDATE' : '';
   const access = await permissions(connection, reference, write);
@@ -246,10 +247,12 @@ async function context(connection, reference, input, action) {
   const [activities] = await connection.query('SELECT * FROM score_activities WHERE org_id=? AND id=?' + lock, [orgId, activityId]);
   const activity = activities[0];
   if (!activity || activity.id !== activityId) reject('forbidden');
+  if (audit) Object.assign(audit, { org_id: orgId, activity_id: activity.id, target_kind: activity.target_kind });
   const [items] = itemId ? await connection.query(
     'SELECT * FROM score_objective_items WHERE org_id=? AND activity_id=? AND id=?' + lock, [orgId, activityId, itemId]) : [[]];
   const item = items[0];
   if (itemId && (!item || item.id !== itemId)) reject('unavailable');
+  if (audit && item) Object.assign(audit, { item_id: item.id, rule_id: item.rule_id, before_revision: item.revision });
   // 派生任务只允许指定评分人在其工作角色下录入，不能从旧的独立规则接口修改、删除或越权读取。
   if (item?.rule_id) {
     if (action === 'save' || action === 'remove') reject('forbidden');
@@ -274,12 +277,13 @@ async function context(connection, reference, input, action) {
   return { ...access, activity, activityId, itemId, item };
 }
 
-async function scores(connection, ctx) {
+async function scores(connection, ctx, lock = false) {
   if (!ctx.item) return new Map();
   const [rows] = await connection.query(
-    'SELECT target_id, score, answers_json FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?',
+    'SELECT target_id, score, answers_json, imported_by FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?'
+      + (lock ? ' FOR UPDATE' : ''),
     [ctx.orgId, ctx.activityId, ctx.itemId]);
-  return new Map(rows.map(row => [row.target_id, { score: Number(row.score),
+  return new Map(rows.map(row => [row.target_id, { score: Number(row.score), importedBy: row.imported_by,
     answers: typeof row.answers_json === 'string' ? JSON.parse(row.answers_json) : row.answers_json } ]));
 }
 
@@ -310,9 +314,25 @@ async function checkParse(reference, input) {
   await pool.withTransaction(connection => context(connection, reference, input, 'parse'));
 }
 
+async function write(reference, input, action, callback) {
+  const audit = { score_kind: 'objective', org_id: reference?.organizationId };
+  try {
+    return await pool.withTransaction(async connection => {
+      const ctx = await context(connection, reference, input, action, audit);
+      return callback(connection, ctx);
+    });
+  } catch (error) {
+    // 整表校验拒绝时，没有任何一行可以记为已覆盖。预览不属于确认录入。
+    const reason = error.objectiveReason || (error.code === 'authorization_forbidden' ? 'forbidden' : null);
+    if (reason && (action !== 'import' || input.confirm === true)) {
+      await scoreAudit.rejectOutsideTransaction(audit, reason);
+    }
+    throw error;
+  }
+}
+
 async function save(reference, input) {
-  return pool.withTransaction(async connection => {
-    const ctx = await context(connection, reference, input, 'save');
+  return write(reference, input, 'save', async (connection, ctx) => {
     const { actor, orgId, activityId, activity, item } = ctx;
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!name || [...name].length > 60 || /[\x00-\x1f]/.test(name)) reject('invalidItem');
@@ -336,16 +356,20 @@ async function save(reference, input) {
     let removedCount = 0;
     if (item) {
       if (plan.reset) {
-        removedCount = (await scores(connection, ctx)).size;
+        const existing = await scores(connection, ctx, true);
+        removedCount = existing.size;
         if (removedCount && input.confirmReset !== true) reject('changed');
+        if (removedCount) await scoreAudit.clearScores(connection, ctx, existing, [...existing.keys()], 'clear');
         if (removedCount) await connection.query(
           'DELETE FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?', key);
       } else if (scope === 'selected') {
         const keep = new Set(ids);
-        const excluded = [...(await scores(connection, ctx)).keys()].filter(id => !keep.has(id));
+        const existing = await scores(connection, ctx, true);
+        const excluded = [...existing.keys()].filter(id => !keep.has(id));
         removedCount = excluded.length;
         if (removedCount) {
           if (input.confirmRemoval !== true) reject('changed');
+          await scoreAudit.clearScores(connection, ctx, existing, excluded, 'clear');
           await connection.query('DELETE FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=? AND target_id IN (?)',
             [...key, excluded]);
         }
@@ -363,8 +387,7 @@ async function save(reference, input) {
 }
 
 async function importScores(reference, input) {
-  return pool.withTransaction(async connection => {
-    const ctx = await context(connection, reference, input, 'import');
+  return write(reference, input, 'import', async (connection, ctx) => {
     const { orgId, activity, activityId, itemId, item, actor } = ctx;
     if (!Array.isArray(input.rows) || !input.rows.length || typeof input.confirm !== 'boolean') reject('invalidTable');
     const members = (ctx.candidates || activity.target_kind === 'object') ? [] : await participants.listParticipants(orgId, 'assignment', connection);
@@ -378,7 +401,7 @@ async function importScores(reference, input) {
     }
     const templateId = rules.config(item).templateId;
     const source = (await rules.linked(connection, orgId, [templateId], true)).get(templateId);
-    const existing = await scores(connection, ctx);
+    const existing = await scores(connection, ctx, input.confirm);
     const seen = new Set();
     const values = [];
     let overwrittenCount = 0;
@@ -408,6 +431,7 @@ async function importScores(reference, input) {
     }
     // 先校验整份表。仅写入本次提供的目标，未填写的对象不参与覆盖。
     if (input.confirm) {
+      await scoreAudit.importScores(connection, ctx, values, existing, candidates);
       for (let offset = 0; offset < values.length; offset += 250) {
         await connection.query(
           `INSERT INTO score_objective_values (org_id,activity_id,item_id,target_id,score,answers_json,imported_by)
@@ -421,8 +445,8 @@ async function importScores(reference, input) {
 }
 
 async function remove(reference, input) {
-  return pool.withTransaction(async connection => {
-    const { orgId, activityId, itemId, item } = await context(connection, reference, input, 'remove');
+  return write(reference, input, 'remove', async (connection, ctx) => {
+    const { orgId, activityId, itemId, item } = ctx;
     const { categoryId } = rules.config(item);
     if (categoryId) {
       const [siblings] = await connection.query(
@@ -431,6 +455,8 @@ async function remove(reference, input) {
         [orgId, activityId, itemId, categoryId]);
       if (input.confirmLast !== (siblings.length === 0)) reject('changed');
     }
+    const existing = await scores(connection, ctx, true);
+    await scoreAudit.clearScores(connection, ctx, existing, [...existing.keys()], 'remove');
     await connection.query('DELETE FROM score_objective_items WHERE org_id=? AND activity_id=? AND id=?', [orgId, activityId, itemId]);
     return { itemId };
   });

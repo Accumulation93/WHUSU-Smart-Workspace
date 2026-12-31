@@ -19,8 +19,26 @@ const pickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
 const { roleTags } = require('../../../../../components/personnel-picker/personnelPickerModel');
 const { formatAuditTime, formatAuditDetailTime } = require('../../../../../utils/api');
 const resultFeedbackCopy = require('../../../../../locales/zh-CN/scoreDashboard');
+const operations = require('../../../../../utils/operationEvents');
 const { buildScoreDashboard, buildScoreComparisons, dashboardGradient, overviewRowsComplete, rankOverviewRows } = require('../../../../../utils/scoreDashboard');
 const requestFeedback = require('../../../../../locales/zh-CN/requestFeedback');
+const SORT_FRESH_MS = 5000;
+
+// 只给卡片发送实际展示的字段。客观分明细和历史依据保留到打开单人详情时再读取。
+const overviewCardFields = [
+  'id', 'targetId', 'name', 'targetAssignmentId', 'assignmentId', 'targetHrId',
+  'department', 'identity', 'workGroupLabel', 'groupName', 'sourceTypeLabel',
+  'expectedScorerCount', 'submittedScorerCount', 'progressText', 'progressPercentText', 'progressFillStyle',
+  'displayRank', 'rankDisplay', 'rankTone', 'hasFinalScore', 'noFinalScoreReason', 'finalScoreDisplay'
+];
+
+function overviewCard(row) {
+  const card = {};
+  for (const field of overviewCardFields) {
+    if (row[field] !== undefined) card[field] = row[field];
+  }
+  return card;
+}
 
 // 只在服务端确认查询期间有评分变动时提示重查。撤权仍按权限错误处理。
 function scoreResultNotice(error, exporting = false) {
@@ -35,6 +53,69 @@ function invalidateResultDrill(page) {
   page.recordDetailLoadToken = '';
   orgSession.beginRequest(page, 'departmentScorers');
   orgSession.beginRequest(page, 'scorerTargetPopup');
+}
+
+function clearResultDrill(page) {
+  invalidateResultDrill(page);
+  page._currentScorerKey = '';
+  page._resultDrillVisit = null;
+  return {
+    selectedResultTarget: null, targetRecordRows: [], targetRecordLoading: false,
+    targetRecordError: '', targetRecordCountText: '', recordDetailPopupVisible: false,
+    recordDetail: null, expandedScoreLabelMap: {}, selectedCompletionDepartment: '',
+    departmentScorerRows: [], departmentScorerLoading: false, scorerTargetPopupVisible: false,
+    scorerTargetPopupTitle: '', scorerTargetPopupLoading: false, scorerTargetPopupRows: []
+  };
+}
+
+function emptyResultRows(page) {
+  page._overview = null;
+  page._pendingOverview = null;
+  page._scoreResultsLoadedKey = '';
+  page._scoreResultsLoadedAt = 0;
+  page._scoreComparisons = null;
+  page._resultDashboardPanels = null;
+  return {
+    ...clearResultDrill(page),
+    resultDashboard: null, resultOverviewTotal: 0, resultOverviewRenderedCount: 0,
+    scoreResultsRaw: { stats: {}, calculationRows: [], detailRows: [], recordRows: [] },
+    scoreResultsView: {
+      overviewVisibleRows: [], calculationRows: [], detailRows: [], recordRows: [],
+      scorerCompletionRows: [], completionBoards: { departments: [] }
+    }
+  };
+}
+
+// 排序不是查询条件。只有同一轮授权、同一活动及相同筛选才能使用已展示的数据。
+function resultScope(page, session) {
+  const data = page.data;
+  return JSON.stringify([
+    page._pageVisibilityGeneration, page._authorizationReadGeneration, page._bootstrapKey,
+    session.orgId, session.contextId, session.role, session.version,
+    data.authorizationEnforced, data.hasPermission, data.canReadScoreResults, data.canReadScoreTasks,
+    data.currentActivityId, data.currentActivityTargetKind, data.systemConfig.timezone,
+    data.resultFilters.viewMode
+  ]);
+}
+
+function resultRequestKey(scope, filters) {
+  return JSON.stringify([scope, filters.department, filters.identity, filters.workGroup,
+    filters.groupName, filters.sourceType]);
+}
+
+function currentOverview(page, overview) {
+  return overview && page._pageVisible !== false && page.data.activeTab === 'results'
+    && page.data.hasPermission && page.data.canReadScoreResults && overview.session.orgId
+    && overview.session.contextId && orgSession.isCurrent(overview.session)
+    && resultRequestKey(resultScope(page, overview.session), page.data.resultFilters) === overview.key;
+}
+
+function invalidateChangedOverview(page, error) {
+  if (!error || !(error.statusCode === 403 || error.status === 'forbidden' || error.status === 'results_changed')) return;
+  // 子操作被拒绝不代表整个结果页失权。禁止复用本批数据，下次读取由服务端重新核对。
+  page._scoreResultsLoadedKey = '';
+  page._scoreResultsLoadedAt = 0;
+  page._resultChoices = null;
 }
 
 function showRevokeRefreshError(error, fallback) {
@@ -160,8 +241,8 @@ function returnFromResultDrill(page) {
 
 function colorBar(bar) {
   const point = bar.offset == null ? bar.percent : bar.offset + (Number(bar.value) < 0 ? 0 : bar.percent);
-  const colors = dashboardGradient(point);
-  return { ...bar, fill: 'linear-gradient(90deg, ' + colors.start + ', ' + colors.end + ')' };
+  const colors = dashboardGradient(point, bar.tone);
+  return { ...bar, negative: Number(bar.value) < 0, fill: 'linear-gradient(90deg, ' + colors.start + ', ' + colors.end + ')' };
 }
 
 function multipleRoles(rows) {
@@ -176,6 +257,7 @@ function multipleRoles(rows) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('closeDepartmentScorers closeScorerTargetPopup closeTargetScoreRecords exportScoreResultsUnified openScoreRecordDetail openScorerTargetPopup openScorerTargetRecordDetail openTargetScoreRecords reloadScoreResults retryTargetScoreRecords toggleDepartmentScorers')],
   data: {
     resultDashboard: null,
     dashboardLabels: {
@@ -189,21 +271,23 @@ module.exports = Behavior({
     prepareResultDashboard(result, mode) {
       const input = {
         mode, objectMode: this.data.resultTargetKind === 'object', stats: result.stats,
-        rows: result.overviewRows, departments: result.completionBoards && result.completionBoards.departments,
+        rows: mode === 'overview' && overviewRowsComplete(result) ? result.overviewRows : [],
+        departments: result.completionBoards && result.completionBoards.departments,
         scorerRows: result.scorerCompletionRows
       };
-      const panels = buildScoreDashboard(input, resultFeedbackCopy);
+      const panels = buildScoreDashboard(input, resultFeedbackCopy, scoringExtension.unknownRatio);
       for (const panel of panels) {
-        if (panel.percent != null) panel.colors = dashboardGradient(panel.percent);
+        if (panel.percent != null) panel.colors = panel.key === 'unknown'
+          ? { start: '#60a5fa', end: 'var(--ui-blue-700)' } : dashboardGradient(panel.percent);
         panel.bars = panel.bars.map(colorBar);
         panel.bins = panel.bins.map(colorBar);
       }
       this._scoreComparisons = buildScoreComparisons(input, resultFeedbackCopy);
       if (this._scoreComparisons.length) panels.push(this.comparisonPanel());
       this._resultDashboardPanels = panels;
-      if (!panels.length) return null;
       const index = panels.findIndex(panel => panel.key === this._resultDashboardKey) + 1;
       this._resultDashboardKey = index ? panels[index - 1].key : '';
+      if (!panels.length) return null;
       const scoped = ['department', 'identity', 'workGroup', 'groupName', 'sourceType']
         .some(field => !isAllValue(this.data.resultFilters[field]));
       return {
@@ -243,6 +327,8 @@ module.exports = Behavior({
       const next = this.comparisonPanel();
       this._resultDashboardPanels[dashboard.index - 1] = next;
       this.setData({ 'resultDashboard.panel': next });
+      if (field === 'dimension') operations.dashboard('dimension', this._comparisonDimension);
+      else operations.dashboard('metric', this._comparisonMetric);
     },
 
     onResultDashboardChange(event) {
@@ -255,6 +341,7 @@ module.exports = Behavior({
         'resultDashboard.index': index,
         'resultDashboard.panel': this._resultDashboardPanels[index - 1] || null
       });
+      operations.dashboard('panel', this._resultDashboardKey || 'summary');
     },
 
     updateObjectResultOptions(result) {
@@ -289,27 +376,23 @@ module.exports = Behavior({
       this._resultChoices = null;
       this._scoreResultsLoadedKey = '';
       this._scoreResultsLoadedAt = 0;
+      this._overview = null;
+      this._pendingOverview = null;
+      this._resultVersion = (this._resultVersion || 0) + 1;
     },
 
     clearScoreResultsState(extraState, options = {}) {
       this._resultDashboardKey = '';
       this._comparisonDimension = this._comparisonMetric = '';
-      this._scoreComparisons = null;
-      this._resultDashboardPanels = null;
-      this._resultDrillVisit = null;
       this._resultLoadSeq = Number(this._resultLoadSeq || 0) + 1;
       this.resultLoadToken = this._resultLoadSeq;
-      this._scoreResultsLoadedKey = '';
-      this._scoreResultsLoadedAt = 0;
       this._overviewVisibleCount = 50;
       this._overviewFilterSignature = '';
       if (!options.keepChoices) this._resultChoices = null;
       if (this._pageVisible === false || !options.keepFilters) this._revokedScoreIds = null;
-      this._currentScorerKey = '';
-      invalidateResultDrill(this);
       this.setData({
+        ...emptyResultRows(this),
         ...(this.data.loadingMap ? { 'loadingMap.results': false } : { loadingMap: { results: false } }),
-        resultDashboard: null,
         resultTargetKind: this.data.currentActivityTargetKind || 'person',
         ...(options.keepChoices ? {} : {
           resultObjectGroupOptions: [localeCopy.copy_31d4595959],
@@ -323,15 +406,6 @@ module.exports = Behavior({
           'resultFilters.workGroup': localeCopy.copy_31d4595959,
           'resultFilters.groupName': localeCopy.copy_31d4595959, 'resultFilters.sourceType': localeCopy.copy_31d4595959
         }),
-        scoreResultsRaw: {
-          overviewRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
-          completionBoards: { departments: [], identities: [], workGroups: [] },
-          stats: {}
-        },
-        scoreResultsView: {
-          overviewRows: [], overviewVisibleRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
-          completionBoards: { departments: [], identities: [], workGroups: [] }
-        },
         resultPagination: {
           overview: { page: 0, pageSize: 0, hasMore: true, total: 0 },
           calculation: { page: 0, pageSize: 0, hasMore: true, total: 0 },
@@ -339,21 +413,6 @@ module.exports = Behavior({
           completion: { page: 0, pageSize: 0, hasMore: true, total: 0 },
           records: { page: 0, pageSize: 0, hasMore: true, total: 0 }
         },
-        selectedResultTarget: null,
-        targetRecordRows: [],
-        targetRecordLoading: false,
-        targetRecordError: '',
-        targetRecordCountText: '',
-        recordDetailPopupVisible: false,
-        recordDetail: null,
-        expandedScoreLabelMap: {},
-        selectedCompletionDepartment: '',
-        departmentScorerRows: [],
-        departmentScorerLoading: false,
-        scorerTargetPopupVisible: false,
-        scorerTargetPopupTitle: '',
-        scorerTargetPopupLoading: false,
-        scorerTargetPopupRows: [],
         ...(extraState || {})
       });
     },
@@ -372,18 +431,20 @@ module.exports = Behavior({
       this.resultLoadToken = loadToken;
       const activityId = this.data.currentActivityId;
       const requestSnapshot = orgSession.getSnapshot();
-      const generation = this._pageVisibilityGeneration;
-      const choicesKey = JSON.stringify([requestSnapshot.orgId, requestSnapshot.contextId, activityId, viewMode, generation]);
+      const version = this._resultVersion;
+      const startedAt = Date.now();
+      const choicesKey = resultScope(this, requestSnapshot);
       if (this._resultChoices && this._resultChoices.key !== choicesKey) this._resultChoices = null;
       let preserveExistingResult = false;
       const tabRun = this._tabRun;
       const requestIsCurrent = () => this.resultLoadToken === loadToken
         && this._pageVisible !== false && this._tabRun === tabRun
-        && this._pageVisibilityGeneration === generation
-        && this.data.currentActivityId === activityId
+        && this._resultVersion === version && resultScope(this, requestSnapshot) === choicesKey
         && orgSession.isCurrent(requestSnapshot);
       const reportFailure = error => {
         const notice = scoreResultNotice(error);
+        // 后台刷新期间用户已选择别的顺序，旧列表不能继续作为这次操作的结果。
+        if (this._pendingOverview && this._pendingOverview.sortChanged) preserveExistingResult = false;
         if (options.afterRevoke) {
           const keepChoices = notice !== requestFeedback.forbidden;
           this.clearScoreResultsState(null, { keepFilters: keepChoices, keepChoices });
@@ -416,6 +477,9 @@ module.exports = Behavior({
       try {
         let unfiltered;
         const filters = this.data.resultFilters;
+        this._pendingOverview = viewMode === 'overview'
+          ? { session: requestSnapshot, key: resultRequestKey(choicesKey, filters), current: requestIsCurrent }
+          : null;
         // 其他页签可能已刷新目录。先核对筛选值再判断是否复用结果，避免界面显示全部却仍按旧条件查询或导出。
         if (![filters.department, filters.identity, filters.workGroup].every(isAllValue)) {
           // 暂离会清掉旧授权的候选。缺少目录时先按本轮权限读取完整选项，不能把空目录当作筛选失效。
@@ -428,6 +492,7 @@ module.exports = Behavior({
             unfiltered = await readRows(emptyResultFilters());
             if (!requestIsCurrent()) return;
             if (!unfiltered || unfiltered.status !== 'success') return reportFailure(unfiltered);
+            if (unfiltered.activity && unfiltered.activity.id && unfiltered.activity.id !== activityId) return reportFailure();
           }
           const available = this.resultPeopleOptions(unfiltered, choicesKey);
           const reset = {};
@@ -439,23 +504,17 @@ module.exports = Behavior({
           }
           if (unfiltered || Object.keys(reset).length) {
             if (reset.department) available.workGroups = this.buildWorkGroupFilterOptions(reset.department);
-            this.setData({ resultFilters: { ...filters, ...reset }, resultFilterOptions: available });
+            this.setData({ resultFilters: { ...this.data.resultFilters, ...reset }, resultFilterOptions: available });
           }
         }
-        const resultRequestKey = JSON.stringify([
-          generation,
-          requestSnapshot.orgId || '',
-          requestSnapshot.contextId || '',
-          activityId || '',
-          viewMode,
-          this.data.resultFilters.department || '',
-          this.data.resultFilters.identity || '',
-          this.data.resultFilters.workGroup || '', this.data.resultFilters.groupName || '', this.data.resultFilters.sourceType || ''
-        ]);
-        const hasMatchingResult = this._scoreResultsLoadedKey === resultRequestKey;
+        const key = resultRequestKey(choicesKey, this.data.resultFilters);
+        if (this._pendingOverview) this._pendingOverview.key = key;
+        const hasMatchingResult = this._scoreResultsLoadedKey === key
+          && (viewMode !== 'overview' || (this._overview && this._overview.complete && orgSession.isCurrent(this._overview.session)));
+        const age = Date.now() - Number(this._scoreResultsLoadedAt || 0);
         const loadedRecently = hasMatchingResult
-          && Date.now() - Number(this._scoreResultsLoadedAt || 0) < 60000;
-        if (options.reuseExisting === true && loadedRecently) {
+          && age >= 0 && age < 60000;
+        if (options.reuseExisting === true && loadedRecently && !options.nocache) {
           this.setData({ resultFilterOptions: this.resultPeopleOptions() });
           return;
         }
@@ -468,35 +527,33 @@ module.exports = Behavior({
           const result = unfiltered && full ? unfiltered : await readRows(scoped);
           if (!requestIsCurrent()) return;
           if (!result || result.status !== 'success') return reportFailure(result);
+          if (result.activity && result.activity.id && result.activity.id !== activityId) return reportFailure();
 
           if (this.updateObjectResultOptions(result)) {
             // 旧筛选的回包不对应已恢复的控件。只针对失效项重读，沿用现有请求序号保护。
             return this.loadScoreResults({ nocache: true, afterRevoke: options.afterRevoke });
           }
-          this.setData({
-            'scoreResultsRaw.stats': result.stats || {},
+          // 看板明细保留在本页，选中时只发送合并后的行，不透传按规则拆分的原始统计。
+          const stats = { ...result.stats };
+          delete stats.unknownRatio;
+          this._overview = viewMode === 'overview' ? {
+            session: requestSnapshot, key, startedAt, loadToken, complete: overviewRowsComplete(result),
+            raw: result.overviewRows || [], rows: []
+          } : null;
+          this.applyScoreResultFilters({
+            'scoreResultsRaw.stats': stats,
             resultDashboard: this.prepareResultDashboard(result, viewMode),
-            ...(viewMode === 'overview' ? {
-              'scoreResultsRaw.overviewRows': result.overviewRows || [],
-              'scoreResultsRaw.overviewComplete': overviewRowsComplete(result)
-            } : {
-              'scoreResultsRaw.completionBoards': result.completionBoards || { departments: [] },
-              'scoreResultsRaw.scorerCompletionRows': []
-            }),
             resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
-          });
-          this.applyScoreResultFilters();
-          this._scoreResultsLoadedKey = resultRequestKey;
+          }, result.completionBoards);
+          this._scoreResultsLoadedKey = key;
           this._scoreResultsLoadedAt = Date.now();
           return result;
         }
 
         const mergedRows = {
-          overviewRows: [],
           calculationRows: [],
           detailRows: [],
-          recordRows: [],
-          scorerCompletionRows: []
+          recordRows: []
         };
 
         let offset = 0;
@@ -532,35 +589,25 @@ module.exports = Behavior({
           latestResult = result;
 
           const batchMap = {
-            overview: result.overviewRows || [],
             calculation: result.calculationRows || [],
             detail: result.detailRows || [],
-            records: result.recordRows || [],
-            completion: result.scorerCompletionRows || []
+            records: result.recordRows || []
           };
 
           const batchRows = batchMap[viewMode] || [];
 
-          if (viewMode === 'overview') {
-            mergedRows.overviewRows.push(...batchRows);
-          } else if (viewMode === 'calculation') {
+          if (viewMode === 'calculation') {
             mergedRows.calculationRows.push(...batchRows);
           } else if (viewMode === 'detail') {
             mergedRows.detailRows.push(...batchRows);
           } else if (viewMode === 'records') {
             mergedRows.recordRows.push(...batchRows);
-          } else if (viewMode === 'completion') {
-            mergedRows.scorerCompletionRows.push(...batchRows);
           }
 
           const setDataObj = {
             'scoreResultsRaw.stats': result.stats || {},
             resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           };
-
-          if (viewMode === 'overview') {
-            setDataObj['scoreResultsRaw.overviewRows'] = mergedRows.overviewRows;
-          }
 
           if (viewMode === 'calculation') {
             setDataObj['scoreResultsRaw.calculationRows'] = mergedRows.calculationRows;
@@ -572,13 +619,6 @@ module.exports = Behavior({
 
           if (viewMode === 'records') {
             setDataObj['scoreResultsRaw.recordRows'] = mergedRows.recordRows;
-          }
-
-          if (viewMode === 'completion') {
-            setDataObj['scoreResultsRaw.scorerCompletionRows'] = mergedRows.scorerCompletionRows;
-            setDataObj['scoreResultsRaw.completionBoards'] = result.completionBoards || {
-              departments: []
-            };
           }
 
           this.setData(setDataObj);
@@ -608,12 +648,13 @@ module.exports = Behavior({
             }
           }
         });
-        this._scoreResultsLoadedKey = resultRequestKey;
+        this._scoreResultsLoadedKey = key;
         this._scoreResultsLoadedAt = Date.now();
       } catch (error) {
         if (requestIsCurrent()) reportFailure(error);
       } finally {
         if (this.resultLoadToken === loadToken) {
+          this._pendingOverview = null;
           this.setLoading('results', false);
         }
       }
@@ -621,8 +662,9 @@ module.exports = Behavior({
 
     async openTargetScoreRecords(e) {
       if (this.data.authorizationEnforced && !this.data.canReadScoreResults) return showActionIssue('forbidden');
+      if (this._overview && this._overview.session && !orgSession.isCurrent(this._overview.session)) return showActionIssue('changed');
       const targetId = String(e.currentTarget.dataset.targetId || '').trim();
-      const target = (this.data.scoreResultsView.overviewRows || []).find((item) => String(item.targetId || item.id) === targetId);
+      const target = this._overview && this._overview.rows.find((item) => String(item.targetId || item.id) === targetId);
       if (!target || !this.data.currentActivityId) {
         return;
       }
@@ -652,6 +694,7 @@ module.exports = Behavior({
           && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
       };
       const fail = error => {
+        invalidateChangedOverview(this, error);
         this.setData({
           targetRecordLoading: false, targetRecordRows: [], targetRecordError: scoreResultNotice(error) || localeCopy.copy_6af651c0a8
         });
@@ -744,6 +787,7 @@ module.exports = Behavior({
       const current = () => this._pageVisible !== false && this.recordDetailLoadToken === requestToken && this.data.recordDetailPopupVisible
         && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
       const showRecordDetailLoadError = error => {
+        invalidateChangedOverview(this, error);
         this.closeScoreRecordDetail();
         appToast.showToast({ title: scoreResultNotice(error) || localeCopy.copy_0dce54533e, icon: 'none' });
       };
@@ -842,64 +886,13 @@ module.exports = Behavior({
       });
     },
 
-    resetCurrentResultRows() {
-      // 筛选或排序会先清空原始结果。读数途中切走后，回来不能命中已清空的缓存。
-      this._scoreResultsLoadedKey = '';
-      this._scoreResultsLoadedAt = 0;
-      this._currentScorerKey = '';
-      invalidateResultDrill(this);
-      this._scoreComparisons = null;
-      this._resultDashboardPanels = null;
-      this._resultDrillVisit = null;
-      const viewMode = this.data.resultFilters.viewMode || 'overview';
-
-      const nextRaw = {
-        ...this.data.scoreResultsRaw,
-        stats: {}
-      };
-
-      if (viewMode === 'overview') {
-        nextRaw.overviewRows = [];
-      } else if (viewMode === 'calculation') {
-        nextRaw.calculationRows = [];
-      } else if (viewMode === 'detail') {
-        nextRaw.detailRows = [];
-      } else if (viewMode === 'records') {
-        nextRaw.recordRows = [];
-      } else if (viewMode === 'completion') {
-        nextRaw.scorerCompletionRows = [];
-        nextRaw.completionBoards = {
-          departments: [],
-          identities: [],
-          workGroups: []
-        };
-      }
-
+    resetCurrentResultRows(extra = {}) {
+      const viewMode = (extra.resultFilters || this.data.resultFilters).viewMode || 'overview';
       this.setData({
-        scoreResultsRaw: nextRaw,
-        resultDashboard: null,
-        selectedResultTarget: null,
-        targetRecordLoading: false,
-        targetRecordError: '',
-        targetRecordRows: [],
-        recordDetailPopupVisible: false,
-        recordDetail: null,
-        expandedScoreLabelMap: {},
-        selectedCompletionDepartment: '',
-        departmentScorerRows: [],
-        departmentScorerLoading: false,
-        scorerTargetPopupVisible: false,
-        scorerTargetPopupTitle: '',
-        scorerTargetPopupLoading: false,
-        scorerTargetPopupRows: [],
+        ...emptyResultRows(this), ...extra,
         resultPagination: {
           ...this.data.resultPagination,
-          [viewMode]: {
-            page: 0,
-            pageSize: 0,
-            hasMore: true,
-            total: 0
-          }
+          [viewMode]: { page: 0, pageSize: 0, hasMore: true, total: 0 }
         }
       });
     },
@@ -953,8 +946,8 @@ module.exports = Behavior({
       return [allWorkGroups(), ...namedGroups(rows).map(({ label, departmentName }) => ({ label, departmentName, value: label }))];
     },
 
-    applyScoreResultFilters() {
-      const filters = this.data.resultFilters || emptyResultFilters();
+    applyScoreResultFilters(extra = {}, boards) {
+      const filters = extra.resultFilters || this.data.resultFilters || emptyResultFilters();
       const filterSignature = JSON.stringify([this.data.currentActivityId, filters]);
       if (this._overviewFilterSignature && this._overviewFilterSignature !== filterSignature) {
         this._overviewVisibleCount = 50;
@@ -997,8 +990,8 @@ module.exports = Behavior({
         return nextRows;
       };
 
-      const raw = this.data.scoreResultsRaw;
-      const rankedRows = rankOverviewRows((raw.overviewRows || []).filter(matches), filters.sortMode, raw.overviewComplete);
+      const overview = filters.viewMode === 'overview' && this._overview;
+      const rankedRows = overview ? rankOverviewRows(overview.raw.filter(matches), filters.sortMode, overview.complete) : [];
       const groupNames = this.data.resultTargetKind === 'object' ? [] : resultGroupLabels(this,
         rankedRows.map(row => ({ name: row.workGroup, departmentName: row.department })));
       const overviewRows = rankedRows.map((row, index) => {
@@ -1035,10 +1028,12 @@ module.exports = Behavior({
           progressFillStyle: buildProgressFillStyle(percent)
         };
       });
-      const calculationRows = sortRows((this.data.scoreResultsRaw.calculationRows || []).filter(matches), 'contributionScore');
-      const detailRows = sortRows((this.data.scoreResultsRaw.detailRows || []).filter(matches), 'weightedScore');
-      const recordRows = sortRows((this.data.scoreResultsRaw.recordRows || []).filter(matches), 'submittedAt');
-      const backendBoards = (this.data.scoreResultsRaw.completionBoards || {}).departments || [];
+      if (overview) overview.rows = overviewRows;
+      const raw = this.data.scoreResultsRaw;
+      const calculationRows = filters.viewMode === 'calculation' ? sortRows((raw.calculationRows || []).filter(matches), 'contributionScore') : [];
+      const detailRows = filters.viewMode === 'detail' ? sortRows((raw.detailRows || []).filter(matches), 'weightedScore') : [];
+      const recordRows = filters.viewMode === 'records' ? sortRows((raw.recordRows || []).filter(matches), 'submittedAt') : [];
+      const backendBoards = filters.viewMode === 'completion' && boards && boards.departments || [];
       const completionBoards = backendBoards.map((item) => {
         const percent = item.memberCount
           ? clampNumber((item.completedCount / item.memberCount) * 100, 0, 100)
@@ -1056,13 +1051,15 @@ module.exports = Behavior({
         if (rateDiff !== 0) return rateDiff;
         return String(a.groupName || '').localeCompare(String(b.groupName || ''), 'zh-CN');
       });
-      const overviewVisibleRows = overviewRows.slice(0, this._overviewVisibleCount);
+      const overviewVisibleRows = overviewRows.slice(0, this._overviewVisibleCount).map(overviewCard);
 
       this.setData({
+        ...extra,
         resultOverviewTotal: overviewRows.length,
         resultOverviewRenderedCount: overviewVisibleRows.length,
         scoreResultsView: {
-          overviewRows, overviewVisibleRows,
+          linkBatch: overview && overview.loadToken || 0,
+          overviewVisibleRows,
           calculationRows,
           detailRows,
           recordRows,
@@ -1075,14 +1072,16 @@ module.exports = Behavior({
     },
 
     loadMoreOverviewRows() {
-      const rows = this.data.scoreResultsView.overviewRows || [];
+      if (!currentOverview(this, this._overview) || this._pendingOverview) return;
+      const rows = this._overview.rows;
       const visibleRows = this.data.scoreResultsView.overviewVisibleRows || [];
       if (visibleRows.length >= rows.length) return;
       this._overviewVisibleCount = Math.min(rows.length, visibleRows.length + 50);
-      this.setData({
-        resultOverviewRenderedCount: this._overviewVisibleCount,
-        'scoreResultsView.overviewVisibleRows': rows.slice(0, this._overviewVisibleCount)
-      });
+      const patch = { resultOverviewRenderedCount: this._overviewVisibleCount };
+      for (let index = visibleRows.length; index < this._overviewVisibleCount; index++) {
+        patch[`scoreResultsView.overviewVisibleRows[${index}]`] = overviewCard(rows[index]);
+      }
+      this.setData(patch);
     },
 
     async toggleDepartmentScorers(e) {
@@ -1241,6 +1240,7 @@ module.exports = Behavior({
     },
 
     onResultFilterChange(e) {
+      if (this._pageVisible === false || (this.data.activeTab && this.data.activeTab !== 'results')) return;
       const { field } = e.currentTarget.dataset;
       const { value } = e.detail;
       const optionsMap = {
@@ -1254,6 +1254,7 @@ module.exports = Behavior({
       const rawOptions = optionsMap[field] || [];
       const pickedLabel = rawOptions[Number(value)] || localeCopy.copy_31d4595959;
 
+      const patch = {};
       let nextValue = pickedLabel;
       if (field === 'workGroup') {
         const department = e.currentTarget.dataset.department;
@@ -1266,15 +1267,12 @@ module.exports = Behavior({
       }
       if (field === 'viewMode') {
         nextValue = (this.data.resultViewOptions[Number(value)] || {}).value || 'overview';
-        this.setData({
-          resultViewLabel: (this.data.resultViewOptions[Number(value)] || {}).label || localeCopy.copy_a6f7e5f124
-        });
+        patch.resultViewLabel = (this.data.resultViewOptions[Number(value)] || {}).label || localeCopy.copy_a6f7e5f124;
       }
       if (field === 'sortMode') {
+        if (this.data.resultFilters.viewMode === 'completion') return;
         nextValue = (this.data.resultSortOptions[Number(value)] || {}).value || 'score_desc';
-        this.setData({
-          resultSortLabel: (this.data.resultSortOptions[Number(value)] || {}).label || localeCopy.copy_60c630a885
-        });
+        patch.resultSortLabel = (this.data.resultSortOptions[Number(value)] || {}).label || localeCopy.copy_60c630a885;
       }
 
       const nextFilters = {
@@ -1299,13 +1297,29 @@ module.exports = Behavior({
 
       const resetOverview = nextFilters.viewMode === 'overview'
         && Object.keys(nextFilters).some(key => nextFilters[key] !== this.data.resultFilters[key]);
-      this.setData({
-        ...(resetOverview ? { resultOverviewScrollTop: this.data.resultOverviewScrollTop ? 0 : 0.1 } : {}),
-        resultFilters: nextFilters,
-        'resultFilterOptions.workGroups': this.buildWorkGroupFilterOptions(nextFilters.department)
-      });
+      patch.resultFilters = nextFilters;
+      if (resetOverview) patch.resultOverviewScrollTop = this.data.resultOverviewScrollTop ? 0 : 0.1;
+      if (field === 'sortMode' && nextFilters.viewMode === 'overview') {
+        // 正在刷新的响应与排序无关。继续等同一批数据，回来时按最新选项展示。
+        const pending = this._pendingOverview;
+        if (currentOverview(this, pending) && pending.current()) {
+          pending.sortChanged = true;
+          patch['loadingMap.results'] = true;
+          this.setData({ ...clearResultDrill(this), ...patch });
+          return;
+        }
+        // 仅在刚刚读取的完整名单上重排，不续期，也不重新计算看板。
+        const overview = this._overview;
+        const age = overview && Date.now() - overview.startedAt;
+        if (!pending && currentOverview(this, overview) && overview.complete && age >= 0 && age < SORT_FRESH_MS
+          && this._scoreResultsLoadedKey === overview.key && this._scoreResultsLoadedAt >= overview.startedAt) {
+          this.applyScoreResultFilters({ ...clearResultDrill(this), ...patch });
+          return;
+        }
+      }
+      patch['resultFilterOptions.workGroups'] = this.buildWorkGroupFilterOptions(nextFilters.department);
       if (field === 'viewMode') this._resultDashboardKey = '';
-      this.resetCurrentResultRows();
+      this.resetCurrentResultRows(patch);
       this.loadScoreResults({ append: false });
     },
 
@@ -1361,6 +1375,7 @@ module.exports = Behavior({
           return;
         }
         if (result.status !== 'success' || !result.fileContent || !result.fileName) {
+          invalidateChangedOverview(this, result);
           appToast.showToast({ title: scoreResultNotice(result, true) || localeCopy.copy_2b61466286, icon: 'none' });
           return;
         }
@@ -1368,6 +1383,7 @@ module.exports = Behavior({
         saveAndShareFile(result.fileContent, result.fileName, result.extension || 'csv');
       } catch (error) {
         if (!current() || (error && error.silent)) return;
+        invalidateChangedOverview(this, error);
         appToast.showToast({ title: scoreResultNotice(error, true) || localeCopy.copy_2b61466286, icon: 'none' });
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('export_' + report, false);
@@ -1395,7 +1411,7 @@ module.exports = Behavior({
       if (!result) return;
       const currentTarget = this.data.selectedResultTarget;
       if (targetId && currentTarget && String(currentTarget.targetId || currentTarget.id) === targetId) {
-        const target = this.data.scoreResultsView.overviewRows.find(row => String(row.targetId || row.id) === targetId);
+        const target = this._overview && this._overview.rows.find(row => String(row.targetId || row.id) === targetId);
         if (!target) this.closeTargetScoreRecords();
         else return this.loadTargetScoreRecords(targetId, target, { afterRevoke: true });
       }
@@ -1451,6 +1467,8 @@ module.exports = Behavior({
         });
         if (!confirm || !current() || !viewing()) return;
         if (!this.data.canRevokeScoreRecords) return showActionIssue('forbidden');
+        this._scoreResultsLoadedKey = '';
+        this._scoreResultsLoadedAt = 0;
         const result = await this.callCloud('revokeScoreRecord', { recordId: id });
         if (!current()) return;
         if (result.status !== 'success') {

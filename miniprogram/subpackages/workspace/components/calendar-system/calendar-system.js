@@ -7,6 +7,7 @@ const appToast=require('../../../../utils/appToast');
 const feedback=require('../../../../locales/zh-CN/requestFeedback');
 const orgSession=require('../../../../utils/orgSession');
 Component({
+  behaviors: [require('../../../../utils/operationEvents').use('ask close copy execute')],
   options:{styleIsolation:'apply-shared'},
   properties:{options:{type:Object,value:{}}},
   lifetimes:{attached:function(){this.initialize();this.resume();},detached:function(){this.dispose();}},

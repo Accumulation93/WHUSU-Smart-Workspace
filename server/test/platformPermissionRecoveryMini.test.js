@@ -39,7 +39,7 @@ function fixture(portal = false) {
       require(name) {
         const key = name.split('/').at(-1);
         if (dependencies[key]) return dependencies[key];
-        if (name.includes('/locales/') || ['authorizationAccessView', 'authorizationEntryView'].includes(key)) return localRequire(name);
+        if (name.includes('/locales/') || ['authorizationAccessView', 'authorizationEntryView', 'managementInsights', 'operationEvents'].includes(key)) return localRequire(name);
         return {};
       }
     }, { filename: file });

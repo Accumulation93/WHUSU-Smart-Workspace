@@ -283,6 +283,7 @@ test('本人资料首次、重复显示、岗位改变均触发后置采集，�
   vm.runInNewContext(fs.readFileSync(homeFile, 'utf8'), {
     Page(value) { definition = value; },
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (name.endsWith('/orgSession')) return {
         consume() { return { snapshot, changed }; },
         invalidateRequests(page) { invalidated += 1; if (!page._isPageVisible) assert.equal(page._isPageVisible, false); }

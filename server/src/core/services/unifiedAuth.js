@@ -270,6 +270,7 @@ async function buildAuthenticatedPayload(account, session) {
 
 async function createAuthenticatedSession(account, requestedSelection, metadata, options) {
   const session = await identityModel.createSession(account, requestedSelection, metadata, options);
+  require('../../utils/operationContext').identify(account, session.context);
   return buildAuthenticatedPayload(account, session);
 }
 

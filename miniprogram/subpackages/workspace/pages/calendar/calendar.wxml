@@ -29,18 +29,27 @@
       </view>
     </view>
   </view>
+  <insight-board class="insight-host" wx:if="{{mode === 'month' && listReady && hasMonthEvents && !notice && !loading}}" title="{{insightTitle}}" model="{{insights}}" bindchange="onInsightChange" />
   <view wx:if="{{mode === 'month'}}" class="card calendar-grid">
+    <view wx:if="{{listReady && monthSummary}}" class="calendar-month-summary">
+      <text>{{monthSummary.days}}</text>
+      <view class="calendar-note calendar-selected-summary">
+        <text>{{shortDate}}</text><text>{{scheduleCount}}</text>
+      </view>
+    </view>
     <view wx:for="{{copy.weekdays}}" wx:key="*this" class="calendar-weekday">{{item}}</view>
     <view wx:for="{{days}}" wx:key="date" class="ui-motion-card calendar-date {{item.selected ? 'calendar-selected' : ''}} {{item.today ? 'calendar-today' : ''}} {{item.outside ? 'calendar-outside' : ''}}" data-date="{{item.date}}" bindtap="selectDay" aria-role="button" aria-label="{{listReady ? item.accessibleLabel : item.date}}" aria-current="{{item.selected ? 'date' : 'false'}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
       <view class="calendar-date-number">{{item.label}}</view>
-      <view class="calendar-date-marker"><view wx:if="{{listReady && item.items.length}}" class="calendar-date-dot"></view></view>
+      <view class="calendar-date-marker" aria-hidden="true">
+        <view wx:if="{{listReady && item.markerWidth}}" class="calendar-date-fill" style="width: {{item.markerWidth}}%"></view>
+      </view>
     </view>
   </view>
   <block wx:if="{{mode === 'week' || mode === 'day'}}">
-    <scroll-view class="calendar-timeline" scroll-x="{{mode === 'week'}}" enhanced="{{true}}">
+    <scroll-view class="calendar-timeline" scroll-x="{{mode === 'week'}}" enhanced="{{true}}" scroll-left="{{mode === 'week' ? weekLeft || 0 : 0}}" bindtouchstart="cancelWeekAim">
       <view class="card calendar-day-column {{mode === 'week' ? 'calendar-week-columns-wide' : 'calendar-stack'}}">
         <block wx:for="{{days}}" wx:key="date" wx:for-item="day">
-          <view class="calendar-stack calendar-day-header">
+          <view class="calendar-stack calendar-day-header" id="week-{{day.date}}">
             <view class="section-title">{{day.date}}</view>
             <view class="calendar-note">{{copy.allDay}}</view>
             <view wx:for="{{day.allDayItems}}" wx:key="key" class="calendar-agenda-item calendar-agenda-item--compact ui-motion-card" data-id="{{item.id}}" data-date="{{item.occurrenceDate}}" bindtap="open" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
@@ -64,7 +73,7 @@
     </scroll-view>
   </block>
   <block wx:else>
-    <view class="section-control-card calendar-panel-heading"><view class="section-title">{{resultsHeading}}</view><view wx:if="{{listReady}}" class="calendar-note">{{scheduleCount}}</view></view>
+    <view class="section-control-card calendar-panel-heading"><view class="section-title">{{resultsHeading}}</view><view wx:if="{{listReady && mode === 'list'}}" class="calendar-note">{{scheduleCount}}</view></view>
     <view wx:for="{{visibleItems}}" wx:key="key" class="ui-motion-card card calendar-agenda-item" data-id="{{item.id}}" data-date="{{item.occurrenceDate}}" bindtap="open" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
       <view class="calendar-agenda-heading"><view class="calendar-name">{{item.title}}</view><ui-icon name="chevron-right" sizeRole="context-trailing" /></view>
       <view class="calendar-agenda-time">{{item.timeText}}</view>

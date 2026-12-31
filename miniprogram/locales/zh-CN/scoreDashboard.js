@@ -3,6 +3,11 @@
 module.exports = {
   label: '统计看板',
   scope: '当前筛选',
+  unknownActivity: '按活动累计',
+  unknownTemplateTotal: '各模板合计',
+  unknownActivityNote: '统计相关评分人在整个活动中的答题情况，可选题数含待交任务。',
+  unknownTemplates: '按评分模板统计',
+  unknownLimit: (scope, maxPercent) => `${scope} ≤ ${maxPercent}%`,
   missing: '—',
   resultChanged: (exporting = false) => exporting ? '评分结果已变动，请重新导出。' : '评分结果已变动，请重新查询。',
   tabs: {
@@ -11,6 +16,7 @@ module.exports = {
     scores: '得分分布',
     records: '评分记录',
     objective: '客观录入',
+    unknown: '不了解',
     scorers: '评分人',
     tasks: '评分任务',
     comparison: '分组对比'

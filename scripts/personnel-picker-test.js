@@ -46,6 +46,7 @@ assert.match(componentSource, /cancelSelection:[\s\S]*triggerEvent\('cancel'\)/,
 let definition;
 require('vm').runInNewContext(componentSource, {
   require: function(id) {
+    if (id.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
     if (id.includes('personnelPickerModel')) return model;
     if (id.endsWith('/dialogFocus')) return require('../miniprogram/utils/dialogFocus');
     if (id.includes('identityNatureRelations')) return require('../miniprogram/locales/zh-CN/identityNatureRelations');
@@ -61,8 +62,9 @@ const instance = Object.assign({
   properties: { value: ['a-1'], options: people, selectionLevel: 'assignment', multiple: true },
   setData: function(patch, callback) {
     for (const [key, value] of Object.entries(patch)) {
-      const row = /^filteredOptions\[(\d+)\]\._selected$/.exec(key);
-      if (row) this.data.filteredOptions[Number(row[1])]._selected = value;
+      const row = /^(filteredOptions|selectedItems)\[(\d+)\](\._selected)?$/.exec(key);
+      if (row && row[3]) this.data[row[1]][Number(row[2])]._selected = value;
+      else if (row) this.data[row[1]][Number(row[2])] = value;
       else this.data[key] = value;
     }
     if (callback) callback.call(this);
@@ -249,6 +251,7 @@ instance._resetDraft();
 const firstCard = instance.data.filteredOptions[0];
 assert.deepStrictEqual(Object.keys(firstCard).sort(), ['_displayName', '_roleRows', '_selected', 'selectionKey']);
 assert.deepStrictEqual(firstCard._roleRows, expectedRows);
+instance.toggleSelectedExpanded();
 assert.deepStrictEqual(instance.data.selectedItems[0]._roleRows, expectedRows);
 assert.strictEqual(firstCard._displayName, '测试人员');
 assert(!JSON.stringify(firstCard).includes('20260001'));
@@ -354,6 +357,7 @@ const nestedPerson = { personId: 'person-1', id: 'hr-1', name: '测试人员', a
 const snapshot = JSON.stringify(nestedPerson);
 instance.properties = { selectionLevel: 'person', multiple: true, options: [nestedPerson], value: ['person-1'] };
 instance._resetDraft();
+instance.toggleSelectedExpanded();
 assert.equal(instance.data.filteredOptions.length, 1);
 assert.deepStrictEqual(instance.data.selectedItems[0]._roleRows, expectedRows);
 assert.deepStrictEqual(Array.from(instance.data.departmentOptions), ['全部', '部门甲', '部门乙']);
@@ -407,6 +411,7 @@ assert.equal(instance.data.groupDepartmentContext, '');
 instance.onDepartmentChange({ detail: { value:1 } });
 assert.equal(instance.data.groupDepartmentContext, '部门甲');
 assert.equal(instance.data.workGroupOptions[1].departmentName, '部门甲');
+instance.toggleSelectedExpanded();
 for (const cards of [instance.data.selectedItems, instance.data.filteredOptions]) {
   assert.deepStrictEqual(cards[0]._roleRows.map(row => row.tags.find(tag => tag.kind === 'department').text), ['部门甲','部门乙']);
 }
@@ -429,6 +434,7 @@ const groupCandidates = require('../miniprogram/subpackages/org/utils/authorizat
 instance.properties = { value: ['p1'], selectionLevel: 'person', multiple: true, options: groupCandidates };
 instance.data.visible = true;
 instance._resetDraft();
+instance.toggleSelectedExpanded();
 instance.onDepartmentChange({ detail: { value: 1 } });
 assert.deepEqual(instance.data.workGroupOptions.map(row => row.label), ['全部', markedGroup, '设计组']);
 for (const cards of [instance.data.filteredOptions, instance.data.selectedItems]) {
@@ -488,6 +494,7 @@ for (const order of [variants, variants.slice().reverse(), variants.slice(0, 3)]
 const namesOnly = [{ id:'h1', hrId:'h1', name:'成员甲' }, { id:'p2', personId:'p2', name:'成员乙' }];
 instance.properties = { value:['h1'], options:namesOnly, selectionLevel:'person', multiple:true };
 instance._resetDraft();
+instance.toggleSelectedExpanded();
 instance._applyView(instance.data.draftKeys, { keyword:'成员甲' });
 assert.deepEqual(instance.data.filteredOptions.map(card => card.selectionKey), ['h1']);
 for (const cards of [instance.data.filteredOptions, instance.data.selectedItems]) assert.deepEqual(cards[0]._roleRows, []);
@@ -598,7 +605,9 @@ assert.equal(instance.data.dialogFieldScroll.personnel, 0);
 assert.equal(instance.data.selectedExpanded, false);
 assert.equal(instance.data.keyword, '');
 assert.deepStrictEqual(instance.data.draftKeys, initialKeys);
+instance.toggleSelectedExpanded();
 assert.equal(instance.data.selectedItems.at(-1).selectionKey, 'a23');
+instance.toggleSelectedExpanded();
 assert.equal(instance.data.filteredOptions.at(-1).selectionKey, 'a80');
 // 搜索尚未完成就隐藏时，重开页面仍按最后输入筛选，确认只返回当时实际勾选的行。
 instance.data.visible = true;
@@ -826,5 +835,90 @@ for (const selectionLevel of ['person', 'assignment']) {
   assert.equal(instance.data.departmentIndex, 0);
   assert.equal(instance.data.workGroupIndex, 0);
   assert.deepEqual(Array.from(instance.data.draftKeys), []);
+}
+// 目录、已选区分别分批展示，确认须包含未展开、未加载和被搜索隐藏的选择。
+{
+  const options = Array.from({ length: 4000 }, (_, i) => ({
+    assignmentId: 'assign-' + String(i).padStart(5,'0'), name: '人员' + String(i).padStart(5,'0'),
+    personId: 'p-' + i, assignmentNatureLabel: '常设岗位', identityCategoryName: '组员',
+    departmentId: 'd' + i%2, departmentName: '部门' + (i%2 ? '甲' : '乙'), workGroupName: '项目组'
+  }));
+  const keys = options.map(row => row.assignmentId);
+  const preselected = keys.slice(0,500).reverse();
+  const patches = [];
+  const original = instance.setData;
+  instance.setData = function(patch) {
+    assert.ok(Buffer.byteLength(JSON.stringify(patch)) < 65536, '大目录须分批传输卡片');
+    patches.push(patch);
+    original.call(this, patch);
+  };
+  instance.properties = { options, value: preselected, selectionLevel:'assignment', multiple:true };
+  instance.data.visible = true;
+  instance._onVisibleChange(true);
+  assert.equal(instance.data.selectedItems.length, 0);
+  assert.ok(instance.data.filteredOptions.length > 0 && instance.data.filteredOptions.length < 4000);
+  assert.equal(instance._cards.size, instance.data.filteredOptions.length, '首屏不预先组装未展示的卡片');
+  assert.equal(instance.data.optionCount, 4000);
+  const more = action => instance.onPickerAction({ currentTarget: { dataset: { action } } });
+  const load = (field, action, count) => {
+    while (instance.data[field].length < count) {
+      const before = instance.data[field].length;
+      more(action);
+      assert.ok(instance.data[field].length > before);
+      assert.ok(!Object.hasOwn(patches.at(-1),field), '追加下一批不能重传原列表');
+    }
+    const n = patches.length;
+    more(action);
+    assert.equal(patches.length, n);
+  };
+  load('filteredOptions', 'moreOptions', 4000);
+  assert.deepEqual(Array.from(instance.data.filteredOptions, row => row.selectionKey), keys);
+  assert.ok(instance.data.filteredOptions[499]._selected);
+  oldCandidate(keys.at(-1));
+  assert.equal(instance.data.filteredOptions.at(-1)._selected, true);
+  assert.ok(!patches.at(-1).selectedItems, '折叠时只发计数和变化的行');
+  assert.ok(Buffer.byteLength(JSON.stringify(patches.at(-1))) < 1000);
+  instance.confirmSelection();
+  assert.deepEqual(Array.from(events.at(-1).payload.keys), [...preselected, keys.at(-1)]);
+  assert.deepEqual(Array.from(events.at(-1).payload.items, item => item.assignmentId), [...keys.slice(0,500), keys.at(-1)]);
+  pending('人员03999');
+  oldCandidate(keys[0]);
+  assert.equal(instance.data.filteredOptions.length,1);
+  assert.equal(instance.data.draftKeys.length,501);
+  instance.toggleSelectedExpanded();
+  for (const selected of [false,true]) {
+    oldCandidate(keys.at(-1));
+    assert.equal(instance.data.filteredOptions[0]._selected,selected);
+    assert.ok(!patches.at(-1).selectedItems, '已选区刚展开也只更新变化行');
+  }
+  load('selectedItems', 'moreSelected', 501);
+  assert.equal(instance.data.selectedItems.at(-1).selectionKey, keys.at(-1));
+  instance.toggleOption({ currentTarget: { dataset: { key: keys[499], current:true } } });
+  assert.equal(instance.data.selectedItems[499]._removed,true);
+  oldCandidate(keys.at(-1));
+  assert.equal(instance.data.selectedItems[500]._removed,true);
+  oldCandidate(keys.at(-1));
+  assert.equal(instance.data.selectedItems[500]._displayName,options.at(-1).name);
+  assert.equal(instance.data.selectedItems.length,501,'重选应复用原有卡片位置');
+  instance.toggleSelectedExpanded();
+  assert.equal(instance.data.selectedItems.length,0);
+  pending('');
+  oldCandidate(keys.at(-1));
+  assert.equal(instance.data.draftKeys.length,499, '清空搜索后立刻点击原来可见的末行仍应生效');
+  assert.ok(instance.data.filteredOptions.length < 4000);
+  load('filteredOptions', 'moreOptions', 4000);
+  assert.equal(instance.data.filteredOptions.at(-1)._selected,false);
+  assert.equal(instance.data.filteredOptions[499]._selected,false);
+  instance.confirmSelection();
+  assert.deepEqual(Array.from(events.at(-1).payload.keys),preselected.slice(1));
+  instance._onVisibleChange(true);
+  const before = instance.data.filteredOptions.length;
+  hidePicker();
+  more('moreOptions');
+  assert.equal(instance.data.filteredOptions.length,before);
+  showPicker();
+  instance.setData = original;
+  assert.ok(markup.includes('data-action="moreSelected"') && markup.includes('data-action="moreOptions"'));
+  assert.equal((markup.match(/bindscrolltolower="onPickerAction"/g) || []).length, 2);
 }
 console.log('共享人员选择器逻辑测试通过');

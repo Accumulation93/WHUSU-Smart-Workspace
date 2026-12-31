@@ -16,7 +16,7 @@ const { formatDetailTime } = require('../../../../utils/dateTime');
 const { normalizeOptions, roleTags } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!applySelection clear closeInspection confirmInspection filterAllocations onHide onResize onShow onUnload refreshCards refreshEffectiveGroups search toggleDelegations viewAllocationRole'), pageKeyboardBehavior],
   openOrganizationCopy: function() { navigateToTrustedRoute('/subpackages/org/pages/organizationCopy/organizationCopy'); },
   data: { ui, navTopPx: 0, heroTone: 'blue', tab: 'rules', tabs: [], loading: true, canManage: false, canInspectOthers: false,
     ready: false, canCopy: false, notice: '', keyword: '', cards: [], schemes: [], effective: [], inspecting: false, allocations: [], showRules: false,

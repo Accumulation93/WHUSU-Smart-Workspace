@@ -18,6 +18,7 @@ function details(source, names) {
   }));
 }
 Component({
+  behaviors: [require('../../../../../utils/operationEvents').use('!present presentJson')],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     result: { type: Object, value: null, observer: 'present' },

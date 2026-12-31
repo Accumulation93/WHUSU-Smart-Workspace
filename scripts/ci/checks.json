@@ -2,6 +2,16 @@
   "version": 1,
   "static": [
     [
+      "scripts/operation-coverage-audit.js"
+    ],
+    [
+      "scripts/operation-coverage-audit.js",
+      "--self-test"
+    ],
+    [
+      "scripts/operation-actions.js"
+    ],
+    [
       "scripts/miniprogram-compat-audit.js"
     ],
     [
@@ -136,6 +146,9 @@
     ]
   ],
   "tests": [
+    [
+      "scripts/operation-events-test.js"
+    ],
     [
       "scripts/assignment-nature-entry-test.js"
     ],

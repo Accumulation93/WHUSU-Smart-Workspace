@@ -92,21 +92,47 @@ function savePermissionState(result, expectedSnapshot) {
   return require('./authContext').updateRuntimeProfile('admin', profile);
 }
 
-async function refreshMyPermissions() {
-  const expectedSnapshot = require('./orgSession').getSnapshot();
+// 门户的两项请求同时发出。仅同一超级管理员、同一次显示且权限未变化时共用入口结果。
+function samePortalPermissions(snapshot, result) {
+  const profile = require('./authContext').getRuntimeProfile('admin');
+  if (!profile || profile.identityModel !== 'unified' || profile.adminLevel !== 'super_admin'
+      || result.adminLevel !== profile.adminLevel || result.organizationId !== snapshot.orgId
+      || result.canAccessPermissionSystem !== true || !Array.isArray(result.permissionKeys)
+      || !result.permissionKeys.length || !result.permissions
+      || !result.permissionKeys.every(key => result.permissions[key] === true)) return false;
+  const keys = profile.permissionKeys || [];
+  // 登录回包用 * 表示超级管理员。后续回包包含完整权限列表。
+  if (keys.length === 1 && keys[0] === '*') return true;
+  return profile.canAccessPermissionSystem === true && keys.length === result.permissionKeys.length
+    && keys.every(key => result.permissions[key] === true);
+}
+
+async function refreshMyPermissions(firstRead) {
+  const orgSession = require('./orgSession');
+  const expectedSnapshot = orgSession.getSnapshot();
+  const current = () => orgSession.isCurrent(expectedSnapshot) && (!firstRead || firstRead.current());
   let result;
   try {
     result = await callFunction({ name: 'getMyAdminPermissions', data: {} });
-    if (!require('./orgSession').isCurrent(expectedSnapshot)) return null;
+    if (!current()) return null;
     if (!result || result.status !== 'success') {
       throw createResultError(result, localeCopy.copy_e52119b17e);
     }
-    const access = await require('./authorizationAccess').readCurrentAuthorizationAccess();
-    if (!require('./orgSession').isCurrent(expectedSnapshot)) return null;
+    let access;
+    if (firstRead && samePortalPermissions(expectedSnapshot, result)) {
+      const entry = await firstRead.access;
+      if (!current()) return null;
+      if (entry && entry.mode === 'enforced' && entry.role === expectedSnapshot.role
+          && entry.organizationId === expectedSnapshot.orgId && entry.contextId === expectedSnapshot.contextId) {
+        access = entry;
+      }
+    }
+    if (!access) access = await require('./authorizationAccess').readCurrentAuthorizationAccess();
+    if (!current()) return null;
     if (!access) throw createLocalError(localeCopy.copy_e52119b17e);
     return savePermissionState(Object.assign({}, result, { authorizationAccess: access }), expectedSnapshot);
   } catch (error) {
-    savePermissionState(Object.assign({}, result, { authorizationAccess: null, authorizationAccessUnavailable: true }), expectedSnapshot);
+    if (current()) savePermissionState(Object.assign({}, result, { authorizationAccess: null, authorizationAccessUnavailable: true }), expectedSnapshot);
     throw error;
   }
 }

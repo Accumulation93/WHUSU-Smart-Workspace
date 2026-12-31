@@ -9,22 +9,41 @@ const todoAuthorization = require('../models/todoAuthorization');
 const { targetResource } = require('../../scoring/models/participationAuthorization');
 const { logger } = require('../../../utils/logger');
 const requestWork = require('../../../utils/requestWork');
-const RECIPIENT_CONCURRENCY = 8;
+const RECIPIENT_BATCH_SIZE = 32;
+const BATCH_CONCURRENCY = 2;
+const WORKERS_PER_BATCH = 4;
 
 async function forEachConcurrent(items, concurrency, worker) {
   const source = Array.isArray(items) ? items : [];
   let nextIndex = 0;
+  let failure;
   const runners = Array.from(
     { length: Math.min(Math.max(1, concurrency), source.length) },
     async () => {
       while (nextIndex < source.length) {
         const currentIndex = nextIndex;
         nextIndex += 1;
-        await worker(source[currentIndex], currentIndex);
+        try {
+          await worker(source[currentIndex], currentIndex);
+        } catch (error) {
+          // 先收完本次在途查询，再允许出箱重试。
+          nextIndex = source.length;
+          failure = { error };
+        }
       }
     }
   );
   await Promise.all(runners);
+  if (failure) throw failure.error;
+}
+
+// 最多两组同时读完成情况，每组四个收件人并行，合计仍不超过原来的八个。
+function forEachRecipientBatch(users, handle) {
+  const groups = [];
+  for (let start = 0; start < users.length; start += RECIPIENT_BATCH_SIZE) {
+    groups.push(users.slice(start, start + RECIPIENT_BATCH_SIZE));
+  }
+  return forEachConcurrent(groups, BATCH_CONCURRENCY, handle);
 }
 
 function parsePayload(raw) {
@@ -73,14 +92,18 @@ async function processScoringRecipients(job, payload) {
     requestWork.getState().readOnly = true;
     const users = await messageDataModel.listBoundUsersInOrg(job.org_id);
     const permissions = await todoAuthorization.prepareRelatedAssignments(job.org_id, users.map(user => user.assignment_id));
-    await forEachConcurrent(users, RECIPIENT_CONCURRENCY, async (user) => {
-      const permission = permissions.get(user.assignment_id);
-      if (!permission || permission.personId !== user.person_id) return;
-      const actor = { type: 'user', id: user.id, personId: user.person_id, assignmentId: user.assignment_id };
-      const task = await getUserScoringTask(user, activity, null, actor, target => permission.allowed(targetResource(target, job.org_id)));
-      if (!task || task.pendingCount <= 0) return;
-      const previous = pending.get(user.id);
-      pending.set(user.id, { user, activityId: task.activity.id, count: task.pendingCount + (previous ? previous.count : 0) });
+    // 逐批释放已交记录，失败时仍不发送任何不完整的名单。
+    await forEachRecipientBatch(users, async group => {
+      const batch = { assignmentIds: group.map(user => user.assignment_id) };
+      await forEachConcurrent(group, WORKERS_PER_BATCH, async (user) => {
+        const permission = permissions.get(user.assignment_id);
+        if (!permission || permission.personId !== user.person_id) return;
+        const actor = { type: 'user', id: user.id, personId: user.person_id, assignmentId: user.assignment_id };
+        const task = await getUserScoringTask(user, activity, null, actor, target => permission.allowed(targetResource(target, job.org_id)), batch);
+        if (!task || task.pendingCount <= 0) return;
+        const previous = pending.get(user.id);
+        pending.set(user.id, { user, activityId: task.activity.id, count: task.pendingCount + (previous ? previous.count : 0) });
+      });
     });
   });
   const items = Array.from(pending.values()).map(({ user, activityId, count }) => buildRecipient(job, 'user', user.id, Object.assign({}, payload, {
@@ -133,4 +156,4 @@ async function processBatch(limit) {
   return { claimed: jobs.length, completed };
 }
 
-module.exports = { processBatch, processJob, forEachConcurrent };
+module.exports = { processBatch, processJob, forEachConcurrent, forEachRecipientBatch };

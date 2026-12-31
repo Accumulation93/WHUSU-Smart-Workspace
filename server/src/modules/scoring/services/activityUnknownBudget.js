@@ -7,34 +7,40 @@ const { matchesTarget } = require('./scoreExpectations');
 const { countPendingQuestions } = require('../utils/unknownRatioActivity');
 
 // 一个评分人对一个对象只有一份问卷。条款重叠时提交会报规则冲突，不能借此增加额度。
-async function loadActivityEligiblePlan({ orgId, expectedPairs, connection }) {
-  const pairs = Array.from(expectedPairs.values());
+async function loadActivityEligiblePlan({ orgId, expectedPairs, connection, pendingTargets }) {
+  const byScorer = new Map();
   const ids = new Set();
-  for (const pair of pairs) {
+  for (const pair of expectedPairs.values()) {
+    const scorerId = pair.scorerAssignmentId || pair.scorerId;
+    if (!byScorer.has(scorerId)) byScorer.set(scorerId, []);
+    byScorer.get(scorerId).push(pair);
     for (const config of pair.templateConfigs) ids.add(config.templateId);
   }
+  if (!byScorer.size) return new Map();
   const counts = await questions.countEligibleByTemplate(orgId, [...ids], connection);
-  const plan = new Map();
   const budgets = new Map();
-  for (const pair of pairs) {
-    const scorerId = pair.scorerAssignmentId || pair.scorerId;
-    if (!plan.has(scorerId)) plan.set(scorerId, new Map());
-    const byTarget = plan.get(scorerId);
-    if (byTarget.has(pair.targetId)) {
-      byTarget.set(pair.targetId, null);
-      continue;
+  function forScorer(pairs) {
+    if (!pairs) return;
+    const byTarget = new Map();
+    for (const pair of pairs) {
+      const configs = pair.templateConfigs;
+      if (!budgets.has(configs)) {
+        const byTemplate = new Map(configs.map(config => [config.templateId, counts.get(config.templateId)]));
+        budgets.set(configs, configs.every(config => counts.has(config.templateId))
+          ? { byTemplate, eligible: [...byTemplate.values()].reduce((sum, n) => sum + n, 0) }
+          : null);
+      }
+      const budget = budgets.get(configs);
+      const value = budget && { ruleId: pair.ruleId, ...budget };
+      const targets = pendingTargets ? pendingTargets(pair) : [pair.targetId];
+      for (const id of targets) byTarget.set(id, byTarget.has(id) ? null : value);
     }
-    // 同一条款下所有人共用模板配置与题量，避免为每个应评组合复制模板表。
-    if (!budgets.has(pair.templateConfigs)) {
-      const byTemplate = new Map(pair.templateConfigs.map(config => [config.templateId, counts.get(config.templateId)]));
-      const valid = pair.templateConfigs.every(config => counts.has(config.templateId));
-      budgets.set(pair.templateConfigs, valid
-        ? { byTemplate, eligible: [...byTemplate.values()].reduce((sum, n) => sum + n, 0) }
-        : null);
-    }
-    const budget = budgets.get(pair.templateConfigs);
-    byTarget.set(pair.targetId, budget && { ruleId: pair.ruleId, ...budget });
+    return byTarget;
   }
+  // 管理端逐人使用后即可释放名单。单人提交仍返回原来的 Map。
+  if (pendingTargets) return { get: scorerId => forScorer(byScorer.get(scorerId)) };
+  const plan = new Map();
+  for (const [id, pairs] of byScorer) plan.set(id, forScorer(pairs));
   return plan;
 }
 

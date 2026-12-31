@@ -67,7 +67,7 @@ function organizationPanel(organizations, workContexts, selection, draftOrganiza
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('clearOrganizationSearch loadCatalog onContextTap onLoad onOrganizationTap'), pageKeyboardBehavior],
   data: {
     localeCopy,
     navigationTitle: localeCopy.navigationTitle,

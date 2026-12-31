@@ -1,4 +1,5 @@
 const pool = require('../../config/db');
+const { recordChange } = require('../../utils/operationContext');
 const { safeString } = require('../../utils/helpers');
 const { authorizationError } = require('./authorizationError');
 
@@ -409,6 +410,8 @@ async function deleteUnused(kind, id, organizationId, authorizationReference) {
       await connection.rollback();
       return { status: 'not_found', usages: [] };
     }
+    recordChange({ entity: normalizedKind, id: target.id, action: 'delete',
+      before: { exists: true }, after: { exists: false } }, connection);
     await connection.commit();
     return { status: 'success', usages: [] };
   } catch (error) {
@@ -447,7 +450,7 @@ async function saveWorkGroupDefinition({ id, name, departmentId, description, or
 
     if (normalizedId) {
       const [groups] = await connection.query(
-        'SELECT id, department_id FROM work_groups WHERE id = ? AND org_id = ? FOR UPDATE',
+        'SELECT id, department_id, name, description FROM work_groups WHERE id = ? AND org_id = ? FOR UPDATE',
         [normalizedId, orgId]
       );
       const group = groups[0];
@@ -471,6 +474,10 @@ async function saveWorkGroupDefinition({ id, name, departmentId, description, or
           WHERE id = ? AND org_id = ?`,
         [name, normalizedDepartmentId, description, updatedAt, normalizedId, orgId]
       );
+      recordChange({ entity: 'work_group', id: group.id, action: 'update',
+        before: { exists: true, departmentId: group.department_id },
+        after: { exists: true, departmentId: departments[0].id, departmentChanged: group.department_id !== departments[0].id,
+          nameChanged: group.name !== name, descriptionChanged: (group.description || '') !== (description || '') } }, connection);
       await connection.commit();
       return { status: 'success', id: normalizedId };
     }
@@ -480,6 +487,8 @@ async function saveWorkGroupDefinition({ id, name, departmentId, description, or
        VALUES (?, ?, ?, ?, ?)`,
       [newId, name, normalizedDepartmentId, description, orgId]
     );
+    recordChange({ entity: 'work_group', id: newId, action: 'create',
+      before: { exists: false }, after: { exists: true, departmentId: departments[0].id } }, connection);
     await connection.commit();
     return { status: 'success', id: newId };
   } catch (error) {

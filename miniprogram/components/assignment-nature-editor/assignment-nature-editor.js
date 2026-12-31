@@ -6,7 +6,7 @@ const { callFunction, getErrorText } = require('../../utils/api');
 const session = require('../../utils/orgSession');
 const eventBus = require('../../utils/eventBus');
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../utils/operationEvents').use('edit load remove reset save'), pageKeyboardBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: { copyId: { type: String, value: '' } },
   data: { ui, rows: [], draft: { name: '' }, canCreate: false, ready: false, loading: false, busy: false, failed: false, saved: false, notice: '' },

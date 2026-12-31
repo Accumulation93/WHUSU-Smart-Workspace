@@ -7,7 +7,7 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <AuditNav v-slot="{ canCreate, canRead }" active="mySubmissions" @enter="canRead => canRead && load()">
+    <AuditNav v-slot="{ canCreate, canRead }" active="mySubmissions" @enter="enter">
 
     <section class="card stack">
       <div class="panel-head">
@@ -40,11 +40,11 @@
 
       <div v-if="loading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!loadNotice && !rows.length" class="empty-state">{{ copy.audit.emptySubmissions }}</div>
-      <div v-if="rows.length" class="list">
-        <div v-for="row in rows" :key="row.id" class="list-row">
+      <div v-if="rows.length" ref="list" class="list">
+        <div v-for="(row, index) in rows" :key="row.id" class="list-row">
           <span v-if="row.isUnread" class="unread-dot" aria-hidden="true"></span>
           <div class="list-row-main">
-            <button type="button" class="audit-row-open" @click="openDetail(row.id)">
+            <button type="button" class="audit-row-open" @click="openDetail(row.id, index)">
               <span class="list-row-title break-all">{{ row.title || row.submissionNumber }}</span>
               <span v-if="row.description" class="muted break-all">{{ row.description }}</span>
               <span class="row row-wrap">
@@ -78,21 +78,22 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AuditNav from '@/components/AuditNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
 import signing from '@/locales/zh-CN/shared/auditSigning.js';
-import { useAuditList } from '@/runtime/useAuditList.js';
+import { openMySubmission, useAuditList } from '@/runtime/useAuditList.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { listTimeText, statusLabel, statusTone } from '@/runtime/audit.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
+const list = ref(null);
 const status = ref('');
 const marking = ref(false);
-const { rows, loading, appending, loadNotice, moreNotice, hasMore, load, loadMore } =
+const { rows, loading, appending, loadNotice, moreNotice, hasMore, load, loadMore, restore } =
   useAuditList('listMySubmissions', 'submissions', status);
 
 const statusOptions = computed(() => [
@@ -136,8 +137,22 @@ function goSignatures() {
   router.push({ name: 'auditSignatures' });
 }
 
-function openDetail(id) {
-  router.push({ name: 'auditSubmission', params: { id } });
+function openDetail(id, index) {
+  openMySubmission(router, { id, index, status: status.value, count: rows.value.length });
+}
+
+async function enter(canRead) {
+  const { meta } = router.currentRoute.value;
+  const origin = meta.applicationReturn;
+  delete meta.applicationReturn;
+  if (!canRead) return;
+  if (!origin) return load();
+  status.value = origin.status;
+  if (!await restore(origin.count)) return;
+  await nextTick();
+  const found = rows.value.findIndex(row => row.id === origin.id);
+  const index = found >= 0 ? found : Math.min(origin.index, rows.value.length - 1);
+  list.value?.children[index]?.scrollIntoView({ block: 'nearest' });
 }
 
 async function markAllRead() {

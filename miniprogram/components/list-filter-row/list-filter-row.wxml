@@ -1,4 +1,4 @@
-<view class="ui-list-filter-row {{layout === 'fit' || layout === 'pairs' ? 'ui-list-filter-fit' : ''}} {{layout === 'pairs' && options.length > 2 ? 'ui-list-filter-pairs' : ''}} {{layout === 'fit' && options.length === 6 ? 'ui-list-filter-six' : ''}}" wx:if="{{options.length}}">
+<view class="ui-list-filter-row {{layout === 'fit' || layout === 'pairs' ? 'ui-list-filter-fit' : ''}} {{layout === 'pairs' && options.length > 2 ? 'ui-list-filter-pairs' : ''}} {{layout === 'fit' && options.length === 6 ? 'ui-list-filter-six' : ''}} {{layout === 'fit' && options.length === 7 ? 'ui-list-filter-seven' : ''}}" wx:if="{{options.length}}">
   <view class="ui-list-filter-label" wx:if="{{label}}">{{label}}</view>
   <view class="ui-list-filter-viewport">
     <scroll-view class="ui-list-filter-scroll ui-dialog-scroll--x" scroll-x enhanced show-scrollbar="{{false}}" scroll-into-view="{{multiple ? '' : 'choice-' + value}}">

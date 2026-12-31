@@ -14,6 +14,7 @@ const { signingStepCurrent } = require('../../utils/auditStepView');
 const previewFiles = require('../../../../utils/auditPreviewFiles');
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('cancel centerMaterial chooseLayer closeConfirmHelp closeLayers confirm loadPage next onLoad openConfirmHelp positionMaterial previous removeLayer reorderLayer resizeMaterial retry rotateMaterial toggleLayers toggleSaveTemplate')],
   data: { copy, common, navigationTitle: copy.title, navTopPx: 0, workspaceOrientation: 'auto', fileName: '', fileImage: '', fileId: '',
     page: 1, totalPages: 1, width: 800, height: 400, pdf: false, mode: 'browse', materials: [], activeId: '', layersExpanded: false,
     loading: true, ready: false, notice: '', canRetry: false, saving: false, materialSize: 100, materialRotation: 0,

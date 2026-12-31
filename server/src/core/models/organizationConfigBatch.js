@@ -1,5 +1,7 @@
 'use strict';
 
+const canonical = require('../../utils/sortedJsonValue');
+
 const crypto = require('node:crypto');
 const pool = require('../../config/db');
 const { transaction } = require('./organizationConfigCopyLock');
@@ -13,11 +15,6 @@ const REFERENCE_KINDS = Object.freeze({ department: 'hr.departments', identity: 
 function nameOf(payload) { return payload.name || payload.text || (payload.rule && payload.rule.name) || ''; }
 function array(value, max) {
   if (!Array.isArray(value) || !value.length || value.length > max) fail('config_copy_invalid');
-  return value;
-}
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
   return value;
 }
 function hash(value) { return digest(canonical(value)); }
@@ -101,11 +98,20 @@ async function sourceWorkspace(reference, guard) {
       if (page.organizations.length) organizations = page.organizations;
       await transaction(reference, {}, async connection => {
         const guardSource = guard.fresh ? guard.fresh() : guard;
-        for (const row of page.items) {
+        const selected = adapter(kind);
+        const authorize = async row => {
           await guardSource(connection, reference, kind, 'read', row.id);
           await guardSource(connection, reference, kind, 'share', row.id);
-          const payload = adapter(kind).normalize(await adapter(kind).source(connection, reference.organizationId, row.id));
-          if (adapter(kind).globalVenue) await guardSource(connection, reference, 'venue.sharedConfiguration', 'configure', payload.sourceVenueId);
+        };
+        let pageData;
+        if (selected.sourcePage) {
+          for (const row of page.items) await authorize(row);
+          pageData = await selected.sourcePage(connection, reference.organizationId, page.items.map(row => row.id));
+        }
+        for (const row of page.items) {
+          if (!pageData) await authorize(row);
+          const payload = pageData ? pageData.get(row.id) : selected.normalize(await selected.source(connection, reference.organizationId, row.id));
+          if (selected.globalVenue) await guardSource(connection, reference, 'venue.sharedConfiguration', 'configure', payload.sourceVenueId);
           items.push({ id: row.id, sourceRecordId: row.id, kind, name: row.name || nameOf(payload), payload, sourceRevision: digest(payload) });
         }
       });

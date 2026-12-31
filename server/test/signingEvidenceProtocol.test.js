@@ -61,9 +61,9 @@ test('Base64 支持完整 10 MiB 上限，拒绝超限和非规范编码', () =>
     assert.deepEqual(decodeBase64(small.toString('base64'), size), small);
   }
 });
-test('同名不同人精确绑定，篡改人员/组织/密文必须失败', () => {
+test('同名不同人精确绑定，篡改人员/组织/密文必须失败', async () => {
   const opts = options();
-  const receipt = createReceipt(opts, keyring);
+  const receipt = await createReceipt(opts, keyring);
   const record = row(receipt, opts);
   assert.equal(verifyReceipt(receipt.cms, record, keyring).ok, true);
   const publicContent = verifyCms(Buffer.from(receipt.cms, 'base64'), null).content.toString('utf8');
@@ -74,19 +74,19 @@ test('同名不同人精确绑定，篡改人员/组织/密文必须失败', () 
   }
   assert.equal(verifyReceipt(receipt.cms, record, { versions: new Map() }).reasonCode, 'evidence_key_unavailable');
 });
-test('链缺失、调序、跨文件移植均不能通过', () => {
+test('链缺失、调序、跨文件移植均不能通过', async () => {
   const firstOpts = options();
-  const first = createReceipt(firstOpts, keyring);
+  const first = await createReceipt(firstOpts, keyring);
   const firstRow = row(first, firstOpts);
   const secondOpts = options({ step: 2, eventId: 'event-b', previous: first.receiptDigest, inputDigest: firstOpts.outputDigest });
-  const second = createReceipt(secondOpts, keyring);
+  const second = await createReceipt(secondOpts, keyring);
   const secondRow = row(second, secondOpts);
   const manifest = buildManifest([firstRow], second, false);
   assert.equal(verifyManifest(manifest, [firstRow, secondRow], keyring).ok, true);
   assert.equal(verifyManifest(manifest, [secondRow, firstRow], keyring).ok, false);
   assert.equal(verifyManifest(manifest, [firstRow], keyring).ok, false);
 });
-test('攻击者另造私钥并冒用相同证书主体，不能获得平台凭证身份认可', () => {
+test('攻击者另造私钥并冒用相同证书主体，不能获得平台凭证身份认可', async () => {
   const foreign = crypto.generateKeyPairSync('rsa', { modulusLength: 3072,
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   const foreignCertificate = createSignerCertificate(forge.pki.privateKeyFromPem(foreign.privateKey),
@@ -95,7 +95,7 @@ test('攻击者另造私钥并冒用相同证书主体，不能获得平台凭�
   const attackerKey = { ...active, identity: { privateKeyPem: foreign.privateKey, certificatePem: foreignCertificate },
     fingerprint: sha256(new crypto.X509Certificate(foreignCertificate).raw) };
   const opts = options();
-  const forged = createReceipt(opts, { active: attackerKey });
+  const forged = await createReceipt(opts, { active: attackerKey });
   assert.equal(verifyCms(Buffer.from(forged.cms, 'base64'), null, { requireBinding: true }).ok, true,
     '外来签名在数学上可以完全正确');
   assert.equal(verifyReceipt(forged.cms, row(forged, opts), keyring).reasonCode, 'evidence_certificate_unregistered',
@@ -158,9 +158,9 @@ test('最终 PDF 清单绑定实际 ByteRange；附加内容和修改字节失�
   let record;
   const signed = await signPdfBuffer(Buffer.from(await doc.save()), pair.privateKey, certificatePem, {
     signer: { name: '同名' },
-    createManifest(bytes) {
+    async createManifest(bytes) {
       const opts = options({ outputDigest: sha256(bytes), outputDigestType: 'pdf_byte_range_sha256' });
-      receipt = createReceipt(opts, keyring);
+      receipt = await createReceipt(opts, keyring);
       record = row(receipt, opts);
       return buildManifest([], receipt, false);
     }
@@ -197,13 +197,13 @@ test('多轮多步、多页签字盖章与最后纯通过：每轮成品均独�
         previous: rows.length ? rows[rows.length - 1].receipt_digest : '', action: step === 8 ? 'pass' : 'both' });
       if (step < 8) {
         opts.outputDigest = sha256(bytes);
-        rows.push(row(createReceipt(opts, keyring), opts));
+        rows.push(row(await createReceipt(opts, keyring), opts));
       } else {
         bytes = await signPdfBuffer(bytes, pair.privateKey, certificatePem, {
           signaturePosition: { page: 2, x: 0.5, y: 0.5 }, signatureCapacity: 131072,
-          createManifest(signedBytes) {
+          async createManifest(signedBytes) {
             opts.outputDigest = sha256(signedBytes); opts.outputDigestType = 'pdf_byte_range_sha256';
-            const receipt = createReceipt(opts, keyring);
+            const receipt = await createReceipt(opts, keyring);
             const manifest = buildManifest(rows, receipt, false);
             rows.push(row(receipt, opts));
             return manifest;

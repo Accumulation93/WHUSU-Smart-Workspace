@@ -5,6 +5,7 @@ const relations = require('../../../../../locales/zh-CN/identityNatureRelations'
 const selectionCopy = require('../../locales/zh-CN/scoringExtension');
 const model = require('./personnelPickerModel');
 const dialogFocus = require('../../../../../utils/dialogFocus');
+const BATCH = 96;
 
 function identitiesForNature(options, nature) {
   return [localeCopy.all].concat(model.optionNames(options, 'identityCategoryName', nature));
@@ -32,9 +33,10 @@ function workGroupFilter(options, department, previous) {
 }
 
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../../../../utils/operationEvents').use('cancelSelection confirmSelection onNatureChange onPickerAction retry toggleOption toggleSelectedExpanded'), dialogFocus.dialogFocusBehavior],
   options: {
     multipleSlots: true,
+    pureDataPattern: /^draftKeys$/,
     styleIsolation: 'apply-shared'
   },
 
@@ -64,6 +66,7 @@ Component({
     hasUnavailable: false,
     unavailableText: selectionCopy.participantScope.unavailable,
     selectedExpanded: false,
+    selectionCount: 0,
     draftKeys: [],
     filterRevision: 0,
     departmentOptions: [],
@@ -116,8 +119,7 @@ Component({
         identity: '',
         workGroup: '',
         keyword: '',
-        selectedExpanded: false,
-        draftKeys: keys
+        selectedExpanded: false
       });
     },
 
@@ -131,11 +133,6 @@ Component({
       normalized.forEach((item, index) => {
         this._byKey.set(item.selectionKey, item);
         this._orderByKey.set(item.selectionKey, index);
-        this._cards.set(item.selectionKey, {
-          selectionKey: item.selectionKey,
-          _displayName: item.name || localeCopy.unnamed,
-          _roleRows: model.roleRows(item, relations.natureMissing, localeCopy.assignmentUnavailable)
-        });
       });
       const allLabel = localeCopy.all;
       const departmentOptions = [allLabel].concat(model.optionNames(normalized, 'departmentName'));
@@ -185,13 +182,14 @@ Component({
         changedKeys.forEach((key) => {
           if (previous.has(key) === selectedSet.has(key)) return;
           const index = this._visibleIndex.get(key);
-          if (index !== undefined) patch['filteredOptions[' + index + ']._selected'] = selectedSet.has(key);
+          if (index < this.data.filteredOptions.length) patch['filteredOptions[' + index + ']._selected'] = selectedSet.has(key);
         });
       } else {
-        patch.filteredOptions = model.filterOptions(this._options || [], filters).map(item =>
-          Object.assign({}, this._cards.get(item.selectionKey), { _selected: selectedSet.has(item.selectionKey) }));
+        // 先确定完整命中集合，清空搜索后立刻点选原末项也能核对。只组装首批卡片。
+        this._filtered = model.filterOptions(this._options || [], filters);
         this._visibleIndex = new Map();
-        patch.filteredOptions.forEach((item, index) => this._visibleIndex.set(item.selectionKey, index));
+        this._filtered.forEach((item, index) => this._visibleIndex.set(item.selectionKey, index));
+        patch.filteredOptions = this._nextCandidates(0, selectedSet);
       }
       if (selectionOnly || patch.optionCount !== undefined) {
         const selected = (keys || []).filter(key => this._byKey && this._byKey.has(key));
@@ -202,16 +200,58 @@ Component({
         patch.hasUnavailable = missing.length > 0 || overLimit;
         patch.unavailableText = overLimit && !missing.length
           ? localeCopy.singleSelectionLimit : selectionCopy.participantScope.unavailable;
-        patch.selectedItems = missing.map(selectionKey => ({
-          selectionKey, _displayName: selectionCopy.visibilityGroups.unavailableOption, _roleRows: [], _unavailable: true
-        })).concat(selected.map(key => this._cards.get(key)));
-        if (patch.hasUnavailable && !this.properties.loading && !this.properties.errorText) patch.selectedExpanded = true;
-        if (!patch.selectedItems.length) patch.selectedExpanded = false;
-        patch.draftKeys = keys || [];
+        this._orderedKeys = missing.concat(selected);
+        // 首页评优离页时读取这个纯数据字段。模板只需总数，不逐次发送完整编号。
+        this.data.draftKeys = keys;
+        patch.selectionCount = keys.length;
+        patch.selectedExpanded = !!keys.length && (state.selectedExpanded ||
+          (patch.hasUnavailable && !this.properties.loading && !this.properties.errorText));
+        if (patch.selectedExpanded) {
+          this._showSelected(patch, selectionOnly && this.data.selectedExpanded);
+        } else if (this.data.selectedItems.length) patch.selectedItems = [];
         patch.selectedCountText = (this.properties.selectionLevel === 'person'
-          ? localeCopy.selectedPeopleCount : localeCopy.selectedAssignmentCount)(patch.draftKeys.length);
+          ? localeCopy.selectedPeopleCount : localeCopy.selectedAssignmentCount)(keys.length);
       }
       this.setData(patch);
+    },
+
+    // 按需生成卡片，避免为尚未翻到的几千人预先拼装全部岗位标签。
+    _card: function(selectionKey) {
+      if (!this._cards.has(selectionKey)) {
+        const item = this._byKey.get(selectionKey);
+        this._cards.set(selectionKey, item ? {
+          selectionKey, _displayName: item.name || localeCopy.unnamed,
+          _roleRows: model.roleRows(item, relations.natureMissing, localeCopy.assignmentUnavailable)
+        } : {
+          selectionKey, _displayName: selectionCopy.visibilityGroups.unavailableOption, _roleRows: [], _unavailable: true
+        });
+      }
+      return this._cards.get(selectionKey);
+    },
+
+    _nextCandidates: function(start, selected) {
+      return this._filtered.slice(start, start + BATCH).map(({ selectionKey }) =>
+        Object.assign({}, this._card(selectionKey), { _selected: selected.has(selectionKey) }));
+    },
+
+    _showSelected: function(patch, keep, more) {
+      const shown = this.data.selectedItems;
+      if (!keep || (!more && this._orderedKeys.length === 1)) {
+        patch.selectedItems = this._orderedKeys.slice(0, BATCH).map(key => this._card(key));
+        return;
+      }
+      // 长名单保留已展开行的位置。移除只隐藏该行，重新选中复用原位置。
+      const rest = new Set(this._orderedKeys);
+      shown.forEach((row, index) => {
+        const key = row.selectionKey;
+        const active = rest.delete(key);
+        if (active === !!row._removed) patch['selectedItems[' + index + ']'] = active
+          ? this._card(key) : { selectionKey: key, _removed: true };
+      });
+      const count = more ? BATCH : 1;
+      Array.from(rest).slice(0, count).forEach((key, i) => {
+        patch['selectedItems[' + (shown.length + i) + ']'] = this._card(key);
+      });
     },
 
     _pickerInactive: function() {
@@ -237,11 +277,23 @@ Component({
 
     toggleSelectedExpanded: function() {
       if (this._pickerInactive()) return;
-      this.setData({ selectedExpanded: !this.data.selectedExpanded });
+      const patch = { selectedExpanded: !this.data.selectedExpanded, selectedItems: [] };
+      if (patch.selectedExpanded) this._showSelected(patch);
+      this.setData(patch);
     },
     onPickerAction: function(event) {
       if (this._pickerInactive()) return;
-      if (event.currentTarget.dataset.action === 'retry') this.retry();
+      const action = event.currentTarget.dataset.action;
+      if (action === 'retry') return this.retry();
+      const patch = {};
+      if (action === 'moreSelected' && this.data.selectedExpanded) this._showSelected(patch, true, true);
+      if (action === 'moreOptions' && this._filtered) {
+        const start = this.data.filteredOptions.length;
+        this._nextCandidates(start, new Set(this.data.draftKeys)).forEach((row, i) => {
+          patch['filteredOptions[' + (start + i) + ']'] = row;
+        });
+      }
+      if (Object.keys(patch).length) this.setData(patch);
     },
     onPickerFilter: function(event) {
       if (this._pickerInactive()) return;
@@ -309,7 +361,7 @@ Component({
           (this.properties.multiple === false && this.data.draftKeys.length > 1)) return;
       this.triggerEvent('confirm', {
         keys: this.data.draftKeys.slice(),
-        items: this.data.selectedItems.map(item => Object.assign({}, this._byKey.get(item.selectionKey)))
+        items: this._orderedKeys.map(key => Object.assign({}, this._byKey.get(key)))
       });
     },
 

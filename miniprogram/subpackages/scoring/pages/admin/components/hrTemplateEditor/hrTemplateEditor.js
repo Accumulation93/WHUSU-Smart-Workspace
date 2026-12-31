@@ -25,7 +25,7 @@ function dragGhostTop(state) {
 }
 
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../../../../../utils/operationEvents').use('!cancelReveal emit endRowDrag moveRowDrag noop onDragEnd onDragMove onEditorLineChange onFieldInput onTemplateInput queryRects resetRowDrag revealField scrollEditorTo startRowDrag'), dialogFocus.dialogFocusBehavior],
   options: {
     styleIsolation: 'apply-shared',
     multipleSlots: false

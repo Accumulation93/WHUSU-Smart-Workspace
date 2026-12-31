@@ -3,6 +3,7 @@ const ui = require('../../../../locales/zh-CN/authorization');
 const text = ui.configurationCopy, batchText = text.batch;
 
 Component({
+  behaviors: [require('../../../../utils/operationEvents').use('!')],
   options: { styleIsolation: 'apply-shared' },
   properties: { items: { type: Array, value: [] }, disabled: { type: Boolean, value: false } },
   data: { groups: [], text },

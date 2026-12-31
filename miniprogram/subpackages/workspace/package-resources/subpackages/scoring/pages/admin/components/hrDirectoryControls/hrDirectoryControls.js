@@ -1,6 +1,6 @@
 const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
 Component({
-behaviors:[pageKeyboardBehavior],
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!emitFilterGroupChange emitKeywordInput emitSearchFieldChange emitSortChange'),pageKeyboardBehavior],
 options:{
 styleIsolation:'apply-shared'
 },

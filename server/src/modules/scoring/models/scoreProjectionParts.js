@@ -54,14 +54,18 @@ async function saveParts(orgId, activityId, revision, checksum, payload, verifie
   const keys = new Set(removeKeys);
   let largest = payload.length;
   for (const part of parts) {
-    if (!keyPattern.test(part.partKey) || keys.has(part.partKey)) throw new TypeError('invalid_projection_part');
+    if (!keyPattern.test(part.partKey) || keys.has(part.partKey)) {
+      throw Object.assign(new TypeError(), { code: 'invalid_projection_part' });
+    }
     keys.add(part.partKey);
     largest = Math.max(largest, part.payload.length);
   }
   return pool.withTransaction(async connection => {
     if (largest * 2 + 2048 > BATCH_BYTES) {
       const [[{ packet }]] = await connection.query('SELECT @@SESSION.max_allowed_packet AS packet');
-      if (largest * 2 + 2048 > packet) throw new RangeError('projection_packet_too_large');
+      if (largest * 2 + 2048 > packet) {
+        throw Object.assign(new RangeError(), { code: 'projection_packet_too_large' });
+      }
     }
     if (baseChecksum == null) {
       const [active] = await connection.query('SELECT 1 FROM score_activities WHERE org_id=? AND id=?',

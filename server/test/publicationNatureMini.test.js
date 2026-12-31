@@ -10,7 +10,7 @@ test('公示小程序保存两类规则的性质并重新读取，缺少性质�
     if (name.endsWith('/appToast')) return context.wx;
     if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => ({}) };
-    if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
     if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
@@ -51,7 +51,7 @@ test('公示小程序只获创建或导出时使用活动候选，无需读取�
     if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true,
       isCurrent: value => value === snapshot, getSnapshot: () => snapshot };
     if (name.endsWith('/tableFile')) return { saveAndShareFile: (...args) => files.push(args) };
-    if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
     if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
     return {};
   } };

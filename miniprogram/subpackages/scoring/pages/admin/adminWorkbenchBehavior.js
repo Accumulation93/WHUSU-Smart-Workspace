@@ -13,7 +13,6 @@ const verificationCodeValidityOptions = Object.freeze(
   VERIFICATION_CODE_VALIDITY_DAYS.map((days) => localeFormat(localeCopy.verificationCodeValidityDays, [days]))
 );
 const { callFunction } = require('../../../../utils/api');
-const { chooseTableFile, buildCsv, buildExcelXml, saveAndShareFile } = require('../../../../utils/tableFile');
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -57,8 +56,41 @@ function emptyAuditDirectories() {
   };
 }
 
+// 统一授权的公示页有独立目录，旧授权的公示仍依赖组织字典。
+function needsScoringDirectory(tab, authorizationEnforced) {
+  return ['activities', 'templates', 'rules', 'results'].includes(tab)
+    || (tab === 'publications' && authorizationEnforced === false);
+}
+
+// 首次进入和切页共用同一条读取路径。规则接口带回该活动可选的模板摘要，
+// 完整题目只供模板编辑使用。旧授权的规则编辑仍需先取得独立目录。
+async function loadScoringTab(page, tab, reuseExisting = false) {
+  if (tab === 'activities') return page.loadActivityList();
+  if (tab === 'templates') return page.loadTemplateList();
+  if (tab === 'rules' && !page.data.subjectiveAvailable) return;
+  const run = page._tabRun;
+  const session = orgSession.getSnapshot();
+  const key = page._bootstrapKey;
+  const current = () => page._pageVisible !== false && page._tabRun === run && page.data.activeTab === tab
+    && key === page._bootstrapKey && orgSession.isCurrent(session);
+  const activities = tab === 'publications' ? null : page.loadActivityList();
+  if (page.data.authorizationEnforced === false) {
+    const reads = [activities, page.loadDepartmentList(), page.loadIdentityList()];
+    if (tab === 'rules') reads.push(page.loadTemplateList());
+    await Promise.all(reads);
+    if (!current()) return;
+    await page.loadWorkGroupList();
+  } else {
+    await activities;
+  }
+  if (!current()) return;
+  if (tab === 'rules') return page.loadRuleList();
+  if (tab === 'publications') return page.loadPublicationActivityOptions();
+  return page.loadScoreResults({ reuseExisting });
+}
+
 module.exports = Behavior({
-  behaviors: [
+  behaviors: [require('../../../../utils/operationEvents').use('closeContextSwitchGuard goPortal objectiveRuleAction retryPermissionLoad showCsvSampleValue switchHrInfoMode switchTab'),
     pageKeyboardBehavior,
     sharedApi,
     dialogKeyboardBehavior,
@@ -279,10 +311,10 @@ module.exports = Behavior({
       completion: { page: 0, pageSize: 0, hasMore: true, total: 0 },
       records: { page: 0, pageSize: 0, hasMore: true, total: 0 }
     },
-    // ── Overview result (loaded all at once, cached server‑side) ──
-
+    // 完整总览只留在页面实例，视图按批接收可见行。
+    resultOverviewTotal: 0,
+    resultOverviewRenderedCount: 0,
     scoreResultsRaw: {
-      overviewRows: [],
       calculationRows: [],
       detailRows: [],
       recordRows: [],
@@ -293,7 +325,7 @@ module.exports = Behavior({
       stats: {}
     },
     scoreResultsView: {
-      overviewRows: [],
+      overviewVisibleRows: [],
       calculationRows: [],
       detailRows: [],
       recordRows: [],
@@ -325,6 +357,10 @@ module.exports = Behavior({
     hrProfileSearchFieldIndex: 0,
     hrProfileSortIndex: 0,
     hrProfileRows: [],
+    hrDirectoryBoard: null,
+    hrDirectoryComplete: false,
+    hrDirectoryHasMembers: false,
+    hrDirectoryRetry: false,
     hrProfileResultCount: 0,
     hrProfileResultSummary: '',
     hrProfileVisibleCount: 0,
@@ -389,7 +425,7 @@ module.exports = Behavior({
     detailHrAuditStatusText: '',
     detailHrRejectionReason: '',
     detailHrHasPending: false,
-    detailHrMembershipStatus: 'active',
+    detailHrMembershipStatus: '',
     detailHrReadOnly: false,
     detailHrJoinedAtText: '',
     detailHrLeftAtText: '',
@@ -648,6 +684,12 @@ module.exports = Behavior({
         hrList: [],
         reactivatingHrId: '',
         hrProfileRows: [],
+        hrDirectoryBoard: null,
+        hrInsights: null,
+        hrInsightAvailable: false,
+        hrDirectoryComplete: false,
+        hrDirectoryHasMembers: false,
+        hrDirectoryRetry: false,
         hrProfileResultCount: 0,
         hrProfileResultSummary: '',
         hrProfileVisibleCount: 0,
@@ -758,9 +800,6 @@ module.exports = Behavior({
         || tabRun !== this._tabRun || !orgSession.isCurrent(consumed.snapshot)) return;
       // 隐藏期间只保留原身份的本次写入回执，重新授权后继续处理，不重发。
       if (this._activitySave) await this.resumeActivitySave();
-      // 初始化已读取活动目录。进入结果页只需加载对应数据，切换期间由新页签自行加载。
-      if (this.data.activeTab === 'results') return this.loadScoreResults();
-      if (this.data.activeTab === 'publications') return this.loadPublicationActivityOptions();
     });
   },
 
@@ -790,6 +829,7 @@ module.exports = Behavior({
     this._hrList = [];
     // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
     const hiddenState = { user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
+      ...(this.data.activeTab === 'hrInfo' ? { hrInsights: null, hrInsightAvailable: false } : {}),
       objectivePending: this.data.activeTab === 'rules' && this.data.hasPermission,
       ...(this.data.scoringWorkspace ? {
         ...(this._activityPicker ? this.activityPickerReset() : {}),
@@ -860,12 +900,10 @@ module.exports = Behavior({
   },
 
   async _refreshActiveOrganizationTab(tab) {
-    if (tab === 'rules' && !this.data.subjectiveAvailable) return;
-    if (['activities', 'rules', 'results'].indexOf(tab) >= 0) {
-      await this.loadActivityList();
+    if (needsScoringDirectory(tab, this.data.authorizationEnforced)) {
+      return loadScoringTab(this, tab);
     }
     const loaders = {
-      results: () => this.loadScoreResults(),
       hrInfo: () => {
         const loads = [];
         if (this.data.canBrowseHrInfo) loads.push(this.loadHrList(), this.loadHrProfileAdminData());
@@ -876,9 +914,6 @@ module.exports = Behavior({
       departments: () => this.loadDepartmentList(),
       workGroups: () => this.loadWorkGroupList(),
       identities: () => this.loadIdentityList(),
-      rules: () => this.loadRuleList(),
-      activities: () => Promise.resolve(),
-      templates: () => this.loadTemplateList(),
       admins: () => this.loadAdminList(),
       settings: () => Promise.all([this.loadSystemConfig(), this.loadOrganizations()]),
       publications: () => this.loadPublicationActivityOptions()
@@ -984,8 +1019,7 @@ module.exports = Behavior({
   },
 
   onObjectiveScoresChanged() {
-    this._scoreResultsLoadedKey = '';
-    this._scoreResultsLoadedAt = 0;
+    this.invalidateScoreResultsCache();
     if (this.data.embeddedWorkbench) this.triggerEvent('ruleschanged');
   },
 
@@ -1228,14 +1262,15 @@ module.exports = Behavior({
       adminProfile.adminLevel || '',
       access.mode,
       access.revision,
-      this._subApp === 'audit' ? Object.keys(actionCapabilities).filter(key => key.startsWith('audit.')).sort().join(',') : '',
+      ['audit', 'scoring'].includes(this._subApp)
+        ? Object.keys(actionCapabilities).filter(key => key.startsWith(this._subApp + '.')).sort().join(',') : '',
       this._visibleTabs.join(','),
       hrInfoModes.join(','),
       personalAvailable,
       (adminProfile.permissionKeys || []).slice().sort().join(',')
     ].join('::');
 
-    if (this._bootstrapKey === bootstrapKey && (this._bootstrapComplete || this._bootstrapPromise)) {
+    if (this._bootstrapKey === bootstrapKey && (this._bootstrapPromise || (this._bootstrapComplete && this._subApp !== 'scoring'))) {
       this.clearPermissionCheckGuard();
       this.setData({ permissionChecked: true, permissionNotice });
       return this._bootstrapPromise;
@@ -1363,16 +1398,18 @@ module.exports = Behavior({
       }
 
       if (this._subApp === 'hr') {
-        if (this.data.activeTab === 'departments') await this.loadDepartmentList();
-        if (this.data.activeTab === 'identities') await this.loadIdentityList();
-        if (this.data.activeTab === 'workGroups') {
-          await this.loadDepartmentList(true);
-          await this.loadWorkGroupList();
-        }
         const needsHrDirectory = visibleTabs.indexOf('hrInfo') >= 0;
         const canBrowseHr = canBrowseHrInfo;
+        // 成员目录已包含当前页签所需的字典读取。加载职能组前须先取得部门。
         if (needsHrDirectory && canBrowseHr) {
           await Promise.all([this.loadDepartmentList(), this.loadIdentityList()]);
+          await this.loadWorkGroupList();
+        } else if (this.data.activeTab === 'departments') {
+          await this.loadDepartmentList();
+        } else if (this.data.activeTab === 'identities') {
+          await this.loadIdentityList();
+        } else if (this.data.activeTab === 'workGroups') {
+          await this.loadDepartmentList(true);
           await this.loadWorkGroupList();
         }
         const canUseTemplates = allowed(['hr.profile_templates.manage', 'hr.profile_templates.select'], ['hr.profileTemplates.read', 'hr.profileSelection.read']);
@@ -1407,26 +1444,27 @@ module.exports = Behavior({
         return;
       }
 
-      const needsActivity = ['activities', 'rules', 'results','templates'].some((tab) => visibleTabs.indexOf(tab) >= 0);
-      // 统一授权时，规则、公示和结果各自返回可见候选，不能再用整个人事目录覆盖。
-      const useLegacyDirectory = !this.data.authorizationEnforced;
-      const scoringLoads = useLegacyDirectory ? [this.loadDepartmentList(), this.loadIdentityList()] : [];
-      if (needsActivity) scoringLoads.push(this.loadActivityList());
-      if (visibleTabs.indexOf('templates') >= 0 || (!this.data.authorizationEnforced && visibleTabs.indexOf('rules') >= 0)) scoringLoads.push(this.loadTemplateList());
-      await Promise.all(scoringLoads);
-      if (useLegacyDirectory) await this.loadWorkGroupList();
-      if (visibleTabs.indexOf('rules') >= 0) await this.loadRuleList();
+      // 个人客观录入由面板独立读取，不得借用其他可见页签的管理权限。
+      if (visibleTabs.includes(this.data.activeTab)) return this._refreshActiveOrganizationTab(this.data.activeTab);
     };
 
-    this._bootstrapPromise = loadSubApp()
-      .then(() => this.openCopiedConfiguration())
+    const run = this._tabRun;
+    const copied = this._copiedConfiguration;
+    this._copiedConfiguration = null;
+    const pending = loadSubApp()
+      .then(loaded => {
+        if (!copied || this._bootstrapPromise !== pending || this._bootstrapKey !== bootstrapKey
+          || !this._pageVisible || !orgSession.isCurrent(activeSession) || this._tabRun !== run) return;
+        return this.openCopiedConfiguration(copied, loaded);
+      })
       .finally(() => {
-        if (this._bootstrapKey === bootstrapKey) {
+        if (this._bootstrapKey === bootstrapKey && this._bootstrapPromise === pending) {
           this._bootstrapComplete = true;
           this._bootstrapPromise = null;
         }
       });
-    return this._bootstrapPromise;
+    this._bootstrapPromise = pending;
+    return pending;
   },
 
   retryPermissionLoad() {
@@ -1437,8 +1475,7 @@ module.exports = Behavior({
     });
   },
 
-  async openCopiedConfiguration() {
-    const target = this._copiedConfiguration;
+  async openCopiedConfiguration(target, templateListLoaded) {
     if (!target) return;
     const destinations = {
       'hr.departments': ['departments', 'departmentList', 'loadDepartmentList', 'editDepartment'],
@@ -1448,13 +1485,16 @@ module.exports = Behavior({
       'audit.templates': ['auditTemplates', 'auditFlowTemplates', 'loadAuditFlowTemplates', 'editAuditTemplate']
     };
     const destination = destinations[target.kind];
-    this._copiedConfiguration = null;
     if (!destination || (this._visibleTabs || []).indexOf(destination[0]) < 0) return;
     const permission = { 'hr.departments': 'hr.departments', 'hr.identities': 'hr.identities', 'hr.workGroups': 'hr.work_groups',
       'scoring.templates': 'scoring.templates', 'audit.templates': 'audit.templates' }[target.kind];
     if (!adminPermissions.hasAny(this.data.user, [permission, target.kind + '.update'])) return;
     const snapshot = orgSession.getSnapshot();
-    await this[destination[2]]();
+    if (target.kind === 'scoring.templates') {
+      if (this.data.activeTab !== 'templates' || !templateListLoaded) return;
+    } else {
+      await this[destination[2]]();
+    }
     if (!this._pageVisible || this.sessionIdentityChanged(snapshot)) return;
     const managedList = { departments: 'managedDepartmentList', identities: 'managedIdentityList', workGroups: 'managedWorkGroupList' }[destination[0]];
     const listKey = this.data.authorizationEnforced && managedList ? managedList : destination[1];
@@ -1518,19 +1558,20 @@ module.exports = Behavior({
       return;
     }
     if (this.data.scoringWorkspace && this.data.activeTab === tab) return;
-    const run = this._tabRun = (this._tabRun || 0) + 1;
+    // 仅忽略对已完整加载的当前成员列表的重复点击。部分失败、切换上下文后仍可重新读取。
+    if (tab === 'hrInfo' && this.data.activeTab === tab && this.data.hrInfoMode === 'profiles'
+        && this.data.hrDirectoryComplete && orgSession.isRequestCurrent(this, this._hrDirectoryRequest)
+        && (!this.data.canBrowseHrInfo || !this._hrListLoadFailed)
+        && (!this.data.canReadAuthGovernance || (this._hrGovernanceRowsComplete && !this.data.hrGovernanceUnavailable))) return;
+    this._tabRun = (this._tabRun || 0) + 1;
     this.setData({
       activeTab: tab,
       ...(this._activityPicker ? this.activityPickerReset() : {}),
       ...(tab === 'rules' && this.data.activeTab !== tab
         ? { objectiveEditing: false, objectiveReady: false, objectiveCategories: [], objectiveByRule: {} } : {})
     });
-    if (tab === 'activities' || tab === 'templates') this.loadActivityList();
-    if (tab === 'results') {
-      this.loadActivityList().then(() => {
-        if (run !== this._tabRun || this.data.activeTab !== 'results') return;
-        if(this.data.currentActivityId)this.loadScoreResults({ reuseExisting: true });else this.clearScoreResultsState();
-      });
+    if (needsScoringDirectory(tab, this.data.authorizationEnforced)) {
+      return loadScoringTab(this, tab, true);
     }
     if (tab === 'hrInfo' && this.data.hrInfoMode !== 'directory') {
       if (this.data.hrInfoMode === 'policy') {
@@ -1558,17 +1599,6 @@ module.exports = Behavior({
     }
     if (tab === 'identities') {
       this.loadIdentityList();
-    }
-    if (tab === 'rules' && this.data.subjectiveAvailable) {
-      this.loadActivityList().then(() => {
-        if (run === this._tabRun && this.data.activeTab === 'rules') this.loadRuleList();
-      });
-      if (!this.data.authorizationEnforced && !this.data.departmentList.length) {
-        this.loadDepartmentList();
-      }
-      if (!this.data.authorizationEnforced && !this.data.identityList.length) {
-        this.loadIdentityList();
-      }
     }
     if (tab === 'settings') {
       this.loadSystemConfig();

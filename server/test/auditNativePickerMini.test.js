@@ -35,7 +35,7 @@ function setup(editing) {
         async callFunction(value) {
           if (value.name.startsWith('list')) return directory;
           calls.push(value);
-          return { status: 'success', fileId: 'uploaded', id: 'saved' };
+          return { status: 'success', fileId: 'uploaded', fileToken: 'ticket', id: 'saved' };
         }
       };
       return local(name);

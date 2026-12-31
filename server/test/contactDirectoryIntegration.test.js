@@ -52,6 +52,10 @@ async function main() {
     assert.equal(saved.version,1);
     const config = await model.configuration('org',authorize);
     assert.equal(config.rules[0].id,saved.id); assert.equal(config.fields.length,2);
+    const readOnly = () => model.configuration('org', async () => ({ can: action => action === 'read' }));
+    assert.deepEqual((await readOnly()).people, config.people.filter(person => ['a', 'v'].includes(person.personId))
+      .map(person => ({ ...person, assignments: [] })));
+    assert.equal(config.people.find(person => person.personId === 'a').assignments.length, 2);
     assert(!JSON.stringify(config.people).includes('student')); assert(!JSON.stringify(config).includes('a-phone'));
     const second = await model.save(view.payload(Object.assign({},input,{name:'另一条',targets:[{type:'people',personIds:['b']}],fieldIds:['email']})),'org',authorize);
     let cards = (await model.read(actor)).groups.flatMap(group=>group.items);
@@ -139,6 +143,7 @@ async function main() {
     assert.deepEqual(await model.read(actor),{groups:[]});
     await model.batch({action:'delete',rules:(await model.configuration('org',authorize)).rules.map(rule=>({id:rule.id,version:rule.version}))},'org',authorize);
     assert.equal((await model.configuration('org',authorize)).rules.length,0);
+    assert.deepEqual((await readOnly()).people, []);
     const unrestricted = view.blankRule();
     unrestricted.name = '按部门与身份查看，岗位性质不限';
     unrestricted.audience = [{ ...view.blankClause('scope'), departmentIds: ['d1'], sameNature: false }];
@@ -162,6 +167,26 @@ async function main() {
     await admin.query('INSERT INTO hr_info(id,name,student_id,org_id) VALUES ?', [generated.map(([id,name]) => ['h'+id,name,id,'org'])]);
     await admin.query('INSERT INTO organization_memberships(id,person_id,legacy_hr_id,org_id) VALUES ?', [generated.map(([id]) => ['m'+id,id,'h'+id,'org'])]);
     await admin.query('INSERT INTO membership_assignments(id,membership_id,org_id,assignment_kind,department_id,identity_id) VALUES ?', [generated.map(([id]) => ['a'+id,'m'+id,'org','staff','d1','i1'])]);
+    // 其他组织正在维护成员时，保存和重新启用规则只核对本规则点名的自然人。
+    await admin.query("INSERT INTO persons(id,name,student_id,normalized_student_id) VALUES ('outside','外部成员','outside','outside')");
+    await admin.query("INSERT INTO hr_info(id,name,student_id,org_id) VALUES ('outside-hr','外部成员','outside','other')");
+    await admin.query("INSERT INTO organization_memberships(id,person_id,legacy_hr_id,org_id) VALUES ('outside-member','outside','outside-hr','other')");
+    const shortWait = async connection => {
+      await authorize(connection);
+      await connection.query('SET SESSION innodb_lock_wait_timeout = 2');
+    };
+    await admin.beginTransaction();
+    try {
+      await admin.query("SELECT id FROM persons WHERE id IN ('outside','bench0') FOR UPDATE");
+      const rule = await model.save({ ...input, name: '并发保存' }, 'org', shortWait);
+      assert.deepEqual(rule.targets[0].personIds, ['a']);
+      const change = (action, version) => model.batch({ action, rules: [{ id: rule.id, version }] }, 'org', shortWait);
+      assert.equal((await change('disable', 1)).count, 1);
+      assert.equal((await change('enable', 2)).count, 1);
+      assert.equal((await change('delete', 3)).count, 1);
+    } finally {
+      await admin.rollback();
+    }
     await model.save({ ...input, name: '规模验证', targets: [{type:'scope',departmentIds:['d1']}], fieldIds:['phone'] }, 'org', authorize);
     const samples = [];
     for (let sample = 0; sample < 10; sample++) {

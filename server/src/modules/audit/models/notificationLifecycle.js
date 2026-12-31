@@ -1,16 +1,7 @@
 'use strict';
 const pool = require('../../../config/db');
 const { memo } = require('../../../utils/requestWork');
-
-// 新通知必须登记业务失效策略；安全告知与一般公告仍有统一的 30 天上限。
-const policies = Object.freeze({
-  submission_progress: 'audit', submission_approved: 'audit', submission_rejected: 'audit',
-  booking_approved: 'booking', booking_rejected: 'booking', booking_cancelled: 'booking',
-  calendar_reminder: 'calendar', score_activity_started: 'scoring', score_deadline_24h: 'scoring',
-  score_results_published: 'publication', hr_profile_approved: 'profile', hr_profile_rejected: 'profile',
-  hr_profile_migration: 'migration', account_security: 'retention', system: 'retention',
-  pending_approval: 'todo'
-});
+const { policies } = require('./notificationPolicies');
 
 // 日程每次只加载一次业务数据；按自然人核查实际参会资格，不构建通知展示列表。
 async function calendarKeys(orgId, personId, now, permissions = {}, connection = pool) {
@@ -58,15 +49,17 @@ async function prepare(actor, orgId, permissions = {}, connection = pool, refere
   const scoring = [];
   const scoringFacts = new Map();
   let expiresAt = calendar.expiresAt;
-  if (present.has('score_activity_started') || present.has('score_deadline_24h')) {
+  if (actor.assignmentId && (present.has('score_activity_started') || present.has('score_deadline_24h'))) {
     const data = require('./messageData');
     const { getUserScoringTasks } = require('../../scoring/services/scoringTaskService');
-    const allowed = await require('./todoAuthorization').prepareRelated(orgId, actor.contextId, reference);
-    const { targetResource } = require('../../scoring/models/participationAuthorization');
-    const users = await memo('notificationScorers:' + orgId, () => data.listBoundUsersInOrg(orgId));
-    for (const user of users.filter(value => value.person_id === actor.personId && value.id === actor.id
-      && actor.assignmentId && value.assignment_id === actor.assignmentId)) {
-      const tasks = await getUserScoringTasks(user, new Date(now), Object.assign({}, actor, { assignmentId: user.assignment_id }), target => allowed(targetResource(target, orgId)));
+    const key = JSON.stringify([orgId, actor.id, actor.personId, actor.assignmentId]);
+    const users = await memo('notificationScorers:' + key, () => data.listBoundUsersInOrg(orgId, actor));
+    const user = users.find(value => value.person_id === actor.personId && value.id === actor.id
+      && value.assignment_id === actor.assignmentId);
+    if (user) {
+      const allowed = await require('./todoAuthorization').prepareRelated(orgId, actor.contextId, reference);
+      const { targetResource } = require('../../scoring/models/participationAuthorization');
+      const tasks = await getUserScoringTasks(user, new Date(now), actor, target => allowed(targetResource(target, orgId)));
       for (const task of tasks) {
         scoring.push(task.activity.id);
         scoringFacts.set(task.activity.id, { businessTitle: task.activity.name || '', deadline: task.dueAt || null });

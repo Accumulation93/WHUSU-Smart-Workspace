@@ -23,7 +23,7 @@ function harness(name, capabilities, respond) {
       if (request.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if (request.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
       if (request.endsWith('/api') || request.endsWith('/adminUtils')) return api;
-      if (request.includes('/locales/')) return require(path.resolve(path.dirname(filename), request));
+      if (request.endsWith('/operationEvents') || request.includes('/locales/')) return require(path.resolve(path.dirname(filename), request));
       return {};
     } };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });

@@ -81,6 +81,7 @@ app.use(require('../src/core/routes/adminPermissions'));
   let definition;
   vm.runInNewContext(fs.readFileSync(pagePath + '.js', 'utf8'), {
     Page(value) { definition = value; }, require(id) {
+      if (id.endsWith('/operationEvents')) return require(path.resolve(path.dirname(pagePath), id));
       if (id.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if (id.endsWith('/legacyPermissionView')) return require('../../shared/legacyPermissionView');
       if (id.endsWith('/legacyPermissions')) return require('../../shared/locales/zh-CN/legacyPermissions');

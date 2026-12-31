@@ -6,7 +6,8 @@ const vm = require('node:vm');
 const filename = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin/modules/adminManagementBehavior.js');
 const issues = [];
 const sandbox = { module: { exports: {} }, Behavior: value => value,
-  require: name => name.endsWith('/actionFeedback') ? reason => issues.push(reason)
+  require: name => name.endsWith('/operationEvents') ? require('../miniprogram/utils/operationEvents')
+    : name.endsWith('/actionFeedback') ? reason => issues.push(reason)
     : name.endsWith('/appToast') ? { showToast() {} } : {} };
 vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
 async function run() {

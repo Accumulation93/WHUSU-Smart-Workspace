@@ -37,7 +37,14 @@ const structuredWrite = importModelSource.indexOf('INSERT INTO departments', str
 assert(structuredBarrier > structuredTransaction && structuredBarrier < structuredWrite);
 
 const retiredCsvRoute = routeSegment(hrRouteSource, 'importHrCsv');
-assert(/res\.status\(410\)/.test(retiredCsvRoute), '旧 CSV 导入接口必须保持退役');
+assert(hrRouteSource.includes("const retiredEndpoint = require('../../middleware/retiredEndpoint');"));
+assert(retiredCsvRoute.startsWith("router.post('/importHrCsv', retiredEndpoint);"), '旧 CSV 导入接口必须保持退役');
+const retiredEndpoint = require('../src/middleware/retiredEndpoint');
+const response = retiredEndpoint({}, {
+  status(code) { assert.strictEqual(code, 410); return this; },
+  json(body) { return body; }
+});
+assert.strictEqual(response.status, 'legacy_api_retired');
 assert(!/beginTransaction|lockExistingImportSubjects|INSERT\s+INTO/i.test(retiredCsvRoute), '退役 CSV 导入接口不得保留写入副作用');
 
 console.log('人员资料与导入事务屏障顺序契约测试通过');

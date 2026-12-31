@@ -49,7 +49,7 @@ function cloneGroups(groups) {
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!noop onHide onKeywordInput onOrgTap onResize onShow onUnload showAdminPermissionError'), pageKeyboardBehavior],
   data: {
     localeCopy,
     authorizationCopy,

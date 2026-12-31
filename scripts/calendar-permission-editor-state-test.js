@@ -13,6 +13,7 @@ function loadPage(relative, respond) {
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     Page(value) { definition = value; }, Component(value) { definition = { data: value.data, ...value.methods }; }, console,
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (name.includes('locales/')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/actionFeedback')) return reason => notices.push(reason);
       if (name.endsWith('/calendarView')) return require(path.resolve(path.dirname(filename), name));

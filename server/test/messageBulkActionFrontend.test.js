@@ -74,6 +74,7 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
     commitContext() {}
   };
   const mocks = {
+    '../../../../utils/operationEvents': require('../../miniprogram/utils/operationEvents'),
     '../../../../utils/pageKeyboard': require('../../miniprogram/utils/pageKeyboard'),
     '../../../../utils/api': api,
     '../../../../utils/orgSession': orgSession,
@@ -116,6 +117,8 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
     },
     '../../../../utils/authorizationAccess': { readCurrentAuthorizationAccess: async function() { return null; } },
     '../../../../utils/authorizationEntryView': require('../../shared/authorizationEntryView'),
+    '../../../../utils/managementInsights': require('../../miniprogram/utils/managementInsights'),
+    '../../../../locales/zh-CN/workspaceInsights': require('../../miniprogram/locales/zh-CN/workspaceInsights'),
     '../../../../utils/portalExit': { shouldClearAuthenticationOnPortalExit() { return false; } },
     '../../../../locales/zh-CN/main': locale,
     '../../../../locales/zh-CN/identityCard': require('../../miniprogram/locales/zh-CN/identityCard'),
@@ -128,6 +131,7 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
       getNavigationBarMetrics: () => ({ statusBarHeight: 20, barHeight: 44, capsuleInset: 88, totalHeight: 64 })
     },
     '../../../../locales/zh-CN/messagePerformance': require('../../miniprogram/locales/zh-CN/messagePerformance'),
+    '../../../../utils/messagePageRequests': require('../../miniprogram/utils/messagePageRequests'),
     '../../../../utils/messageQueries': { invalidate() {}, load(name, data) { return api.callFunction({ name, data }); } },
     '../../../../utils/dateTime': require('../../miniprogram/utils/dateTime')
   };
@@ -448,7 +452,7 @@ async function testNotificationReadiness() {
       let finish;
       const h = loadPage(pathName + '.js', {
         listTodos: [todos, todos, { ...todos, partial: true }],
-        listNotifications: [notifications, () => new Promise(resolve => { finish = resolve; }), notifications],
+        listNotifications: [notifications, () => new Promise(resolve => { finish = resolve; }), notifications, notifications],
         markAllNotificationsRead: [data => {
           assert.deepStrictEqual(clone(data), isPortal ? {} : { organizationId: 'a' });
           return { status: 'success' };
@@ -480,6 +484,9 @@ async function testNotificationReadiness() {
       assert.equal(page.data.notifications[0].isRead, false);
       await retry(page);
       assert.equal(page.data.notificationError || page.data.notificationPartial, false);
+      assert.deepStrictEqual(h.calls, ['listTodos','listNotifications','listTodos','listNotifications','listNotifications']);
+      assert.equal(page.data.todoPartial, false);
+      await load(page);
       assert.equal(page.data.todoPartial, true);
       if (!isPortal) {
         assert.equal(page.data.partial, false);
@@ -490,7 +497,7 @@ async function testNotificationReadiness() {
       }
       await page[mark]();
       assert.equal(page.data.notifications[0].isRead, true);
-      assert.deepStrictEqual(h.calls, ['listTodos','listNotifications','listTodos','listNotifications','listTodos','listNotifications','markAllNotificationsRead']);
+      assert.deepStrictEqual(h.calls, ['listTodos','listNotifications','listTodos','listNotifications','listNotifications','listTodos','listNotifications','markAllNotificationsRead']);
     }
     const h = loadPage(pathName + '.js', {
       listTodos: [todos], listNotifications: [notifications],
@@ -501,7 +508,7 @@ async function testNotificationReadiness() {
     });
     seedNotifications(h.page);
     await h.page.deleteNotification(event);
-    assert.deepStrictEqual(h.calls, ['deleteNotification','listTodos','listNotifications']);
+    assert.deepStrictEqual(h.calls, ['deleteNotification','listNotifications']);
   }
 
   for (const after of [failure, { ...notifications, partial: true }, { ...notifications, items: [{ ...item, id: 'replacement' }] }, notifications]) {
@@ -564,7 +571,7 @@ async function testMessageCenterMarkAllPartialRefreshesTruth() {
 
   await harness.page.markAllRead();
 
-  assert.deepStrictEqual(harness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(harness.calls, ['markAllNotificationsRead', 'listNotifications']);
   assert.strictEqual(harness.page.data.unreadCount, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-real');
   assert.strictEqual(harness.page.data.notifications[0].isRead, false);
@@ -598,7 +605,7 @@ async function testMessageCenterMarkAllFailureRollsBackAndRefreshes() {
 
   await harness.page.markAllRead();
 
-  assert.deepStrictEqual(harness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(harness.calls, ['markAllNotificationsRead', 'listNotifications']);
   assert.strictEqual(harness.page.data.unreadCount, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-after-failure');
   assert.equal(harness.modals.at(-1).title, feedback.unknownTitle);
@@ -619,7 +626,7 @@ async function testMessageCenterClearPartialRefreshesTruth() {
   assert.strictEqual(harness.modals.length, 1);
   await harness.modals[0].success({ confirm: true });
 
-  assert.deepStrictEqual(harness.calls, ['deleteAllNotifications', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(harness.calls, ['deleteAllNotifications', 'listNotifications']);
   assert.strictEqual(harness.page.data.notificationTotal, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-not-deleted');
   assert.deepStrictEqual(harness.toasts, [locale.messageCenter.messages.partialBulkAction]);
@@ -655,7 +662,7 @@ async function testMessageCenterClearFailureRollsBackAndRefreshes() {
   harness.page.deleteAllNotifications();
   await harness.modals[0].success({ confirm: true });
 
-  assert.deepStrictEqual(harness.calls, ['deleteAllNotifications', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(harness.calls, ['deleteAllNotifications', 'listNotifications']);
   assert.strictEqual(harness.page.data.notificationTotal, 1);
   assert.strictEqual(harness.page.data.unreadCount, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-after-clear-failure');
@@ -678,7 +685,7 @@ async function testMessageCenterSingleDeleteFailureRestoresCompleteState() {
 
   await harness.page.deleteNotification({ currentTarget: { dataset: { id: 'notice-before' } } });
 
-  assert.deepStrictEqual(harness.calls, ['deleteNotification', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(harness.calls, ['deleteNotification', 'listNotifications']);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-authoritative');
   assert.strictEqual(harness.page.data.notificationTotal, 3);
   assert.strictEqual(harness.page.data.unreadCount, 2);
@@ -700,7 +707,7 @@ async function testNotificationWriteFeedback() {
       } else if (route==='deleteNotification') await h.page.deleteNotification(event);
       else await h.page.markAllRead();
       const modal=h.modals.at(-1);
-      assert.deepEqual(h.calls,[route,'listTodos','listNotifications']);
+      assert.deepEqual(h.calls,[route,'listNotifications']);
       const denied=result.status==='forbidden';
       assert.equal(modal.title,denied ? feedback.incompleteTitle : feedback.unknownTitle);
       assert.equal(modal.content,denied ? feedback.forbidden : result.status==='request_in_progress' ? feedback.writeStillPending : feedback.writeResultUnknown);
@@ -712,7 +719,7 @@ async function testNotificationWriteFeedback() {
     seedNotifications(h.page);
     if (throws) h.page.loadOverview=async()=>{throw new Error('network');};
     await h.page.deleteNotification(event);
-    assert.deepEqual(h.calls,throws?['deleteNotification']:['deleteNotification','listTodos','listNotifications']);
+    assert.deepEqual(h.calls,throws?['deleteNotification']:['deleteNotification','listNotifications']);
     assert.equal(h.page.data.notificationTotal,0);
     assert.equal(h.page.data.notifications.length,0);
     assert.ok(h.modals[0].title);
@@ -876,6 +883,87 @@ async function testNotificationWriteWhileHidden() {
   }
 }
 
+async function testResumeBeforeWriteCompletes() {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const notice = { id: 'n1', organizationId: 'org-a', isRead: false };
+  for (const portal of [true, false]) {
+    const file = portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+      : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+    for (const action of ['markAllNotificationsRead', 'deleteNotification']) {
+      for (const success of [true, false]) {
+        const deleted = action === 'deleteNotification';
+        const after = success ? (deleted ? [] : [{ ...notice, isRead: true }]) : [notice];
+        let finish;
+        const { page, calls } = loadPage(file, {
+          getMessageOverview: [createOverview([notice]), createOverview(after)],
+          [action]: [() => new Promise(resolve => { finish = resolve; })]
+        });
+        page.startPolling = page.refreshAuthorizationEntry = page.loadOrganizationName = () => {};
+        page.refreshCurrentUser = () => ({ hasUser: true });
+        page.setData({ activeTab: 'notifications', hasUser: true });
+        page.onShow();
+        await tick();
+        const write = () => deleted ? page.deleteNotification({ currentTarget: { dataset: { id: 'n1' } } })
+          : portal ? page.markAllNotificationsRead() : page.markAllRead();
+        const pending = write();
+        page.onHide();
+        page.onShow();
+        await tick();
+        await write();
+        const count = portal ? 'notificationCount' : 'unreadCount';
+        assert.equal(page.data[count], 0);
+        assert.equal(page.data.notifications.length, deleted ? 0 : 1);
+        assert.deepEqual(calls, ['listTodos', 'listNotifications', action, 'listTodos']);
+        finish({ status: success ? 'success' : 'error', unreadCount: 0 });
+        await pending;
+        await tick();
+        assert.deepEqual(calls, ['listTodos', 'listNotifications', action, 'listTodos', 'listNotifications']);
+        assert.equal(page.data[count], success ? 0 : 1);
+        assert.equal(page.data.notifications.length, after.length);
+        if (after.length) assert.equal(page.data.notifications[0].isRead, success);
+        assert.ok(!page._notificationWriting && !page.data.notificationRefreshing);
+      }
+    }
+  }
+}
+
+async function testIndependentRetryAndDelete() {
+  const notice = { id: 'n1', organizationId: 'org-a', isRead: false };
+  const ok = { status: 'success', total: 1, items: [notice], unreadCount: 1 };
+  for (const portal of [true, false]) {
+    const file = portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+      : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+    for (const action of ['todo', 'notification', 'delete']) {
+      let finishOther, finishRetry;
+      const retry = action === 'todo' ? 'listTodos' : 'listNotifications';
+      const other = action === 'todo' ? 'listNotifications' : 'listTodos';
+      const { page, calls } = loadPage(file, {
+        [retry]: [action === 'delete' ? ok : { status: 'error' }, () => new Promise(resolve => { finishRetry = resolve; })],
+        [other]: [() => new Promise(resolve => { finishOther = resolve; })],
+        deleteNotification: [{ status: 'success' }]
+      });
+      page.setData({ hasUser: true, activeTab: action === 'todo' ? 'todos' : 'notifications' });
+      const loading = portal ? page.loadMessageOverview() : page.loadOverview(true);
+      await new Promise(resolve => setImmediate(resolve));
+      const again = () => portal ? page.retryMessageOverview() : page.retryOverview();
+      const jobs = action === 'delete'
+        ? [page.deleteNotification({ currentTarget: { dataset: { id: 'n1' } } })] : [again(), again()];
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(calls.filter(name => name === other).length, 1);
+      assert.equal(calls.filter(name => name === retry).length, 2);
+      finishRetry(action === 'delete' ? { status: 'success', total: 0, unreadCount: 0, items: [] } : ok);
+      await Promise.all(jobs);
+      assert.equal(page.data.todoError || page.data.notificationError, false);
+      assert.equal(page.data[action === 'todo' ? 'notificationLoading' : 'todoLoading'], true);
+      finishOther(ok);
+      await loading;
+      assert.equal(page.data.todos.length, 1);
+      assert.equal(page.data.notifications.length, action === 'delete' ? 0 : 1);
+      assert.equal(calls.filter(name => name === other).length, 1);
+    }
+  }
+}
+
 async function testUnreadAfterBulkWrite() {
   for (const mode of ['portal', 'center', 'clear']) {
     const portal = mode === 'portal';
@@ -1023,7 +1111,7 @@ async function testPortalWriteFeedback() {
       const h=loadPage(base,{[action]:[result],getMessageOverview:[createOverview([])]});
       seedNotifications(h.page);
       await h.page[action](event);
-      assert.deepEqual(h.calls,[action,'listTodos','listNotifications']);
+      assert.deepEqual(h.calls,[action,'listNotifications']);
       const denied=result.status==='forbidden';
       assert.equal(h.modals.length,1);
       assert.equal(h.modals[0].title,denied ? feedback.incompleteTitle : feedback.unknownTitle);
@@ -1033,7 +1121,7 @@ async function testPortalWriteFeedback() {
   const h=loadPage(base,{deleteNotification:[{status:'success'}],listTodos:[{status:'success',items:[]}],listNotifications:[new Error('timeout')]});
   seedNotifications(h.page);
   await h.page.deleteNotification(event);
-  assert.deepEqual(h.calls,['deleteNotification','listTodos','listNotifications']);
+  assert.deepEqual(h.calls,['deleteNotification','listNotifications']);
   assert.equal(h.page.data.notifications.length,0);
   assert.equal(h.page.data.notificationCount,0);
   assert.equal(h.modals[0].title,locale.home.text.completed);
@@ -1050,7 +1138,7 @@ async function testPortalMarkAllPartialAndFailureRefreshTruth() {
   );
   seedNotifications(partialHarness.page);
   await partialHarness.page.markAllNotificationsRead();
-  assert.deepStrictEqual(partialHarness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(partialHarness.calls, ['markAllNotificationsRead', 'listNotifications']);
   assert.strictEqual(partialHarness.page.data.notificationCount, 1);
   assert.strictEqual(partialHarness.page.data.notifications[0].id, 'portal-real');
   assert.deepStrictEqual(partialHarness.toasts, [locale.messageCenter.messages.partialBulkAction]);
@@ -1064,7 +1152,7 @@ async function testPortalMarkAllPartialAndFailureRefreshTruth() {
   );
   seedNotifications(failureHarness.page);
   await failureHarness.page.markAllNotificationsRead();
-  assert.deepStrictEqual(failureHarness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
+  assert.deepStrictEqual(failureHarness.calls, ['markAllNotificationsRead', 'listNotifications']);
   assert.strictEqual(failureHarness.page.data.notificationCount, 1);
   assert.strictEqual(failureHarness.page.data.notifications[0].id, 'portal-after-failure');
   assert.equal(failureHarness.modals[0].title,feedback.unknownTitle);
@@ -1202,6 +1290,8 @@ function testRegistrationAndServerContract() {
   await testNotificationReadWaitsForNavigationSuccess();
   await testReadAfterReturningToFirstPage();
   await testNotificationWriteWhileHidden();
+  await testResumeBeforeWriteCompletes();
+  await testIndependentRetryAndDelete();
   await testUnreadAfterBulkWrite();
   await testUnreadBeforeTodosReturn();
   await testNotificationArrivalDuringPagination();

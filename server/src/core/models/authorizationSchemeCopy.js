@@ -5,6 +5,7 @@ const model = require('./authorization');
 const { activeRole, roleNameExists } = require('./authorizationRoleBackfill');
 const { createGuard } = require('../services/authorizationManagement');
 const relationshipRole = require('./authorizationRelationshipRole');
+const { emptyReferences } = require('./organizationCopyReferences');
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 function normalize(raw) {
   if (!raw || typeof raw.name !== 'string' || !raw.name.trim() || Array.from(raw.name.trim()).length > 80
@@ -14,10 +15,7 @@ function normalize(raw) {
 }
 module.exports = {
   normalize,
-  references(raw) {
-    if (raw != null && (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length)) fail('config_copy_reference');
-    return {};
-  },
+  references: emptyReferences,
   async source(connection, orgId, id) {
     if ((await relationshipRole.read(connection, orgId, true))?.schemeId === id) fail('authorization_forbidden');
     const [rows] = await connection.query(`SELECT s.name, v.capabilities_json FROM authorization_schemes s

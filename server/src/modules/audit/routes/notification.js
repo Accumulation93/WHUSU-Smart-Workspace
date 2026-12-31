@@ -18,10 +18,6 @@ function parseLimit(value) {
   return Math.max(1, Math.min(parseInt(value, 10) || 20, 50));
 }
 
-function encodeCursor(offset) {
-  return offset > 0 ? Buffer.from(String(offset)).toString('base64url') : '';
-}
-
 function encodeNotificationCursor(item) {
   if (!item || !item.createdAt || !item.id) return '';
   const time = new Date(item.createdAt);

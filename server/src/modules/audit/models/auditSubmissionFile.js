@@ -46,6 +46,19 @@ function redactSigningKeyRows(rows) {
   return rows.map(redactSigningKeyRow);
 }
 
+// 详情和管理进度只展示当前附件，编辑版本还需要附件所属的轮次。
+async function getCurrentMetadataBySubmissionId(submissionId, connection = pool) {
+  const orgId = await getCurrentOrgId();
+  const [rows] = await connection.query(
+    `SELECT id, file_name, mime_type, file_size, file_hash, sort_order, revision_round
+       FROM audit_submission_files
+      WHERE submission_id = ? AND org_id = ? AND is_current = 1
+      ORDER BY sort_order, id`,
+    [submissionId, orgId]
+  );
+  return rows;
+}
+
 async function getBySubmissionId(submissionId, connection = pool, lock = false) {
   const orgId = await getCurrentOrgId();
   const [rows] = await connection.query(
@@ -315,6 +328,7 @@ async function inspectSigningKeyMigrationState() {
 }
 
 module.exports = {
+  getCurrentMetadataBySubmissionId,
   getBySubmissionId,
   getAllBySubmissionId,
   getById,

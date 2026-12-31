@@ -74,7 +74,7 @@ const options = {
       module: { exports: {} }, Behavior(value) { behavior = value; return value; },
       require(name) {
         if (name.endsWith('/adminUtils')) return { showShortToast() {}, getErrorText(error) { return error.message; } };
-        if (name.includes('/locales/')) return require(path.resolve(path.dirname(source), name));
+        if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(source), name));
         return {};
       }
     }, { filename: source });

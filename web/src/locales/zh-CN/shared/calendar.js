@@ -1,6 +1,7 @@
 // 由 scripts/sync-shared-modules.js 从唯一源生成，请勿直接修改；修改唯一源后重新运行 node scripts/sync-shared-modules.js --write
 'use strict';
 const sharedModule = Object.freeze({
+ monthScheduleDays: '{month} 有日程的天数 {days} / {total}',
  scopeFieldLine: function(label, value) { return label + '：' + value; },
  participantPeopleCount: '已指定 {count} 人', editAudienceGroup: '修改', finishAudienceGroup: '完成选择',
  audiencePeopleEmpty: '尚未选择可以安排日程的人员', audienceScopeEmpty: '尚未设置谁可以安排日程',

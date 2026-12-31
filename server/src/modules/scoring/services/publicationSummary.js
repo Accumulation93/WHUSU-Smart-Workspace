@@ -23,10 +23,15 @@ function scoreDigest({ scores, historicalTargets, diagnostics }) {
   })).digest('hex');
 }
 
+// 旧版计分会把从 0 开始的整份答卷归为题数不符。只重查可能受影响的摘要。
+function needsAnswerReview(summary) {
+  return summary?.diagnostics?.reasons?.answer_count_mismatch > 0 && summary.answerIndexVersion !== 2;
+}
+
 // 查公示与管理员查成绩共用原始计分规则，不复用查询者的授权结果。
 async function currentSummary(activityId, orgId, ready, deferWrite = false) {
   const version = await projectionModel.publicStatus(orgId, activityId);
-  if (ready && version.checksum && ready.inputChecksum === version.checksum && sameRevision(version, ready.inputRevision)
+  if (ready && !needsAnswerReview(ready) && version.checksum && ready.inputChecksum === version.checksum && sameRevision(version, ready.inputRevision)
     && Array.isArray(ready.scores) && Array.isArray(ready.historicalTargets)
     && ready.diagnostics && ready.scores.every(pair => Array.isArray(pair) && pair[1])
     && scoreDigest(ready) === ready.scoreDigest) {
@@ -68,20 +73,20 @@ async function readPrepared(activityId, orgId, verify = false) {
       return { diagnostics: fresh.diagnostics, historicalTargets: fresh.historicalTargets, finalScoreMap: new Map(fresh.scores) };
     }
   }
-  return ready ? { diagnostics: ready.diagnostics, historicalTargets: ready.historicalTargets, finalScoreMap: new Map(ready.scores) } : null;
+  return ready && !needsAnswerReview(ready) ? { diagnostics: ready.diagnostics, historicalTargets: ready.historicalTargets, finalScoreMap: new Map(ready.scores) } : null;
 }
 
 async function calculateOnDemand(activityId, orgId) {
   const handle = await pubCache.open(activityId, orgId);
   const saved = await pubCache.get(activityId, orgId, handle);
-  if (saved && saved.finalScoreMap instanceof Map && Array.isArray(saved.historicalTargets)) return saved;
+  if (saved && !needsAnswerReview(saved) && saved.finalScoreMap instanceof Map && Array.isArray(saved.historicalTargets)) return saved;
   if (pending.has(handle.key)) return pending.get(handle.key);
   const build = (async () => {
-    const { scores, diagnostics, historicalTargets } = await pool.withTransaction(connection => calculate(connection, activityId, orgId));
+    const { scores, diagnostics, historicalTargets, answerIndexVersion } = await pool.withTransaction(connection => calculate(connection, activityId, orgId));
     const data = {
       finalScoreMap: new Map(scores), diagnostics, historicalTargets
     };
-    await pubCache.set(activityId, orgId, data, handle);
+    await pubCache.set(activityId, orgId, { ...data, answerIndexVersion }, handle);
     return data;
   })();
   if (pending.size < 8) pending.set(handle.key, build);
@@ -118,6 +123,7 @@ function presentation(computed, targets) {
       hasFinalScore: row.hasFinalScore !== false && typeof row.finalScore === 'number'
     }]),
     diagnostics: { ...computed.diagnostics, records: [] },
+    answerIndexVersion: 2,
     historicalTargets: [...targets.values()]
   };
 }

@@ -120,6 +120,7 @@ test('真实签署页面经资源适配器兼容加载后进入可操作状态',
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/audit/pages/signing/signing.js'), 'utf8'), {
     Page(value) { definition = value; }, console, setTimeout, clearTimeout,
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
       if (name === '../../../../utils/auditSigningAssets') return f.assets;
       if (name === '../../../../utils/orgSession') return { isCurrent: () => true };
       return {};

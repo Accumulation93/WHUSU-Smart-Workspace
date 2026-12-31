@@ -108,6 +108,46 @@ test('连续录分只更新当前题和同一模板末行，跨模板汇总与�
   assert.equal(page.data.scoreDraftDirty, true);
 });
 
+test('提交保留全部答案，已填题不重发，漏填只更新变化字段并定位首个错误', async () => {
+  const { page, requests } = setup(false);
+  for (const [index, item] of page.data.questionList.entries()) {
+    page.updateQuestion(index, { score: item.score, touched: true });
+  }
+  const changes = [];
+  page.setData = patch => {
+    changes.push(...Object.keys(patch).filter(key => key.startsWith('questionList')));
+    applyScoreData(page.data, patch);
+  };
+  assert.equal(page.validateAnswers().ok, true);
+  assert.deepEqual(changes, []);
+
+  const second = page.data.questionList[1];
+  Object.assign(second, { score: '', touched: false });
+  await page.submitScore();
+  assert.equal(requests.length, 0);
+  assert.equal(page.data.currentQuestionIndex, 1);
+  assert.ok(second.errorText);
+  assert.equal(second.touched, true);
+  assert.equal(page.data.questionList[2].templateFooterScore, null);
+  assert.ok(changes.includes('questionList[1].errorText'));
+  assert.ok(changes.includes('questionList[1].touched'));
+  assert.ok(changes.every(key => key.startsWith('questionList[1].') || key.startsWith('questionList[2].templateFooter')));
+  changes.length = 0;
+  await page.submitScore();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(changes, []);
+
+  page.updateQuestion(1, { score: '0', touched: true });
+  assert.equal(page.data.questionList[1].errorText, '');
+  assert.equal(page.data.questionList[2].templateFooterScore, 13);
+  changes.length = 0;
+  await page.submitScore();
+  assert.deepEqual(changes, []);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(Array.from(requests[0].data.answers, row => [row.questionIndex, row.score, row.isUnknown]),
+    [[1, 8, false], [2, 0, false], [3, 5, false]]);
+});
+
 test('选择不了解自动前进一题，返回再取消时恢复旧分并停在原题', () => {
   const { page } = setup();
   page.toggleUnknown(tap({ index: 0 }));

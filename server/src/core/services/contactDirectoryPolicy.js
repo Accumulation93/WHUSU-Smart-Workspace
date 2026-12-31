@@ -100,9 +100,9 @@ function validateReferences(rule, catalog, index = referenceIndex(catalog)) {
       if ((clause[plural] || []).some(id => !allowed.has(id))) fail('staleReferences');
     }
     if ((clause.natureIds || []).length && clause.identityCategoryIds.length) {
-      const identities = new Map((catalog.identities || []).map(identity => [identity.id, identity]));
+      if (!index.identities) index.identities = new Map((catalog.identities || []).map(identity => [identity.id, identity]));
       if (clause.identityCategoryIds.some(id => {
-        const identity = identities.get(id);
+        const identity = index.identities.get(id);
         return !identity || !Array.isArray(identity.natureIds) || !identity.natureIds.some(nature => clause.natureIds.includes(nature));
       })) fail('staleReferences');
     }

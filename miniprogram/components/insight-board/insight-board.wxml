@@ -1,0 +1,82 @@
+<view class="ib">
+  <view class="ib-line">
+    <text class="ib-title">{{title}}</text>
+    <slot name="refresh" />
+    <view class="ib-link ui-action-compact ui-motion-chip" role="button" aria-expanded="{{!!model}}" catchtap="toggle"
+      hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{model ? close : open}}</view>
+  </view>
+  <block wx:if="{{model}}">
+    <slot name="status" />
+    <text class="ib-hint" wx:if="{{model.summary && model.domains && model.domains.length > 1}}">{{model.summary}}</text>
+    <view class="ib-line" wx:if="{{model.domains && model.domains.length === 1 && model.domains[0].title}}">
+      <text>{{model.domains[0].label}}</text>
+      <text class="ib-hint" wx:if="{{model.domains[0].note}}">{{model.domains[0].note}}</text>
+    </view>
+    <view class="ib-domains ib-cols-{{model.domains.length}}" wx:if="{{model.domains && model.domains.length > 1}}">
+      <view wx:for="{{model.domains}}" wx:key="value"
+        class="ib-domain ui-choice ui-motion-chip {{item.title ? 'ib-tile' : ''}} {{model.selection.domain === item.value ? 'is-selected' : ''}}"
+        role="button" aria-label="{{item.label}} {{item.note || ''}}" aria-pressed="{{model.selection.domain === item.value}}"
+        data-domain="{{item.value}}" data-stamp="{{revision}}" catchtap="changeDomain"
+        hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <block wx:if="{{item.title && item.metric}}">
+          <text>{{item.title}}</text>
+          <text class="ib-metric ib-metric-{{item.value}}">{{item.metric}}</text>
+        </block>
+        <text wx:else>{{item.label}}</text>
+        <text class="ib-note" wx:if="{{item.note}}">{{item.note}}</text>
+      </view>
+    </view>
+    <text class="ib-caption" wx:if="{{model.caption}}">{{model.caption}}</text>
+    <list-filter-row class="ib-filter" wx:for="{{model.controls}}" wx:key="key" data-key="{{item.key}}" label="{{item.label}}"
+      layout="{{layouts[index]}}" range="{{item.options}}" range-key="label"
+      value="{{item.index}}" scope-version="{{revision}}" bindchange="filter" />
+    <block wx:if="{{model.total === 0 || model.total > 0}}">
+      <view class="ib-line ib-total"><text>{{model.totalLabel}}</text><text class="ib-number">{{model.total}}</text></view>
+      <view class="ib-highlights" wx:if="{{highlights.length}}">
+        <view class="ib-highlight" wx:for="{{highlights}}" wx:key="key">
+          <metric-board model="{{item}}" />
+        </view>
+      </view>
+      <view class="ib-hint" wx:if="{{!model.total}}">{{model.empty || empty}}</view>
+      <view wx:if="{{model.total && model.trend}}">
+        <view class="ib-line">
+          <text>{{model.trend.label}}</text><text class="ib-hint">{{period}}</text>
+        </view>
+        <view class="ib-line ib-reading" aria-live="polite">
+          <text wx:if="{{peak}}">{{peak}}</text><text wx:if="{{selected !== peakIndex}}">{{labels[selected]}}</text>
+        </view>
+        <scroll-view scroll-x enhanced class="ib-scroll" scroll-into-view="d{{revision}}-{{anchor}}">
+          <view class="ib-series {{model.trend.points.length > 7 ? 'ib-series-long' : ''}}">
+            <view wx:for="{{model.trend.points}}" wx:key="date" id="d{{revision}}-{{index}}"
+              class="ib-item ui-motion-chip {{index === selected ? 'ib-selected' : ''}}"
+              role="button" aria-pressed="{{index === selected}}" aria-label="{{labels[index]}}"
+              data-stamp="{{revision}}" data-index="{{index}}" catchtap="inspect" hover-class="ui-press-chip"
+              hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+              <text>{{item.value}}</text>
+              <view class="ib-axis" aria-hidden="true">
+                <view wx:if="{{item.value}}" class="ib-column" style="height:{{item.percent}}%"></view>
+              </view>
+              <text class="ib-date"><text class="ib-month">{{item.label}}</text><text class="ib-day">{{item.day === '01' ? item.label : item.day}}</text></text>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+      <block wx:if="{{model.total && groups.length}}">
+        <view class="ib-line ib-group">
+          <text>{{model.comparison.label}}</text>
+          <view wx:if="{{groups.length > 5}}" class="ib-link ui-action-compact ui-motion-chip" role="button"
+            aria-expanded="{{expanded}}" catchtap="showMore" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? less : more}}</view>
+        </view>
+        <scroll-view class="ib-scroll {{expanded ? 'ib-limited' : ''}}" scroll-y="{{expanded}}" enhanced>
+          <view wx:for="{{groups}}" wx:key="*this" wx:if="{{expanded || index < 5}}" class="ib-row">
+            <view class="ib-line"><text>{{model.comparison.items[index].label}}</text><text class="ib-count">{{model.comparison.items[index].value}}</text></view>
+            <view class="ib-track" aria-hidden="true">
+              <view wx:if="{{model.comparison.items[index].value}}" class="ib-fill ib-tone-{{index % 4}} {{index < 6 ? 'ui-metric-rise' : ''}}" style="width:{{model.comparison.items[index].percent}}%"></view>
+            </view>
+          </view>
+        </scroll-view>
+      </block>
+      <text class="ib-hint" wx:if="{{model.note}}">{{model.note}}</text>
+    </block>
+  </block>
+</view>

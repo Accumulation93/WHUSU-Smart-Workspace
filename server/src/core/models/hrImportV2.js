@@ -1,6 +1,8 @@
 'use strict';
 
 const pool = require('../../config/db');
+const { recordChange } = require('../../utils/operationContext');
+const profileReviewEvent = require('./hrProfileReviewEvent');
 const { generateId } = require('../../utils/helpers');
 const identity = require('./unifiedIdentity');
 const { lockOrganizationDictionaryWrites } = require('../services/dictionaryUsage');
@@ -158,6 +160,8 @@ async function preview(payload, actor, authorize) {
       (id, org_id, actor_person_id, actor_context_id, input_json, plan_json, context_hash, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 24 HOUR))`,
     [id, ...owner(actor), JSON.stringify(input), planJson, fingerprint(context)]);
+    recordChange({ entity: 'hr_import', id, action: 'preview', before: { exists: false },
+      after: { exists: true, status: 'preview', targetCount: plan.people.length } }, connection);
     return Object.assign(previewSummary(id, plan), { decisions: input.decisions });
   });
 }
@@ -268,9 +272,8 @@ async function writeProfiles(connection, person, context, actor) {
   const status = hasPending ? 'pending' : complete ? 'approved' : 'none';
   await connection.query(`UPDATE hr_profile_records SET audit_status = ?, reviewed_at = CASE WHEN ? = 'approved' THEN UTC_TIMESTAMP(3) ELSE reviewed_at END,
     updated_at = UTC_TIMESTAMP(3) WHERE id = ? AND org_id = ?`, [status, status, recordId, actor.organizationId]);
-  await connection.query(`INSERT INTO hr_profile_review_events
-    (id, record_id, action, reason, reviewer_person_id, reviewer_context_id, effective_values_snapshot, pending_values_snapshot, org_id)
-    VALUES (?, ?, 'maintained', NULL, ?, ?, ?, ?, ?)`, [generateId(), recordId, actor.personId, actor.contextId, JSON.stringify(effective), JSON.stringify(pending), actor.organizationId]);
+  await profileReviewEvent.create({ recordId, action: 'maintained', reviewerPersonId: actor.personId,
+    reviewerContextId: actor.contextId, organizationId: actor.organizationId }, connection);
 }
 
 async function persistPlan(connection, plan, context, actor) {
@@ -282,6 +285,7 @@ async function persistPlan(connection, plan, context, actor) {
     for (const item of plan.dictionaries.filter(entry => entry.type === type)) {
       if (!item.approved) throw new ImportError('import_problems', copy.pendingIssues);
       const id = generateId();
+      const after = { exists: true };
       if (type === 'department') {
         await connection.query('INSERT INTO departments (id, name, org_id) VALUES (?, ?, ?)', [id, item.name, orgId]); departmentIds.set(item.name, id);
       } else if (type === 'identity') {
@@ -292,10 +296,15 @@ async function persistPlan(connection, plan, context, actor) {
           await connection.query('INSERT INTO identity_nature_links(org_id,identity_id,nature_id) VALUES (?,?,?)', [orgId, id, natureId]);
         }
         await connection.query('INSERT INTO identity_nature_states(org_id,identity_id,version) VALUES (?,?,1)', [orgId, id]);
+        after.version = 1;
+        after.natureCount = natureIds.length;
       } else {
         await connection.query('INSERT INTO work_groups (id, name, department_id, org_id) VALUES (?, ?, ?, ?)', [id, item.name, departmentIds.get(item.department), orgId]);
         groupIds.set(JSON.stringify([item.department, item.name]), id);
+        after.departmentId = departmentIds.get(item.department);
       }
+      recordChange({ entity: type === 'workGroup' ? 'work_group' : type, id, action: 'create',
+        before: { exists: false }, after }, connection);
     }
   }
   const byStudent = new Map();
@@ -361,6 +370,10 @@ async function execute(payload, actor, authorize) {
     }
     const plan = planner.buildPlan(input, context);
     if (!plan.summary.canExecute) throw new ImportError('import_problems', copy.pendingIssues);
+    // 先保留整批汇总，逐项记录受请求明细上限约束。事务失败时随其他变动一起丢弃。
+    recordChange({ entity: 'hr_import', id: record.id, action: 'execute',
+      before: record.status === 'preview' ? { exists: true, status: 'preview' } : { exists: true },
+      after: { exists: true, status: 'done', targetCount: plan.people.length, fieldCount: plan.summary.profileValues } }, connection);
     await persistPlan(connection, plan, context, actor);
     // 在同一事务中回读，结果来自已经写入的权威岗位和资料。
     const saved = await loadContext(connection, actor.organizationId, inputStudents(input), access.effective.keys, false);

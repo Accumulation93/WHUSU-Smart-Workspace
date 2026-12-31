@@ -399,7 +399,7 @@ function bookingWindowMinutes(item) {
 }
 
 module.exports = Behavior({
-  behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!_applyAdminTime _bookingListReady _buildAdminTimeline _buildAdminTimetable _buildDayColumn _clearRuleEditorRevealTimer _decorateEditingCondition _decorateFlowSteps _decorateRuleDisplay _deletePurposeTarget _flushAdminTimelineDrag _formatRuleScopeLabel _formatRuleScopeValue _initBookingsTimeRange _initWeekStart _loadAdminAvailability _onAdminTimePicker _openApprovalFlowEditor _refreshRuleEditorRuleLabels _resolveNames _restoreAdminSchedule _revealRuleEditorPart _setScheduleWeek _showAdminBookingResult _syncAdminTimelineSelection _updateFlowEditor activityParticipantPickerChange applyNavigationBarMetrics changeActivityParticipants closeBookingApproverPicker closeCondMultiPicker confirmBookingApprover confirmCondMultiPicker getCycleLabel getRuleTypeLabel loadActivityRules loadApprovalFlow loadBookingRules loadFlowReferenceData loadOpenRules loadPurposes loadReferenceData loadVenueTimetable managementHide managementLoad managementShow managementUnload noop onActivityRepeatField onAdminFieldInput onAdminStartDateChange onAdminTimelineEnd onAdminTimelineMove onAdminTimelineStart onApprovalCommentInput onBookingHrChange onBookingIdentityChange onBookingWindowSettingDays onFieldInput onOrgTap onPendingDialogChange onPurposeFieldInput onRuleFlowSubField onRuleFormField onTimetableScroll openCopiedConfiguration openOccupiedPopup openPurposeManager refreshBookingRuleReferences revealActivityParticipants viewActivityScheduleDetail'), dialogKeyboardBehavior, pageKeyboardBehavior],
   data: {
     navigationTitle: localeCopy.navigationTitle,
     navTopPx: 0,
@@ -660,11 +660,16 @@ module.exports = Behavior({
 
   managementHide() {
     if (this._stopBookingStatusClock) this._stopBookingStatusClock();
+    if (this.data.scheduleVisible) {
+      this._resumeAdminSchedule = { week: this.data.scheduleWeekStart, booking: this.data.adminBookingVisible };
+    }
     this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
     this._activityParticipantOriginal = '';
     this._authorizationVisible = false;
     this._bookingReferencesGeneration = (this._bookingReferencesGeneration || 0) + 1;
     this.setData({ actionCapabilities: {}, hasPermission: false, visibleTabs: [],
+      scheduleVisible: false, timetableColumns: [], adminBookingVisible: false,
+      activityDetailVisible: false, activityDetail: null, occupiedPopupVisible: false, occupiedPopupTime: '',
       venueSaving: false, deletingVenue: '', venueLoadFailed: false, editId: '', editName: '', editLocation: '', editDesc: '',
       rulesVenueId: '', rulesVenueName: '', rulesLoading: false, rulesFailed: false, flowFlagSaving: false,
       bookingsLoaded: false, bookingsLoadFailed: false, bookingsLoading: false,
@@ -687,7 +692,9 @@ module.exports = Behavior({
   },
 
   managementUnload() {
+    this._adminBookingRequest = null;
     this.managementHide();
+    this._resumeAdminSchedule = null;
   },
 
   async preparePermissionsAndLoad() {
@@ -697,6 +704,8 @@ module.exports = Behavior({
     this._orgContextVersion = organizationState.snapshot.version;
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
+      this._resumeAdminSchedule = null;
+      this._adminBookingRequest = null;
       const activeTab = this.data.activeTab;
       this.setData({
         activeTab,
@@ -786,6 +795,7 @@ module.exports = Behavior({
     const purposeLoad = allowedKeys.indexOf('purposes') >= 0 ? this.loadPurposes() : Promise.resolve();
     await Promise.all([venueLoad, purposeLoad]);
     if (!orgSession.isRequestCurrent(this, permissionRequest) || !this._authorizationVisible) return;
+    if (this._resumeAdminSchedule) this._restoreAdminSchedule();
     await this.openCopiedConfiguration();
     if (!orgSession.isRequestCurrent(this, permissionRequest) || !this._authorizationVisible) return;
     if (activeTab === 'bookings' && this.data.activeTab === 'bookings') {
@@ -2121,6 +2131,32 @@ module.exports = Behavior({
     this._setScheduleWeek(getSystemWeekStart());
   },
 
+  // 同一身份重新取得场地目录后再恢复原周，不让旧日程与本周标题混用。
+  _restoreAdminSchedule() {
+    const { week, booking } = this._resumeAdminSchedule;
+    this._resumeAdminSchedule = null;
+    const id = this.data.scheduleVenueId;
+    const venue = this.data.venues.find(item => item.id === id)
+      || this.data.additionalVenues.find(item => item.id === id && item.schedule);
+    if (!venue || (booking && !canOperate(this, 'venue.bookings', 'createApproved'))) {
+      this._adminBookingRequest = null;
+      this.setData({ adminBookingSaving: false, _adminDayData: null });
+      if (!this.data.venueLoadFailed) showActionIssue('changed');
+      return;
+    }
+    this.setData({ scheduleVisible: true, scheduleVenueName: venue.name,
+      scheduleWeekStart: week, scheduleWeekLabel: bookingCopy.weekFrom(week),
+      adminBookingVisible: booking, adminBookingVenueName: booking ? venue.name : '' });
+    if (!booking) return this.loadVenueTimetable();
+    const operation = this._adminBookingRequest;
+    if (operation) {
+      // 只恢复已发请求的回执处理，绝不再次创建借用。
+      operation.request = orgSession.beginRequest(this, 'createAdminVenueBooking');
+      return this._showAdminBookingResult(operation);
+    }
+    if (!this.data._adminDayData) this._loadAdminAvailability(this.data.adminBookingStartDate, this.data.adminBookingTimeStart);
+  },
+
   async openVenueSchedule(e) {
     if (this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     const id = e.currentTarget.dataset.id;
@@ -2372,6 +2408,7 @@ module.exports = Behavior({
     this._adminAvailabilityGeneration = (this._adminAvailabilityGeneration || 0) + 1;
     appToast.hideLoading();
     this.setData({ adminBookingVisible: false, adminBookingVenueId: '', adminBookingVenueName: '' });
+    if (this.data.scheduleVisible && !this.data.timetableColumns.length) this.loadVenueTimetable();
   },
 
   onAdminStartDateChange(e) {
@@ -2562,31 +2599,35 @@ module.exports = Behavior({
       }
     }
 
-    const request = orgSession.beginRequest(this, 'createAdminVenueBooking');
-    const current = () => orgSession.isRequestCurrent(this, request) && this.data.adminBookingVisible
-      && this.data.adminBookingVenueId === scheduleVenueId && this.data.scheduleVenueId === scheduleVenueId;
+    const operation = { request: orgSession.beginRequest(this, 'createAdminVenueBooking'), venueId: scheduleVenueId };
     this._adminTimelineDrag = null;
-    this._adminBookingRequest = request;
+    this._adminBookingRequest = operation;
     this.setData({ adminBookingSaving: true });
     try {
-      const res = await callFunction({
+      operation.result = await callFunction({
         name: 'createAdminVenueBooking',
         data: { venueId: scheduleVenueId, title: adminBookingTitle, description: adminBookingDesc,
                 timeStart, timeEnd }
       });
-      if (!current()) return;
-      if (res.status === 'success') {
-        if (!this.data.scheduleVisible) showShortToast(localeCopy.bookingCreated, 'success');
-        this.setData({ adminBookingVisible: false, adminBookingVenueId: '', adminBookingVenueName: '', _adminDayData: null });
-        if (this.data.scheduleVisible) this.loadVenueTimetable();
-      } else showVenueBookingWriteFailure(res, localeCopy.copy_ccd4af477f);
     } catch (e) {
-      if (current()) showVenueBookingWriteFailure(e, localeCopy.copy_ccd4af477f);
-    } finally {
-      if (this._adminBookingRequest === request) {
-        this._adminBookingRequest = null;
-        this.setData({ adminBookingSaving: false });
-      }
+      operation.error = e;
+    }
+    operation.finished = true;
+    this._showAdminBookingResult(operation);
+  },
+
+  _showAdminBookingResult(operation) {
+    if (!operation.finished || this._adminBookingRequest !== operation || !this.data.adminBookingVisible
+      || !orgSession.isRequestCurrent(this, operation.request) || this.data.adminBookingVenueId !== operation.venueId
+      || this.data.scheduleVenueId !== operation.venueId) return;
+    this._adminBookingRequest = null;
+    if (operation.result && operation.result.status === 'success') {
+      if (!this.data.scheduleVisible) showShortToast(localeCopy.bookingCreated, 'success');
+      this.setData({ adminBookingSaving: false, adminBookingVisible: false, adminBookingVenueId: '', adminBookingVenueName: '', _adminDayData: null });
+      if (this.data.scheduleVisible) this.loadVenueTimetable();
+    } else {
+      this.setData({ adminBookingSaving: false });
+      showVenueBookingWriteFailure(operation.error || operation.result, localeCopy.copy_ccd4af477f);
     }
   },
 

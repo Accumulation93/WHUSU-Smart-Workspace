@@ -10,7 +10,7 @@ const ACTIVE_ROLES = new Set(['user', 'admin']);
  * 按认证中间件验证过的当前工作角色解析业务主体。
  * 请求头只保留兼容用途，不参与主体或权限判断。
  */
-async function resolveCurrentActor(req) {
+async function resolveCurrentActor(req, connection) {
   const context = getAuthenticatedContext(req);
   if (context) {
     if (context.role === 'admin') {
@@ -35,7 +35,7 @@ async function resolveCurrentActor(req) {
     }
     const hrId = safeString(context.legacyHrId);
     if (!hrId) return { ok: false, status: 'forbidden', message: localeCopy.copy_0fbde52b4b };
-    const hr = await hrInfoModel.getById(hrId);
+    const hr = await hrInfoModel.getById(hrId, connection);
     if (!hr) return { ok: false, status: 'forbidden', message: localeCopy.copy_12799b0f7a };
     const profile = Object.assign({}, hr, {
       department_id: safeString(context.departmentId),

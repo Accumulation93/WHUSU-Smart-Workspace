@@ -64,14 +64,26 @@ test('unknown answer limits keep each scope and percentage only once', async ({ 
   };
   await open(page);
   const { scopes, policy } = extension.unknownRatio;
-  const cards = page.locator('.unknown-summary article');
-  await expect(cards).toHaveCount(2);
-  await expect(cards.first().locator('.panel-head strong').first()).toHaveText(scopes.all_scorers);
-  await expect(cards.first().locator('.scoring-guidance')).toHaveText(policy.summary.scorerActivityTotal({ maxPercent: 15 }));
-  await expect(cards.last().locator('.chip-blue')).toHaveText([
+  const cards = page.locator('.dashboard-card .unknown-summary article');
+  await expect(page.locator('.unknown-summary')).toHaveCount(0);
+  const requests = state.requests.length;
+  await page.getByRole('button', { name: dashboardCopy.tabs.unknown, exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  const main = page.locator('.dashboard-overview');
+  await expect(main.locator('.dashboard-focus span')).toHaveText(row.templateName);
+  await expect(main.locator('.dashboard-ring')).toHaveText('10%');
+  await expect(main.locator('.dashboard-metrics dd')).toHaveText(['2', '20']);
+  await expect(page.locator('.unknown-summary')).not.toContainText(row.templateName);
+  await expect(cards.first().locator('.panel-head strong').first()).toHaveText(dashboardCopy.unknownActivity);
+  await expect(cards.first().locator('.chip-blue')).toHaveText(policy.summary.scorerActivityTotal({ maxPercent: 15 }));
+  await expect(cards.first()).toContainText(dashboardCopy.unknownActivityNote);
+  await expect(cards.first()).toContainText(dashboardCopy.comparison.ratioSample(0, 2));
+  await expect(main.locator('.chip-blue')).toHaveText([
     scopes.record + ' ≤ 10%', scopes.scorer_category + ' ≤ 20%', scopes.all_scorers + ' ≤ 20%', scopes.all_scorers + ' ≤ 30%'
   ]);
   expect(await cards.last().evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(state.requests).toHaveLength(requests);
 });
 
 test('object results filter and export by source and group without person links', async ({ page }) => {
@@ -369,6 +381,37 @@ test('native result views, sorting and filters use original parameters and prese
   }
   await page.getByLabel(ui.copy_7ee1272d5b).selectOption('Department B'); await expect.poll(() => state.requests.at(-1).filters.workGroup).toBe(messages.copy_31d4595959);
   expect(await page.locator('.result-summary').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
+});
+
+test('reorder only the current complete result list, and never extend its age', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-30T00:00:00Z'));
+  const state = await setup(page);
+  await open(page);
+  const sort = page.getByLabel(ui.copy_caeab5d89c, { exact: true });
+  const first = page.locator('.result-rank-card').first();
+  const reads = () => state.requests.filter(row => row.dataType === 'overview');
+  await page.clock.setFixedTime(new Date('2026-12-30T00:00:04Z'));
+  for (const mode of ['name_asc', 'department_asc', 'workGroup_asc', 'score_desc']) {
+    await sort.selectOption(mode);
+    await expect(sort).toHaveValue(mode);
+    await expect(first).toContainText(mode === 'name_asc' || mode === 'workGroup_asc' ? 'Alice' : 'Zed');
+    await expect(page.locator('.rank-gold')).toContainText('Zed');
+    expect(reads()).toHaveLength(1);
+  }
+  await page.clock.setFixedTime(new Date('2026-12-30T00:00:05Z'));
+  state.rows = [target('a', 'Anne', 88), target('b', 'Brian', 78)];
+  await sort.selectOption('name_asc');
+  await expect(first).toContainText('Anne');
+  expect(reads()).toHaveLength(2);
+  state.rows = [target('a', 'Anne', 81)];
+  await refresh(page).click();
+  await expect(first).toContainText('81.000');
+  await expect(page.locator('.rank-gold')).toHaveCount(0);
+  expect(reads().at(-1).nocache).toBe(true);
+  state.rows = [target('a', 'Anne', 81), target('b', 'Brian', 98)];
+  await sort.selectOption('score_desc');
+  await expect(first).toContainText('Brian');
+  expect(reads()).toHaveLength(4);
 });
 
 test('result medals follow filtered scores and only a new list order resets the scroll position', async ({ page }) => {

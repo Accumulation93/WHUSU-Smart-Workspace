@@ -3,6 +3,7 @@
 
 const sharedModule = Object.freeze({
   memberSearchPlaceholder: '搜索姓名或学号',
+  directoryTotal: '符合条件的成员（人）',
   selfProfileFormChanged: '要填写的资料项已变化，本次未提交。请重新加载后核对。',
   selfProfileEmpty: '请至少填写一项资料后再提交。',
   memberProfileFormChanged: '可填写的资料项已变化，本次未保存。请重新打开成员详情后核对。',

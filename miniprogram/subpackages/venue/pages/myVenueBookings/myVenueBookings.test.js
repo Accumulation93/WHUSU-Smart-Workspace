@@ -233,10 +233,23 @@ test('我的借用确认前重新检查权限，成功只回读一次，重试�
   assert.equal(calls.length, sent);
   page.onShow();
   await flush();
+  run('end');
+  await answer();
+  page.onHide();
+  page.onShow();
+  await flush();
+  assert.equal(calls.length, sent + 2);
+  assert.equal(page.data.loading, true);
+  read = () => ({ status: 'success', bookings: [rows[0]] });
+  finish({ status: 'success' });
+  await flush();
+  assert.deepEqual(calls.slice(sent).map(item => item.name), ['listMyVenueBookings', 'endVenueBooking', 'listMyVenueBookings']);
+  assert.equal(page.data.bookings.length, 1);
+  assert.equal(page.data.bookings[0].id, 'cancel');
   run('cancel');
   role = 'b';
   await answer();
-  assert.equal(calls.length, sent + 1);
+  assert.equal(calls.length, sent + 3);
 });
 
 test('我的借用仅在加载成功后显示空列表，失败可重试并保留通知目标', async t => {

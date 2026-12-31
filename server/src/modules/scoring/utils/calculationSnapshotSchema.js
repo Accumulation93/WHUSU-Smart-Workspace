@@ -123,6 +123,35 @@ function canonicalTemplate(source, fallbackSortOrder, version) {
   return canonical;
 }
 
+function canonicalTarget(target) {
+  if (target?.context?.targetKind !== 'object') return canonicalParticipant(target);
+  const context = target.context;
+  return {
+    ...canonicalParticipantEvidence(target),
+    assignmentId: '',
+    targetKind: 'object',
+    objectId: text(context.objectId),
+    context: {
+      targetKind: 'object', objectId: text(context.objectId), name: text(context.name),
+      description: text(context.description), groupName: text(context.groupName),
+      sourceType: text(context.sourceType) || 'custom', sourceId: text(context.sourceId)
+    }
+  };
+}
+
+function canonicalRecordFields(snapshot) {
+  return {
+    version: CALCULATION_SNAPSHOT_VERSION,
+    capturedAt: text(snapshot.capturedAt),
+    activityId: text(snapshot.activityId),
+    participantGranularity: 'assignment',
+    templateConfigSignature: text(snapshot.templateConfigSignature),
+    calculationPolicySignature: '',
+    scorer: canonicalParticipant(snapshot.scorer),
+    target: canonicalTarget(snapshot.target)
+  };
+}
+
 function canonicalizeCalculationSnapshot(source) {
   const snapshot = source || {};
   const rule = snapshot.rule || {};
@@ -133,14 +162,7 @@ function canonicalizeCalculationSnapshot(source) {
   const sourceVersion = useCriteria ? CRITERIA_CALCULATION_SNAPSHOT_VERSION
     : Number(snapshot.version) || CALCULATION_SNAPSHOT_VERSION;
   const canonical = {
-    version: CALCULATION_SNAPSHOT_VERSION,
-    capturedAt: text(snapshot.capturedAt),
-    activityId: text(snapshot.activityId),
-    participantGranularity: 'assignment',
-    templateConfigSignature: text(snapshot.templateConfigSignature),
-    calculationPolicySignature: '',
-    scorer: canonicalParticipant(snapshot.scorer),
-    target: canonicalParticipant(snapshot.target),
+    ...canonicalRecordFields(snapshot),
     rule: {
       id: text(rule.id),
       scorerDepartmentId: text(rule.scorerDepartmentId),
@@ -171,11 +193,6 @@ function canonicalizeCalculationSnapshot(source) {
     canonical.rule.scorerAssignmentIds = Array.isArray(rule.scorerAssignmentIds) ? rule.scorerAssignmentIds.map(text) : [];
     canonical.clause.objectIds = Array.isArray(clause.objectIds) ? clause.objectIds.map(text) : [];
     canonical.clause.groupNames = Array.isArray(clause.groupNames) ? clause.groupNames.map(text) : [];
-    if (snapshot.target?.context?.targetKind === 'object') {
-      const target = snapshot.target;
-      canonical.target = {...canonicalParticipantEvidence(target), targetKind:'object',objectId:text(target.context.objectId),context:{targetKind:'object',objectId:text(target.context.objectId),name:text(target.context.name),description:text(target.context.description),groupName:text(target.context.groupName),sourceType:text(target.context.sourceType)||'custom',sourceId:text(target.context.sourceId)}};
-      canonical.target.assignmentId = '';
-    }
   }
   if (sourceVersion === CRITERIA_CALCULATION_SNAPSHOT_VERSION) {
     canonical.version = CRITERIA_CALCULATION_SNAPSHOT_VERSION;
@@ -236,18 +253,29 @@ function sameCanonicalValue(value, canonical) {
     && keys.every(key => Object.hasOwn(value, key) && sameCanonicalValue(value[key], canonical[key]));
 }
 
-function isCanonicalCalculationSnapshot(snapshot) {
+function isCanonicalCalculationSnapshot(snapshot, verifiedPolicies) {
   try {
-    return [
-      CALCULATION_SNAPSHOT_VERSION,
-      NATURE_CALCULATION_SNAPSHOT_VERSION,
-      4,
-      QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
-      SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION,
-      UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION,
-      CRITERIA_CALCULATION_SNAPSHOT_VERSION
-    ].includes(Number(snapshot && snapshot.version))
-      && sameCanonicalValue(snapshot, canonicalizeCalculationSnapshot(snapshot));
+    const version = Number(snapshot?.version);
+    if (version < CALCULATION_SNAPSHOT_VERSION || !isSupportedCalculationSnapshotVersion(version)) return false;
+    // 同批答卷只复用已逐字段核实的规则、条款和模板。签名只用于查找，命中后仍比较整份记录。
+    const previous = verifiedPolicies?.get(snapshot.calculationPolicySignature);
+    if (previous && previous.objectTarget === (snapshot.target?.context?.targetKind === 'object')) {
+      return sameCanonicalValue(snapshot, {
+        ...canonicalRecordFields(snapshot),
+        ...previous.policy
+      });
+    }
+    const canonical = canonicalizeCalculationSnapshot(snapshot);
+    if (!sameCanonicalValue(snapshot, canonical)) return false;
+    if (verifiedPolicies) {
+      const { version, calculationPolicySignature, rule, clause, templates } = canonical;
+      if (verifiedPolicies.size >= 32) verifiedPolicies.delete(verifiedPolicies.keys().next().value);
+      verifiedPolicies.set(calculationPolicySignature, {
+        objectTarget: canonical.target.targetKind === 'object',
+        policy: { version, calculationPolicySignature, rule, clause, templates }
+      });
+    }
+    return true;
   } catch (_) {
     return false;
   }

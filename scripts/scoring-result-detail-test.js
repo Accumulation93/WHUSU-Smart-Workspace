@@ -65,10 +65,11 @@ async function checkDrillDown() {
   const requests = [];
   const page = {
     ...methods,
+    _overview: { rows: [target] },
     data: {
       currentActivityId: 'activity', systemConfig: { timezone: 'Asia/Shanghai' },
       activeTab: 'results', scoringWorkspace: true, loadingMap: {},
-      scoreResultsView: { overviewRows: [target] }, authorizationEnforced: true, canReadScoreResults: true
+      scoreResultsView: { overviewVisibleRows: [target] }, authorizationEnforced: true, canReadScoreResults: true
     },
     setData(patch) { Object.assign(this.data, patch); },
     setLoading: workbench.setLoading,
@@ -262,10 +263,10 @@ async function checkResultGroupTitles(methods, event) {
   const labels = [picker.groupWithDepartment('综合组', ''), '综合组', '研讨 · 交流组',
     picker.groupWithDepartment('研讨 · 交流组', ''), '乙部 · 交流组', '甲部工作组 · 第三队', '甲部 · 展览', '综合组'];
   const page = {
-    ...methods, data: {
+    ...methods, _overview: { raw: rows, complete: true }, data: {
       currentActivityId: 'a', resultTargetKind: 'person', systemConfig: {}, departmentList, workGroupList,
       resultFilters: require(path.join(admin, 'modules/adminUtils')).emptyResultFilters(),
-      scoreResultsRaw: { overviewRows: rows }
+      scoreResultsRaw: {}
     },
     setData(patch) { Object.assign(this.data, patch); },
     async callCloud() {
@@ -281,7 +282,7 @@ async function checkResultGroupTitles(methods, event) {
   const data = page.data;
   const group = row => row.resultTags.find(tag => tag.kind === 'workGroup').text;
   page.applyScoreResultFilters();
-  assert.deepEqual(data.scoreResultsView.overviewRows.map(row => row.workGroupLabel), labels);
+  assert.deepEqual(data.scoreResultsView.overviewVisibleRows.map(row => row.workGroupLabel), labels);
   await page.toggleDepartmentScorers(event({ groupName: '甲部' }));
   assert.deepEqual(data.departmentScorerRows[0].resultTags.map(tag => tag.text), [labels[0], '学员']);
   await page.openScorerTargetPopup(event({ scorerKey: 's' }));
@@ -292,9 +293,9 @@ async function checkResultGroupTitles(methods, event) {
   data.resultFilters.department = '甲部';
   data.resultFilters.workGroup = '甲部 · 综合组';
   page.applyScoreResultFilters();
-  assert.deepEqual(data.scoreResultsView.overviewRows.map(row => row.id), ['g0']);
-  assert.equal(data.scoreResultsView.overviewRows[0].workGroupLabel, labels[0]);
-  assert.equal(data.scoreResultsRaw.overviewRows[0].workGroup, '甲部 · 综合组');
+  assert.deepEqual(data.scoreResultsView.overviewVisibleRows.map(row => row.id), ['g0']);
+  assert.equal(data.scoreResultsView.overviewVisibleRows[0].workGroupLabel, labels[0]);
+  assert.equal(page._overview.raw[0].workGroup, '甲部 · 综合组');
 }
 
 async function checkResultNavigation(page, event, target) {
@@ -498,7 +499,7 @@ async function checkResultContext() {
     await roundTrip();
     flush();
     assert.equal(page.data.currentActivityId, 'B');
-    assert.equal(page.data.scoreResultsView.overviewRows[0].id, 'B');
+    assert.equal(page.data.scoreResultsView.overviewVisibleRows[0].id, 'B');
     assert.equal(page.data.selectedResultTarget, null, '活动目录自动改选时不能展示前一活动的评分记录');
     assert.deepEqual(page.data.targetRecordRows, []);
     assert.equal(page.data.resultFilters.department, emptyResultFilters().department);

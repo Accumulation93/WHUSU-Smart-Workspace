@@ -6,6 +6,8 @@ const { readStoredAuditFile } = require('../utils/fileSecurity');
 const { verifyPdfBytes } = require('./pdfVerification');
 const { verifyManifest } = require('./signingEvidenceProtocol');
 const { loadKeyring } = require('./signingEvidenceKeys');
+const { verifyTrustedTimestamp } = require('./signingTimestampAuthority');
+const { verifyExternalTrust } = require('./signingExternalTrust');
 const { sha256, equalHex } = require('../utils/signingProtocol');
 const { X509Certificate } = require('crypto');
 
@@ -61,7 +63,8 @@ async function verifyFile(bytes, file, context = {}) {
     currentHash: bytes ? sha256(bytes) : '', overallStatus: 'indeterminate', steps: [], cms: [],
     checks: { documentIntegrity: unresolved('file_unavailable'), cmsSignature: unresolved('pdf_unsigned'),
       receiptChain: unresolved('evidence_record_unavailable'), identityBinding: unresolved('evidence_record_unavailable'),
-      platformCertificate: unresolved('evidence_certificate_unregistered'), externalTrust: unresolved('external_trust_not_evaluated') } };
+      platformCertificate: unresolved('evidence_certificate_unregistered'), externalTrust: unresolved('external_trust_not_evaluated') },
+    trustedTimestamp: { status: 'indeterminate', reasonCode: 'timestamp_not_configured' } };
   if (!bytes) return result;
   const isPdf = bytes.subarray(0, 8).toString('ascii').startsWith('%PDF-');
   const pdf = isPdf ? await verifyPdfBytes(bytes) : { present: false, valid: false, signatures: [], reasonCode: 'not_pdf' };
@@ -78,6 +81,8 @@ async function verifyFile(bytes, file, context = {}) {
     && Number(row.round) === Number(file.revision_round || 1));
   const expectsFinalPdf = rows.length && rows[rows.length - 1].output_digest_type === 'pdf_byte_range_sha256';
   const finalSignature = expectsFinalPdf && pdf.signatures.find(item => item.manifest && item.wholeDocument);
+  let timestampFailure = '';
+  let timestampChecked = false;
   if (rows.length) {
     try {
       if (!eventBindingsValid(rows, context.events || [])) throw { code: 'evidence_event_mismatch' };
@@ -86,6 +91,29 @@ async function verifyFile(bytes, file, context = {}) {
         : { version: 2, legacyPrefix: Boolean(rows[0].legacy_prefix), receipts: rows.map(row => row.cms_base64) };
       const verified = verifyManifest(manifest, rows, keyring, finalSignature && finalSignature.signedBytesDigest);
       if (!verified.ok) throw verified;
+      for (const item of verified.receipts) {
+        const key = keyring.versions.get(item.payload.keyVersion);
+        if (!key || !key.timestampAuthority) continue;
+        timestampChecked = true;
+        const checkedTimestamp = await verifyTrustedTimestamp(item.timestampToken,
+          Buffer.from(item.signatureBase64 || '', 'base64'), key.timestampAuthority);
+        if (checkedTimestamp.status !== 'passed') {
+          timestampFailure = timestampFailure || checkedTimestamp.reasonCode;
+          break;
+        }
+      }
+      if (!timestampFailure && finalSignature) {
+        const key = Array.from(keyring.versions.values()).find(item => item.timestampAuthority
+          && (equalHex(item.documentFingerprint, finalSignature.certificateFingerprint)
+            || equalHex(item.fingerprint, finalSignature.certificateFingerprint)));
+        if (key) {
+          timestampChecked = true;
+          const checkedTimestamp = await verifyTrustedTimestamp(
+            finalSignature.timestampToken ? Buffer.from(finalSignature.timestampToken, 'base64') : null,
+            Buffer.from(finalSignature.signatureBase64 || '', 'base64'), key.timestampAuthority);
+          if (checkedTimestamp.status !== 'passed') timestampFailure = checkedTimestamp.reasonCode;
+        }
+      }
       if (manifest.legacyPrefix !== Boolean(rows[0].legacy_prefix)
         || (!manifest.legacyPrefix && Number(rows[0].step_index) !== 1)) throw { code: 'evidence_chain_invalid' };
       const certificates = context.certificates || [];
@@ -136,6 +164,21 @@ async function verifyFile(bytes, file, context = {}) {
     result.checks.receiptChain = check('legacy_partial', 'legacy_evidence_insufficient');
     result.checks.identityBinding = check('legacy_partial', 'legacy_identity_not_attested');
     result.checks.platformCertificate = check('legacy_partial', 'legacy_certificate_not_registered');
+  }
+  const trustedSignature = isPdf && (finalSignature || pdf.signatures[pdf.signatures.length - 1]);
+  const trustedCertificate = trustedSignature ? (trustedSignature.certificatePem
+    || (trustedSignature.certificateChainPems || []).find(pem => {
+      try { return sha256(new X509Certificate(pem).raw) === trustedSignature.certificateFingerprint; }
+      catch (_) { return false; }
+    })) : '';
+  if (trustedSignature && trustedCertificate) {
+    result.checks.externalTrust = await verifyExternalTrust(trustedCertificate,
+      trustedSignature.certificateChainPems || []);
+    if (timestampFailure) result.checks.externalTrust = check('failed', timestampFailure);
+  }
+  if (timestampChecked) {
+    result.trustedTimestamp = timestampFailure
+      ? check('failed', timestampFailure) : check('passed', 'timestamp_verified');
   }
   result.overallStatus = combine(Object.entries(result.checks).filter(([key]) => key !== 'externalTrust').map(([, value]) => value));
   return result;

@@ -6,7 +6,7 @@ const ACTION_GROUPS = [
   { base: 'scoring.templates', read: ['/listScoreTemplates'], remove: ['/deleteScoreTemplate'] },
   { base: 'scoring.rules', read: ['/listRateRules', '/listScoreActivities', '/getCurrentScoreActivity', '/listScoreTemplates'], remove: ['/deleteRateRule'] },
   { base: 'scoring.publications', read: ['/listScoreActivities', '/getCurrentScoreActivity', '/getResultPublication', '/listPubViewRules', '/listPubMeritRules', '/getMeritListSummary'], remove: ['/deleteResultViewPermission', '/deleteMeritListPermission', '/removeMeritListDesignation', '/deletePubViewRule', '/batchDeletePubViewRules', '/deletePubMeritRule', '/batchDeletePubMeritRules'] },
-  { base: 'hr.people', read: ['/listHrInfo', '/listMembershipAssignments', '/listFormerHrMembers', '/listPersonIdentities', '/listHrProfileAdminData', '/getHrPersonDetail'], remove: ['/previewHrMemberDeletion', '/deleteHrMembershipPermanently', '/deletePersonPermanently'] },
+  { base: 'hr.people', read: ['/listHrInfo', '/listMembershipAssignments', '/listFormerHrMembers', '/listPersonIdentities', '/listHrProfileAdminData', '/getOrganizationPeopleOverview', '/getHrPersonDetail'], remove: ['/previewHrMemberDeletion', '/deleteHrMembershipPermanently', '/deletePersonPermanently'] },
   { base: 'hr.profile_templates.manage', read: ['/listHrProfileTemplates'], remove: ['/deleteHrProfileTemplateDefinition'] },
   { base: 'hr.departments', read: [], remove: ['/deleteDepartment'] },
   { base: 'hr.identities', read: [], remove: ['/deleteIdentity'] },

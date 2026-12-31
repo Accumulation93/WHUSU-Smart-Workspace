@@ -27,23 +27,21 @@ const instance = {
       viewMode: 'overview',
       sortMode: 'score_desc'
     },
-    scoreResultsRaw: {
-      overviewRows: [
+    scoreResultsRaw: {}
+  },
+  _overview: {
+      complete: true,
+      raw: [
         { id: 'no-score-missing', targetId: 'no-score-missing', name: '缺评成员', hasFinalScore: false, finalScore: null, finalScoreStatus: 'evaluations_incomplete', expectedWeightTotal: 1, missingComponentCount: 1, expectedScorerCount: 2, submittedScorerCount: 1 },
         { id: 'scored', targetId: 'scored', name: '有成绩成员', hasFinalScore: true, finalScore: 86.5, expectedScorerCount: 2, submittedScorerCount: 2 }
-      ],
-      calculationRows: [],
-      detailRows: [],
-      recordRows: [],
-      completionBoards: { departments: [] }
-    }
+      ]
   },
   setData(patch) {
     this.data = { ...this.data, ...patch };
   }
 };
 behaviorDefinition.methods.applyScoreResultFilters.call(instance);
-const rows = instance.data.scoreResultsView.overviewRows;
+const rows = instance.data.scoreResultsView.overviewVisibleRows;
 assert.equal(rows[0].id, 'scored', '无有效成绩必须排在有效成绩之后，不能按 0 分参与排序');
 const noScoreMissing = rows.find(row => row.id === 'no-score-missing');
 assert.equal(noScoreMissing.finalScoreDisplay, '暂无有效成绩');
@@ -93,7 +91,7 @@ assert(workbenchWxml.includes('scoringExtension.templateWeightHelp'),
 
 // 任务完成情况按评分岗位统计。视图切换后的旧对象数量不能被重新标为评分人。
 const totals = workbenchWxml.slice(workbenchWxml.indexOf('<view class="stats-grid stats-grid-summary">'),
-  workbenchWxml.indexOf('<unknown-ratio-summary summary="{{scoreResultsRaw.stats.unknownRatio}}"'));
+  workbenchWxml.indexOf('<view class="score-compare-sample" wx:if="{{resultDashboard.multiple}}"'));
 const template = require('node:vm');
 const tokenizer = {};
 const audit = fs.readFileSync(path.join(root, 'scripts/ui-audit.js'), 'utf8');

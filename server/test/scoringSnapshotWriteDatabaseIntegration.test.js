@@ -106,7 +106,7 @@ async function main() {
     const source = fs.readFileSync(path.join(__dirname, '../src/modules/scoring/routes/scoring.js'), 'utf8');
     const snapshotBuilders = vm.runInNewContext(
       source.slice(source.indexOf('function snapshotQuestion('), source.indexOf('function historicalParticipant('))
-        + '\n({ buildTemplateConfigSignature, buildCalculationContextSnapshot })',
+        + '\n({ buildTemplateSnapshots, buildTemplateConfigSignature, buildCalculationContextSnapshot })',
       { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants, targets, participantScope,
         natureCondition: require('../src/modules/scoring/utils/natureCondition'),
         scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
@@ -123,10 +123,11 @@ async function main() {
     ] }]]);
     await root.query("INSERT INTO score_question_templates(id,name,org_id) VALUES ('template','测试模板','org')");
     await root.query("INSERT INTO score_questions(id,template_id,question) VALUES ('question','template','测试题目')");
-    const templateSignature = snapshotBuilders.buildTemplateConfigSignature(clause.templateConfigs, templates);
+    const templateSnapshots = snapshotBuilders.buildTemplateSnapshots(clause.templateConfigs, templates);
+    const templateSignature = snapshotBuilders.buildTemplateConfigSignature(templateSnapshots);
     const snapshotOptions = {
       activityId: 'activity', granularity: 'assignment', capturedAt: '2026-10-30 00:00:00',
-      rule: { id: 'rule', allow_self_assessment: 0 }, clause, templatesById: templates,
+      rule: { id: 'rule', allow_self_assessment: 0 }, clause, templates: templateSnapshots,
       templateConfigSignature: templateSignature, requiredTargetRecords: [target],
       scorer: { departmentId: 'department', identityId: 'identity' }, scorerRecord: scorer, targetRecord: target,
       scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target', contextId: 'context-scorer',
@@ -187,8 +188,11 @@ async function main() {
       calculationContextSnapshot: calculation,
       normalizedAnswers: [{ questionIndex: 1, score: 3 }], localeCopy: { scoreRevisionConflict: '重新载入' }
     };
+    const scoreAudit = require('../src/modules/scoring/models/scoreAuditHistory');
     const execute = context => vm.runInNewContext('(async () => { let resultRecordId; let duplicateResponse; let concurrentSubmissionResponse;\n'
-      + transaction + '\nreturn {resultRecordId, concurrentSubmissionResponse}; })()', context);
+      + transaction + '\nreturn {resultRecordId, concurrentSubmissionResponse}; })()', {
+        ...context, scoreAudit, audit: { ...scoreAudit.pair(context.orgId, context.activity, scorer, target), rule_id: context.rule.id }
+      });
     // 两个首提请求的前置读取都为空，随后第一个提交，再执行第二个事务。
     assert.equal((await root.query('SELECT id FROM score_records'))[0].length, 0);
     const stale = await execute({ ...base, templatesById: new Map([['template', { questions: [{ id: 'old-question' }] }]]) });

@@ -73,6 +73,8 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal(directory.list.find(row=>row.id===activity.id).canScore,true);
     const loaded = await post('getScoreFormData',{activityId:activity.id,targetId:object.id});
     assert.equal(loaded.status,'success',JSON.stringify(loaded));
+    assert.deepEqual(loaded.currentActivity.locationPolicy, { enabled: true, radiusMeters: 200 });
+    assert.equal(loaded.currentActivity.targetKind, 'object');
     const payload = {activityId:activity.id,targetId:object.id,templateConfigSignature:loaded.rule.templateConfigSignature,answers:[{questionIndex:1,score:80}]};
     assert.equal((await post('submitScoreRecord',payload)).status,'scoring_location_required');
     const location = {latitude:30,longitude:114,accuracy:5,capturedAt:new Date().toISOString()};
@@ -85,6 +87,8 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal(record.target_assignment_id,null);assert.equal(record.calculation_context_snapshot.version,UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION);
     const reread = await post('getScoreFormData',{activityId:activity.id,targetId:object.id});
     assert.equal(reread.status,'success',JSON.stringify(reread));
+    assert.deepEqual(reread.currentActivity.locationPolicy, loaded.currentActivity.locationPolicy);
+    assert.equal(reread.currentActivity.targetKind, 'object');
     const result = await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool});
     assert.equal(result.finalScoreMap.get(object.id).finalScore,80);
     const revisionPayload = {...payload,existingRecordId:saved.recordId,location:{...location,capturedAt:new Date().toISOString()},answers:[{questionIndex:1,score:60}]};
@@ -151,7 +155,15 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal((await post('saveScoreActivity',{name:'Second open object activity',targetKind:'object',objects:[{name:'Another'}]})).status,'success');
     const [[secondActivity]] = await pool.query("SELECT * FROM score_activities WHERE name='Second open object activity'");
     assert.equal((await post('saveRateRule',{activityId:secondActivity.id,scorerSelection:'assignments',scorerAssignmentIds:['audit-assignment'],clauses:[{scopeType:'all_objects',templateConfigs:[{templateId:'rule-template',weight:1,sortOrder:1,calculationMethod:'weighted_average'}]}]})).status,'success');
-    const readTasks = () => require('../../src/utils/orgContext').orgStorage.run('submit-a', () => require('../../src/modules/scoring/services/scoringTaskService').getUserScoringTasks({id:'audit-hr'},null,{personId:'audit-person',assignmentId:'audit-assignment'}));
+    const { listBoundUsersInOrg } = require('../../src/modules/audit/models/messageData');
+    const actor = { id:'audit-hr', personId:'audit-person', assignmentId:'audit-assignment' };
+    const recipients = await listBoundUsersInOrg('submit-a');
+    const current = await listBoundUsersInOrg('submit-a', actor);
+    assert.ok(recipients.some(row => row.assignment_id === 'object-assignment2'));
+    assert.equal(current.length, 1);
+    assert.deepEqual(current, recipients.filter(row => row.assignment_id === actor.assignmentId));
+    const readTasks = () => require('../../src/utils/orgContext').orgStorage.run('submit-a', () =>
+      require('../../src/modules/scoring/services/scoringTaskService').getUserScoringTasks(current[0], null, actor));
     let tasks = await readTasks();
     assert.equal(tasks.find(row=>row.activity.id===activity.id).pendingCount,1,'已评分自定义对象扣除，部门对象仍待评分');
     assert.equal(tasks.find(row=>row.activity.id===secondActivity.id).pendingCount,1,'非当前第二活动同时计入待办');

@@ -9,6 +9,7 @@ const sharedModule = Object.freeze({
   signatureDefaultName: date => `签名 ${date}`,
   rejectedAtStep: order => `第 ${order} 步审批已驳回，可修改后重新提交。`,
   rejectedStepUnknown: '申请已被驳回，可修改后重新提交',
+  createResultUnknown: '暂时无法确认申请是否已提交。请先到“我的申请”核对，避免重复提交。',
   conflictLatestTitle: '最新申请',
   conflictDraftTitle: '本页草稿',
   editConflict: '申请已更新，这次修改未保存。请对照最新申请和本页草稿。',

@@ -380,6 +380,7 @@ router.post('/auth/web/logout', async (req, res) => {
     const { token } = readRequestToken(req);
     const resolved = token ? await resolveUnifiedSession(token) : null;
     if (resolved) {
+      require('../../utils/operationContext').identify(resolved.account, resolved.context);
       revoked = await identityModel.revokeSession(resolved.account.id, resolved.session.id, '');
     }
   } catch (error) {
@@ -472,6 +473,7 @@ router.post('/auth/contexts/activate', async (req, res) => {
         identityModel: requestedModel
       }
     );
+    require('../../utils/operationContext').identify(req.authAccount, context);
     const decorated = await unifiedAuth.decorateContext(context);
     const client = selectClientContexts(await identityModel.listContexts(req.authAccount.id), requestedModel);
     const contexts = await unifiedAuth.decorateContexts(client.contexts);
@@ -553,10 +555,9 @@ router.post('/auth/security/device', async (req, res) => {
 router.all('/auth/security', async (req, res) => {
   try {
     requireUnifiedSession(req);
-    const [policy, sessions] = await Promise.all([
-      identityModel.getPolicy(),
-      identityModel.listSessions(req.authAccount.id)
-    ]);
+    // 集中打开账号安全页时，每个请求只占一个查询位置，避免挤满共享连接池。
+    const policy = await identityModel.getPolicy();
+    const sessions = await identityModel.listSessions(req.authAccount.id);
     const devices = groupSessionsByDevice(sessions, req.authSession.device_key_hash);
     return res.json({
       status: 'success',
@@ -691,6 +692,7 @@ router.post('/admin/auth/security', async (req, res) => {
         throw new identityModel.IdentityError('permission_denied', localeCopy.copy_79c2622548, 403);
       }
       detail.accountOperations = latest;
+      require('../../utils/operationContext').markReadTarget(account.person_id);
       return res.json(detail.sessions ? await withSystemTimezone(detail) : detail);
     }
     let canGlobalManage = true;
@@ -713,6 +715,7 @@ router.post('/admin/auth/security', async (req, res) => {
       ? await identityModel.getPassphraseStatus(account.account_id)
       : false;
     if (actor.recheckGovernance) await actor.recheckGovernance({ personId: account.person_id, accountId: account.account_id });
+    require('../../utils/operationContext').markReadTarget(account.person_id);
     return res.json(await withSystemTimezone({
       status: 'success',
       account: { name: account.name, ...(!actor.unifiedAuthorization ? { studentId: account.student_id } : {}) },
@@ -1163,7 +1166,7 @@ router.post('/admin/auth/audit', async (req, res) => {
   try {
     const actor = await requireAdminPermission(req, 'auth.accounts.audit');
     const orgId = governanceOrganization(actor, req.body && req.body.organizationId);
-    const rows = await identityModel.listAuditEvents(orgId, req.body && req.body.limit);
+    const rows = await identityModel.listAuditEvents(orgId || actor.organizationId, req.body && req.body.limit);
     if (actor.recheckGovernance) await actor.recheckGovernance();
     return res.json(await withSystemTimezone({
       status: 'success',

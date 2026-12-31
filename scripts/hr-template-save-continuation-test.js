@@ -36,6 +36,7 @@ function fixture(options = {}) {
       getSystemInfoSync() { return { windowHeight: 700 }; }
     },
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (name.endsWith('/appToast')) return { showLoading() {}, hideLoading() {}, showToast() {}, showModal(value) { modals.push(value); } };
       if (name.endsWith('/orgSession')) return orgSession;
       if (name.includes('/locales/') || name.endsWith('/adminUtils') || name.endsWith('/hrTemplateSwitchDraft')

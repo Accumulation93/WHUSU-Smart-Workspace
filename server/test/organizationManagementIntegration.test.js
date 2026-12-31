@@ -64,7 +64,8 @@ function invoke(handler, body) {
       `CREATE TABLE \`${database}\`.organizations (
         id VARCHAR(64) PRIMARY KEY,
         name VARCHAR(255) NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE INDEX idx_org_name (name)
       )`
     );
     await admin.query(
@@ -140,6 +141,18 @@ function invoke(handler, body) {
     assert.strictEqual(duplicate.code, 'organization_duplicate');
     const [createdRows] = await pool.query('SELECT id FROM organizations WHERE name = ?', ['组织 D 修改']);
     assert.strictEqual(createdRows.length, 1);
+
+    const sameName = '并发创建的组织';
+    const concurrent = await Promise.all(Array.from({ length: 4 }, () => invoke(saveOrganization, { id: '', name: sameName })));
+    assert.strictEqual(concurrent.filter(item => item.status === 'success').length, 1);
+    assert.strictEqual(concurrent.filter(item => item.code === 'organization_duplicate' && item.message === duplicate.message).length, 3);
+    const reloaded = await invoke(listOrganizations, {});
+    assert.strictEqual(reloaded.list.filter(item => item.name === sameName).length, 1);
+    // 切换默认组织时的改名直接写唯一索引，冲突也要返回同一业务提示，并回滚默认组织。
+    const switchConflict = await invoke(switchOrganization, { organizationId: 'org-b', organizationName: sameName });
+    assert.deepStrictEqual(switchConflict, duplicate);
+    assert.strictEqual((await invoke(getSystemConfig, {})).config.currentOrganization, 'org-a');
+    assert.strictEqual((await invoke(listOrganizations, {})).list.find(item => item.id === 'org-b').name, 'B');
 
     for (const timezone of [-12, 0, 8, 12]) {
       const saved = await invoke(saveSystemConfig, { timezone });

@@ -8,9 +8,10 @@ const checked = [];
 const issues = [];
 const sandbox = { module: { exports: {} }, Behavior: value => value,
   require(name) {
+    if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
     if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
     if (name.endsWith('/appToast')) return sandbox.wx;
-    if (name.endsWith('/personnelViewModel')) return require(path.resolve(path.dirname(filename), name));
+    if (name.endsWith('/personnelViewModel') || name.endsWith('/workspaceInsights')) return require(path.resolve(path.dirname(filename), name));
     if (name === './adminUtils' || name === '../../../package-resources/subpackages/scoring/pages/admin/modules/adminUtils') {
       return { validateProfileField(field) { checked.push(field.id); return ''; } };
     }

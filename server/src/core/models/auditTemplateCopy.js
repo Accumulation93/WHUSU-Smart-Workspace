@@ -7,7 +7,8 @@ const { lockOrganizationDictionaryWrites } = require('../services/dictionaryUsag
 const policy = require('../../modules/audit/services/auditWorkflowPolicy');
 const natureRulePolicy = require('../services/natureRulePolicy');
 const identityNatureRule = require('./identityNatureRule');
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const { ID, sortedReferences, targetResolver } = require('./organizationCopyReferences');
+const MAX_REFERENCES = 20000;
 const DIMENSIONS = [['department', 'Department'], ['identity', 'Identity'], ['workGroup', 'WorkGroup']];
 function fail(code = 'config_copy_invalid') { throw Object.assign(new Error(code), { code }); }
 function list(value) {
@@ -40,7 +41,7 @@ function normalize(raw) {
     || typeof raw.description !== 'string' || Array.from(raw.description).length > 16000
     || !Array.isArray(raw.starterConditions) || !raw.starterConditions.length || raw.starterConditions.length > 64
     || !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > 100
-    || !Array.isArray(raw.references) || raw.references.length > 20000) fail();
+    || !Array.isArray(raw.references) || raw.references.length > MAX_REFERENCES) fail();
   const referenceMap = new Map();
   const references = raw.references.map(item => {
     if (!item || !['assignments', 'nature', 'department', 'identity', 'workGroup'].includes(item.kind)
@@ -82,13 +83,7 @@ function indexes(data) {
 }
 module.exports = {
   normalize,
-  references(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > 20000) fail('config_copy_reference');
-    return Object.fromEntries(Object.keys(raw).sort().map(key => {
-      if (!ID.test(key) || typeof raw[key] !== 'string' || !ID.test(raw[key])) fail('config_copy_reference');
-      return [key, raw[key]];
-    }));
-  },
+  references(raw) { return sortedReferences(raw, MAX_REFERENCES); },
   async source(connection, orgId, id) {
     const [templates] = await connection.query('SELECT * FROM audit_flow_templates WHERE org_id=? AND id=? FOR SHARE', [orgId, id]);
     if (!templates.length) fail('config_copy_missing');
@@ -152,11 +147,7 @@ module.exports = {
     }
     await lockOrganizationDictionaryWrites(orgId, connection);
     const data = indexes(await directory.catalog(connection, orgId, true));
-    const translate = (kind, token) => {
-      const id = mapping[token];
-      if (!data[kind].has(id)) fail('config_copy_reference');
-      return id;
-    };
+    const translate = targetResolver(mapping, data);
     function materialize(rawCondition, starter) {
       const result = condition(rawCondition, translate, starter);
       if (result.conditionType === 'person') result.personHrIds = [...new Set(list(result.assignmentIds).map(id => data.assignments.get(id).hrId))].join(',');

@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const templates = require('../../modules/scoring/models/scoreTemplate');
 const questions = require('../../modules/scoring/models/scoreQuestion');
 const scoreOptionsTool = require('../../modules/scoring/utils/scoringScoreOptions');
+const { emptyReferences } = require('./organizationCopyReferences');
 
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 function text(value, limit, required = false) {
@@ -49,10 +50,7 @@ function normalize(raw) {
 
 module.exports = {
   normalize,
-  references(raw) {
-    if (raw != null && (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length)) fail('config_copy_reference');
-    return {};
-  },
+  references: emptyReferences,
   async source(connection, orgId, id) {
     const [rows] = await connection.query('SELECT name, description FROM score_question_templates WHERE org_id = ? AND id = ? FOR SHARE', [orgId, id]);
     if (!rows.length) fail('config_copy_missing');

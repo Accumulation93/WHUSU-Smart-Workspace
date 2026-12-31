@@ -16,7 +16,7 @@ function fixture() {
     if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
     if (name.endsWith('/scoringPublicationView')) return require('../../shared/scoringPublicationView');
     if (name.endsWith('/scoringPublicationStats')) return require(path.resolve(path.dirname(file), name));
-    if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
     return {};
   } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);

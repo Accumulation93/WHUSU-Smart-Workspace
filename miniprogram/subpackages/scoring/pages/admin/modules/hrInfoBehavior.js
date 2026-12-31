@@ -1,6 +1,7 @@
 const appToast = require('../../../../../utils/appToast');
 const workGroupScope = require('../../../../../utils/workGroupScope');
 const showActionIssue = require('../../../../../utils/actionFeedback');
+const feedback = require('../../../../../locales/zh-CN/requestFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const accountCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
@@ -14,6 +15,9 @@ const assignmentScopeCopy = require('../../../../../locales/zh-CN/scoringExtensi
 const valueValidation = require('../../../../../utils/hrValueValidation');
 const templateValidationView = require('../../../../../utils/hrTemplateValidationView');
 const { describeProfile } = require('../../../../../utils/hrProfileStatusView');
+const insightCopy = require('../../../../../locales/zh-CN/workspaceInsights');
+const { hasMemberGroups, memberInsights } = require('../../../../../utils/directoryInsights');
+const { buildInsights } = require('../../../../../utils/workspaceInsights');
 const { text: homeCopy, format: homeFormat } = require('../../../../../locales/zh-CN/home');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: hrInfo tab — auto-extracted from admin.js
@@ -62,6 +66,21 @@ const HR_FIELD_IDENTIFIER_PATTERN = /[号证卡码]/;
 function emptyCorrection() {
   return { personCorrectionVisible: false, personCorrectionPreview: null,
     personCorrectionConfirmed: false, personCorrectionProfileValues: {} };
+}
+
+function emptyOrgProfiles() {
+  return {
+    personOrgProfiles: [], personOrgProfilesPersonId: '', personOrgProfilesLoading: false,
+    currentOrgName: '', orgProfileCurrentExpanded: true, otherOrgProfileGroups: []
+  };
+}
+
+function emptyMemberProfiles() {
+  return {
+    ...emptyOrgProfiles(),
+    detailHrMembershipStatus: '', detailHrReadOnly: false,
+    detailHrProfile: null, detailHrTemplate: null, detailHrValues: {}, detailHrPendingValues: {}
+  };
 }
 
 function memberSaveError(result) {
@@ -314,6 +333,16 @@ function guessHrFieldType(label, values) {
   return 'text';
 }
 
+function visibleMembershipStatus(value) {
+  return value === 'active' || value === 'left' ? value : '';
+}
+
+function membershipStatusText(value) {
+  if (value === 'active') return localeCopy.hrMembershipActive;
+  if (value === 'left') return localeCopy.hrMembershipLeft;
+  return '';
+}
+
 function toHrProfileListRow(item) {
   return {
     id: item.id,
@@ -330,6 +359,7 @@ function toHrProfileListRow(item) {
     accountId: item.accountId || '',
     auth: item.auth || null,
     governanceAvailable: Boolean(item.governanceAvailable),
+    showAccountState: Boolean(item.showAccountState),
     accountState: item.accountState || 'unknown',
     accountStateText: item.accountStateText || accountCopy.accountStateUnknown,
     accountStateClass: item.accountStateClass || 'unbound-chip',
@@ -342,17 +372,18 @@ function toHrProfileListRow(item) {
     canRevokeRecovery: Boolean(item.canRevokeRecovery),
     canUnbindWechat: Boolean(item.canUnbindWechat),
     canSelectForAuth: Boolean(item.canSelectForAuth),
-    hasAssignments: Number(item.assignmentCount || 0) > 0,
-    membershipStatus: item.membershipStatus || 'active',
-    membershipStatusText: item.membershipStatusText || '',
+    hasAssignments: item.assignmentCount === null ? null : item.assignmentCount > 0,
+    membershipStatus: visibleMembershipStatus(item.membershipStatus),
+    membershipStatusText: membershipStatusText(item.membershipStatus),
     isFormer: item.membershipStatus === 'left',
+    canEditMember: item.membershipStatus === 'active' || (!item.membershipStatus && item.canManagePeople === true),
     joinedAtText: item.joinedAtText || '',
     leftAtText: item.leftAtText || '',
     selfSubmittedAtText: item.selfSubmittedAtText || '',
     maintainedAtText: item.maintainedAtText || '',
     maintainedByName: item.maintainedByName || '',
     lastChangedAtText: item.lastChangedAtText || '',
-    isComplete: Boolean(item.isComplete)
+    isComplete: typeof item.isComplete === 'boolean' ? item.isComplete : null
   };
 }
 
@@ -366,7 +397,67 @@ function buildHrProfileResultSummary(visibleCount, totalCount) {
     : localeFormat(localeCopy.hrDirectoryTotalOnly, [total]);
 }
 
-function buildHrProfileRenderState(rows, visibleCount = HR_PROFILE_RENDER_BATCH_SIZE) {
+function beginHrDirectoryLoad(page) {
+  const request = orgSession.beginRequest(page, 'hrProfileAdmin');
+  page._hrDirectoryRequest = request;
+  // 读取失败时列表保留上次内容，但旧数据不能在再次搜索时恢复为当前统计。
+  page.setData({
+    loadingMap: { ...page.data.loadingMap, profile: true },
+    hrDirectoryComplete: false,
+    hrDirectoryRetry: false,
+    hrInsightAvailable: false,
+    hrInsights: null,
+    hrDirectoryBoard: null
+  });
+  return request;
+}
+
+function canRetryHrDirectory(error) {
+  if (!error) return true;
+  if (error.silent || error.statusCode === 401 || error.statusCode === 403) return false;
+  const blocked = ['request_cancelled', 'unauthorized', 'need_login', 'auth_failed', 'session_expired',
+    'permission_denied', 'forbidden', 'authorization_forbidden', 'org_access_denied', 'org_context_required', 'invalid_role'];
+  return !blocked.includes(error.status) && !blocked.includes(error.code);
+}
+
+function finishHrDirectoryLoad(page, request, retry) {
+  if (orgSession.isRequestCurrent(page, request)) page.setData({
+    loadingMap: { ...page.data.loadingMap, profile: false },
+    hrDirectoryRetry: retry
+  });
+}
+
+function buildHrDirectoryBoard(rows) {
+  if (!rows.length) return null;
+  let active = 0;
+  for (const row of rows) {
+    if (!row.membershipStatusKnown) return null;
+    if (row.membershipStatus === 'active') active++;
+    else if (row.membershipStatus !== 'left') return null;
+  }
+  return {
+    title: personnelSwitchCopy.directoryTotal,
+    value: rows.length,
+    items: [
+      { key: 'active', label: adminCopy.hrMembershipActive, value: active, tone: 'blue' },
+      { key: 'left', label: adminCopy.hrMembershipLeft, value: rows.length - active, tone: 'slate' }
+    ]
+  };
+}
+
+function buildHrInsights(rows, filters, selection) {
+  if (!selection || !hasMemberGroups(rows)) return null;
+  // 主列表保留成员的所有工作角色，统计只取同时符合当前筛选的角色。
+  const fields = { assignmentNatures: 'assignmentNature', departments: 'departmentValue',
+    identities: 'identityValue', workGroups: 'workGroupValue' };
+  const active = Object.keys(fields).filter(key => filters[key] && filters[key].length);
+  return memberInsights(rows, selection, insightCopy, buildInsights, active.length ? item => {
+    const tuple = utils.normalizeAssignmentFilterTuple(item);
+    return active.every(key => filters[key].includes(tuple[fields[key]]));
+  } : null);
+}
+
+function buildHrProfileRenderState(rows, complete, visibleCount = HR_PROFILE_RENDER_BATCH_SIZE) {
   const source = Array.isArray(rows) ? rows : [];
   const normalizedVisibleCount = Math.min(
     source.length,
@@ -374,6 +465,8 @@ function buildHrProfileRenderState(rows, visibleCount = HR_PROFILE_RENDER_BATCH_
   );
   return {
     hrProfileRows: source.slice(0, normalizedVisibleCount).map(toHrProfileListRow),
+    hrDirectoryBoard: complete ? buildHrDirectoryBoard(source) : null,
+    hrInsightAvailable: complete && hasMemberGroups(source),
     hrProfileResultCount: source.length,
     hrProfileResultSummary: buildHrProfileResultSummary(normalizedVisibleCount, source.length),
     hrProfileVisibleCount: normalizedVisibleCount,
@@ -382,10 +475,16 @@ function buildHrProfileRenderState(rows, visibleCount = HR_PROFILE_RENDER_BATCH_
 }
 
 function decorateDirectoryRow(item) {
-  const membershipStatus = item.membershipStatus === 'left' ? 'left' : 'active';
+  const membershipStatus = visibleMembershipStatus(item.membershipStatus);
   return Object.assign({}, item, {
+    // 逐字段授权可能只返回姓名。状态不可见时，保留成员和单独授权的操作。
+    membershipStatusKnown: Boolean(membershipStatus),
+    // 详情中的旧版处理以缺少操作表表示整页授权。没有在职证据也没有单人授权时禁止这种回退。
+    ...(!membershipStatus && !item.accountOperations && item.canGlobalAccountManage !== true
+      ? { accountOperations: {} } : {}),
+    assignmentCount: utils.getHrAssignmentCount(item),
     membershipStatus,
-    membershipStatusText: membershipStatus === 'left' ? localeCopy.hrMembershipLeft : localeCopy.hrMembershipActive,
+    membershipStatusText: membershipStatusText(membershipStatus),
     joinedAtText: formatListTime(item.joinedAt, { reviewStatus: item.joinedAtReviewStatus }),
     leftAtText: formatListTime(item.leftAt, { reviewStatus: item.leftAtReviewStatus }),
     // 补充资料两组提交信息各自独立：本人提交、管理员维护；历史数据只给最后变更时间。
@@ -403,23 +502,6 @@ function buildGovernanceAssignments(item) {
   return Array.isArray(item && item.assignments)
     ? item.assignments.filter((assignment) => assignment && assignment.assignmentId)
     : [];
-}
-
-function buildHistoricalProfileFields(fields) {
-  return (Array.isArray(fields) ? fields : []).map((field) => ({
-    id: String(field.id || ''),
-    label: String(field.label || ''),
-    valueText: String(field.pendingValue || field.value || localeCopy.hrProfileNoValue),
-    hasPendingValue: Boolean(field.pendingValue),
-    historical: true
-  })).filter((field) => field.id && field.label);
-}
-
-// 对比时保留原值和精度，只有展示才按模板类型转换。
-function formatProfileComparisonValue(type, value) {
-  if (type === 'date') return formatDateTextOnly(value);
-  if (type === 'datetime') return formatDateTimeText(normalizeDateTimeInstant(value)) || value;
-  return value;
 }
 
 function buildProfileReviewHistory(items) {
@@ -549,7 +631,7 @@ function currentDirectoryFilters(filters, options) {
   const next = { ...emptyHrProfileFilters(), ...filters };
   if (!options.searchFields.some(item => item.value === next.searchField)) next.searchField = 'all';
   if (!options.sortModes.some(item => item.value === next.sortMode)) next.sortMode = 'name_asc';
-  for (const key of ['assignmentNatures', 'departments', 'identities', 'bindingStates']) {
+  for (const key of ['membershipStatuses', 'assignmentNatures', 'departments', 'identities', 'accountStates', 'bindingStates', 'positionStates', 'profileStatuses', 'completenessStates']) {
     const available = new Set((options[key] || []).map(item => item.value));
     next[key] = next[key].filter(id => available.has(id));
   }
@@ -676,8 +758,31 @@ function decorateDeletionRules(rows) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('addPersonAdminIdentity addPersonSuperAdmin applyHrTemplateSwitchIgnoringInvalid approveDetailHrProfile cancelHrImportPreview cancelMembershipAssignmentEdit checkHrDictionaryIntegrity chooseTable clearHrProfileExportColumns closeCsvMappingDialog closeHrImportPreview closeHrPersonDetail closeHrProfileExport closeHrProfileTemplateSwitch closeHrTemplateSwitchBlock closeIdentityActionConfirm closePersonCorrection closeProfileRejectDialog closeValidationErrors confirmCsvMapping confirmHrImportSkipInvalid confirmHrProfileExport confirmHrTableImport confirmIdentityAction confirmPersonCorrection confirmProfileRejection deleteHr deleteHrProfileTemplate deleteMembershipAssignment downloadErrorTable duplicateHrProfileTemplate editHrProfileTemplate editMembershipAssignment onActiveHrProfileModeChange onCsvMappingTargetChange onDetailProfileFieldInput onHrProfileExportColumnChange onHrProfileExportFormatChange onHrTemplateSwitchActionChange onHrTemplateSwitchTargetChange onMembershipAssignmentDepartmentChange onMembershipAssignmentIdentityChange onMembershipAssignmentKindChange onMembershipAssignmentWorkGroupChange onPersonCorrectionConfirmChange openHrPersonDetail previewHrProfileTemplateSwitch previewPermanentHrDeletion reactivateHrMembership rejectDetailHrProfile removePersonAdminIdentity resetHrForm retryHrDirectory saveActiveHrProfileSettings saveHr saveHrPersonDetail saveMembershipAssignment selectAllHrProfileExportColumns startCreateHr startCreateHrProfileTemplate startCreateMembershipAssignment startHrProfileTemplateSwitch toggleAddEditForm toggleCsvSkipInvalid toggleHrTemplatePreview')],
+  observers: {
+    'hasPermission,isSuperAdmin,canBrowseHrInfo': function (allowed, superAdmin, canBrowse) {
+      // 暂离页面会撤下权限并作废在途请求。尚未读取的详情可以关闭，已填写的本组织草稿应保留。
+      const data = this.data;
+      if (data.showHrPersonDetail && data.loadingDetailHr && (!allowed || !canBrowse)) {
+        this.closeHrPersonDetail();
+        return;
+      }
+      if (!allowed || !superAdmin || !canBrowse || !data.showHrPersonDetail) {
+        if (data.personOrgProfilesPersonId) {
+          orgSession.beginRequest(this, 'hrPersonOrgProfiles');
+          this.setData(emptyOrgProfiles());
+        }
+        return;
+      }
+      if (!data.loadingDetailHr && data.detailHrProfile && !data.personOrgProfilesPersonId) {
+        this.loadPersonOrgProfiles();
+      }
+    }
+  },
   data: {
     validationCopy,
+    hrInsightTitle: insightCopy.hr.title,
+    hrInsights: null,
     hrTemplateCopy: templateSaveCopy,
     hrTemplatePreviewId: '',
     hrTemplateExpandedFieldIds: [],
@@ -687,19 +792,30 @@ module.exports = Behavior({
     hrTemplateFormError: ''
   },
   methods: {
+    onHrInsightChange(e) {
+      const d = this.data;
+      if (!this._pageVisible || !d.hasPermission || d.activeTab !== 'hrInfo' || d.hrInfoMode !== 'profiles'
+        || d.permissionNotice || d.loadingMap.profile || !(d.canBrowseHrInfo || d.canReadAuthGovernance)
+        || !d.hrDirectoryComplete || !d.hrInsightAvailable
+        || !orgSession.isRequestCurrent(this, this._hrDirectoryRequest)) return;
+      this.setData({ hrInsights: buildHrInsights(this._hrProfileFilteredRows, d.hrProfileFilters, e.detail.value) });
+    },
+
     async loadHrList() {
       const request = orgSession.beginRequest(this, 'hrList');
       this.setLoading('hr', true);
       try {
         const result = await this.callCloud('listHrInfo');
         if (!orgSession.isRequestCurrent(this, request)) return;
-        const hrList = result.list || [];
+        this._hrListLoadFailed = result.status !== 'success' || !Array.isArray(result.list);
         // 完整人员数据只保留在逻辑层；它同时供模板条件和管理员候选检索使用，
         // 直接放入 data 会把上千人的完整岗位对象无意义地传给视图层。
-        this._hrList = hrList;
+        this._hrList = this._hrListLoadFailed ? [] : result.list;
         if (this.data.adminCandidatePickerVisible && !this.data.authorizationEnforced) this.openAdminCandidatePicker();
       } catch (error) {
-        if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
+        if (!orgSession.isRequestCurrent(this, request)) return;
+        this._hrListLoadFailed = true;
+        if (error && error.silent) return;
         appToast.showToast({
           title: localeCopy.copy_838181f305,
           icon: 'none'
@@ -807,8 +923,7 @@ module.exports = Behavior({
         const preview = Object.assign({}, result.preview, {
           organizations: (result.preview.organizations || []).map((item) => Object.assign({}, item, {
             organizationNameText: item.organizationName || localeCopy.hrDeletionUnknownOrganization,
-            membershipStatusText: item.membershipStatus === 'left'
-              ? localeCopy.hrMembershipLeft : localeCopy.hrMembershipActive
+            membershipStatusText: membershipStatusText(item.membershipStatus)
           }))
         });
         this.setData({
@@ -955,9 +1070,19 @@ module.exports = Behavior({
       return this.batchMaintainFromHrInfo();
     },
 
+    retryHrDirectory() {
+      const data = this.data;
+      if (!this._pageVisible || !data.hasPermission || data.permissionNotice || data.activeTab !== 'hrInfo'
+        || data.hrInfoMode !== 'profiles' || !data.hrDirectoryRetry || (data.hrProfileRows || []).length
+        || data.loadingMap.profile || data.loadingMap.saveHr || data.savingDetailHr || data.authActionLoadingKey
+        || data.hrPermanentDeletionLoading || data.reactivatingHrId || !orgSession.isRequestCurrent(this, this._hrDirectoryRequest)) return;
+      if (data.canBrowseHrInfo) return this.loadHrProfileAdminData();
+      if (data.canReadAuthGovernance) return this.loadHrGovernanceDirectory();
+    },
+
     async loadHrProfileAdminData() {
-      const request = orgSession.beginRequest(this, 'hrProfileAdmin');
-      this.setLoading('profile', true);
+      const request = beginHrDirectoryLoad(this);
+      let retry = false;
       try {
         // 账号治理信息是成员资料的增强数据，不能因其暂时不可用而清空整个人事目录。
         // 两个请求仍并行发起，但分别结算，避免认证服务故障被误报为“模板加载失败”。
@@ -967,8 +1092,9 @@ module.exports = Behavior({
         const result = await this.callCloud('listHrProfileAdminData');
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (result.status !== 'success') {
+          retry = canRetryHrDirectory(result);
           appToast.showToast({
-            title: result.message || localeCopy.copy_530e6c15c0,
+            title: getErrorText(result, localeCopy.copy_530e6c15c0),
             icon: 'none'
           });
           return;
@@ -981,6 +1107,9 @@ module.exports = Behavior({
           && !(governanceResult.error && governanceResult.error.silent);
 
         const template = result.template || null;
+        const complete = Array.isArray(result.rows) && !result.hasMore
+          && (!result.totals || result.totals.total === result.rows.length);
+        retry = !complete;
         const rawRows = this.mergeHrGovernanceRows(result.rows || [], governanceByHrId).map(decorateDirectoryRow);
         const hrProfileFields = template && Array.isArray(template.fields) ? template.fields : [];
         const rawFilterOptions = buildHrProfileFilterOptions(rawRows);
@@ -1012,26 +1141,31 @@ module.exports = Behavior({
           hrProfileSearchFieldIndex: Math.max(0, rawFilterOptions.searchFields.findIndex((item) => item.value === filters.searchField)),
           hrProfileSortIndex: Math.max(0, rawFilterOptions.sortModes.findIndex((item) => item.value === filters.sortMode)),
           hrProfileActiveFilterChips: buildActiveFilterChips(rawFilterOptions, filters),
-          hrGovernanceUnavailable: governanceUnavailable
-        }, actionState, buildHrProfileRenderState(synchronizedRows)));
+          hrGovernanceUnavailable: governanceUnavailable,
+          hrDirectoryHasMembers: rawRows.length > 0,
+          hrDirectoryComplete: complete
+        }, actionState, buildHrProfileRenderState(synchronizedRows, complete)));
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
+        retry = canRetryHrDirectory(error);
         appToast.showToast({
-          title: localeCopy.copy_530e6c15c0,
+          title: getErrorText(error, localeCopy.copy_530e6c15c0),
           icon: 'none'
         });
       } finally {
-        if (orgSession.isRequestCurrent(this, request)) this.setLoading('profile', false);
+        finishHrDirectoryLoad(this, request, retry);
       }
     },
 
     async loadHrGovernanceDirectory() {
       // 两类目录共用同一份列表和筛选项，后打开的目录优先。
-      const request = orgSession.beginRequest(this, 'hrProfileAdmin');
-      this.setLoading('profile', true);
+      const request = beginHrDirectoryLoad(this);
+      let retry = false;
       try {
         const governanceByHrId = await this.loadHrGovernanceRows();
         if (!orgSession.isRequestCurrent(this, request)) return;
+        const complete = this._hrGovernanceRowsComplete === true;
+        retry = !complete;
         const rows = Array.from(governanceByHrId.values()).map((item) => {
           const assignments = buildGovernanceAssignments(item);
           return decorateDirectoryRow(this.applyHrGovernancePermissions(Object.assign({}, item, {
@@ -1041,7 +1175,9 @@ module.exports = Behavior({
             identities: assignments.map((assignment) => assignment.identityCategoryName).filter(Boolean),
             workGroups: assignments.map((assignment) => assignment.workGroup).filter(Boolean),
             assignmentNatures: assignments.map((assignment) => assignment.assignmentNature).filter(Boolean),
-            assignmentCount: assignments.length,
+            assignmentCount: utils.getHrAssignmentCount(item),
+            isComplete: null,
+            reviewStatus: '',
             auditStatus: '',
             auditStatusText: '',
             hasPending: false
@@ -1067,13 +1203,16 @@ module.exports = Behavior({
           hrProfileSearchFieldIndex: Math.max(0, rawOptions.searchFields.findIndex((item) => item.value === filters.searchField)),
           hrProfileSortIndex: Math.max(0, rawOptions.sortModes.findIndex((item) => item.value === filters.sortMode)),
           hrProfileActiveFilterChips: buildActiveFilterChips(rawOptions, filters),
-          hrGovernanceUnavailable: false
-        }, actionState, buildHrProfileRenderState(synchronizedRows)));
+          hrGovernanceUnavailable: false,
+          hrDirectoryHasMembers: rows.length > 0,
+          hrDirectoryComplete: complete
+        }, actionState, buildHrProfileRenderState(synchronizedRows, complete)));
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || error && error.silent) return;
-        appToast.showToast({ title: localeCopy.copy_e58fa637eb, icon: 'none' });
+        retry = canRetryHrDirectory(error);
+        appToast.showToast({ title: getErrorText(error, feedback.readFailed), icon: 'none' });
       } finally {
-        if (orgSession.isRequestCurrent(this, request)) this.setLoading('profile', false);
+        finishHrDirectoryLoad(this, request, retry);
       }
     },
 
@@ -1609,8 +1748,8 @@ module.exports = Behavior({
       }
     },
 
-    syncHrProfileSelection(filteredRows) {
-      const actionState = this.buildHrMemberActionState(filteredRows);
+    syncHrProfileSelection(filteredRows, selectedIds) {
+      const actionState = this.buildHrMemberActionState(filteredRows, selectedIds);
       const selected = new Set(actionState.selectedHrMemberIds);
       const syncSelected = item => {
         const checked = selected.has(String(item.id || ''));
@@ -1633,11 +1772,25 @@ module.exports = Behavior({
         : (this._hrProfileFilteredRows || []).map(row => changedRows.get(row.id) || row);
       const updates = this.syncHrProfileSelection(filtered);
       const rows = this._hrProfileFilteredRows;
+      if (checkFilter && this.data.hrDirectoryComplete) {
+        updates.hrInsightAvailable = hasMemberGroups(rows);
+        if (this.data.hrInsights) updates.hrInsights = buildHrInsights(rows, filters, this.data.hrInsights.selection);
+      }
       const previous = this.data.hrProfileRows || [];
       const visible = this.data.hrProfileHasMore ? Math.min(previous.length, rows.length) : rows.length;
       if (visible < previous.length) {
         // setData 的行路径无法移除最后一项，缩短时只替换已经展示的摘要。
-        return Object.assign(updates, buildHrProfileRenderState(rows, visible));
+        return Object.assign(updates, buildHrProfileRenderState(rows, this.data.hrDirectoryComplete, visible));
+      }
+      // 同样人数也可能换了一批成员，尤其是按账号状态筛选时。
+      if (this.data.hrDirectoryComplete) {
+        const board = buildHrDirectoryBoard(rows);
+        const previousBoard = this.data.hrDirectoryBoard;
+        if (board && previousBoard
+          ? board.value !== previousBoard.value || board.items[0].value !== previousBoard.items[0].value
+          : board !== previousBoard) {
+          updates.hrDirectoryBoard = board;
+        }
       }
       if (checkFilter && rows.length !== this.data.hrProfileResultCount) {
         updates.hrProfileVisibleCount = visible;
@@ -1661,7 +1814,9 @@ module.exports = Behavior({
       const nextRawRows = this._hrProfileRawRows || [];
       const actionState = this.syncHrProfileSelection(applyHrProfileFilters(nextRawRows, nextFilters));
       // 关键词、搜索字段和排序不会改变高级筛选可选项，避免每个字都重发字典。
-      const updates = { ...actionState, ...buildHrProfileRenderState(this._hrProfileFilteredRows) };
+      const updates = { ...actionState, ...buildHrProfileRenderState(this._hrProfileFilteredRows, this.data.hrDirectoryComplete) };
+      if (this.data.hrInsights) updates.hrInsights = updates.hrInsightAvailable
+        ? buildHrInsights(this._hrProfileFilteredRows, nextFilters, this.data.hrInsights.selection) : null;
       if (queryPatch) {
         Object.assign(updates, queryPatch, { hrProfileFilters: nextFilters });
       } else {
@@ -1952,21 +2107,24 @@ module.exports = Behavior({
       const canOpenGovernanceDetail = this.data.canReadAuthGovernance;
       if (!hrId) return showActionIssue('changed');
       if (!this.data.canBrowseHrInfo && !canOpenGovernanceDetail) return showActionIssue('forbidden');
+      const governance = this.getHrGovernanceRow(hrId);
+      if (!this.data.canBrowseHrInfo && !governance) return showActionIssue('changed');
       const detailRequestId = Number(this._hrPersonDetailRequestId || 0) + 1;
       this._hrPersonDetailRequestId = detailRequestId;
       this._correctionTarget = null;
       this._hrDetailScrollTop = 0;
-      const governance = this.getHrGovernanceRow(hrId);
       const granted = governance && governance.accountOperations;
       const clearFromDirectory = granted && granted.revokePassphrase === true && !granted.read && !granted.resetPassphrase && !granted.revokeSession
-        && governance.membershipStatus === 'active' && governance.personId && governance.accountId
+        && governance.membershipStatus !== 'left' && governance.personId && governance.accountId
         && governance.auth && typeof governance.auth.hasPassphrase === 'boolean';
       const limitedSecurity = clearFromDirectory ? {
         personId: governance.personId, accountOperations: granted, passphraseSet: governance.auth.hasPassphrase, sessions: [], devices: []
       } : null;
       if (this.data.membershipAssignmentFormVisible) orgSession.beginRequest(this, 'assignmentNature');
-      this.setData({
+      const detailState = {
+        ...emptyMemberProfiles(),
         ...emptyCorrection(),
+        showHrPersonDetail: true, detailHrId: hrId, detailHrGovernance: governance,
         // 详情和任职草稿只属于本次打开的成员。上一成员的岗位目录也不能在读取期间复用。
         membershipAssignmentFormVisible: false, membershipAssignmentForm: {}, detailScrollTarget: '',
         assignmentNatureEditing: false, assignmentNatureBusy: false, assignmentNatureName: '',
@@ -1974,25 +2132,20 @@ module.exports = Behavior({
         dialogFieldScroll: { ...this.data.dialogFieldScroll, member: 0 },
         memberPassphraseSession: Number(this.data.memberPassphraseSession || 0) + 1,
         savingDetailHr: false, detailWritableFieldIds: [], detailCanManagePeople: false, detailCanReviewProfiles: false,
-        detailHrSecurity: null, detailHrSecurityFailed: false, detailHrPassphraseInput: '',
+        detailHrSecurity: limitedSecurity, detailHrSecurityFailed: false, detailHrPassphraseInput: '',
         showDetailPassphraseForm: false, detailPassphraseError: ''
-      });
+      };
 
       if (!this.data.canBrowseHrInfo) {
-        if (!governance) return;
         const isFormer = governance.membershipStatus === 'left';
         this.setData({
-          showHrPersonDetail: true,
-          detailHrId: hrId,
-          detailHrGovernance: governance,
-          detailHrSecurity: limitedSecurity,
+          ...detailState,
           detailHrProfile: { name: governance.name || '', studentId: governance.studentId || '' },
           detailHrValues: { _name: governance.name || '', _studentId: governance.studentId || '' },
-          detailHrMembershipStatus: isFormer ? 'left' : 'active',
+          detailHrMembershipStatus: visibleMembershipStatus(governance.membershipStatus),
           detailHrReadOnly: isFormer,
           detailHrJoinedAtText: formatDetailTime(governance.joinedAt, { reviewStatus: governance.joinedAtReviewStatus }),
           detailHrLeftAtText: formatDetailTime(governance.leftAt, { reviewStatus: governance.leftAtReviewStatus }),
-          detailHrTemplate: null,
           detailHrHistoricalFields: [],
           detailHrReviewHistory: [],
           detailHrHasPending: false,
@@ -2006,7 +2159,12 @@ module.exports = Behavior({
         return;
       }
 
-      // Proactively ensure department/identity/workGroup lists are loaded
+      const request = orgSession.beginRequest(this, 'hrPersonDetail');
+      const obsolete = () => this._hrPersonDetailRequestId !== detailRequestId
+        || String(this.data.detailHrId || '') !== hrId || !this.data.showHrPersonDetail
+        || this._pageVisible === false || !this.data.canBrowseHrInfo || !orgSession.isRequestCurrent(this, request);
+      // 切换成员时先移除旧标题、资料和展开状态，再等字典与详情返回。
+      this.setData({ ...detailState, loadingDetailHr: true });
       const loadPromises = [];
       if (!this.data.authorizationEnforced && (!this.data.departmentList || !this.data.departmentList.length)) {
         loadPromises.push(this._ensureDepartmentsLoaded());
@@ -2020,23 +2178,13 @@ module.exports = Behavior({
       if (loadPromises.length) {
         await Promise.all(loadPromises);
       }
-      if (this._hrPersonDetailRequestId !== detailRequestId) return;
-
-      this.setData({
-        showHrPersonDetail: true,
-        detailHrId: hrId,
-        detailHrGovernance: governance,
-        detailHrSecurity: limitedSecurity,
-        loadingDetailHr: true
-      });
+      if (obsolete()) return;
       if (governance && governance.membershipStatus !== 'left' && this.canLoadHrAccountSecurity(governance)) {
         this.loadDetailHrSecurity(governance.personId, detailRequestId);
       }
       try {
         const result = await this.callCloud('getHrPersonDetail', { hrId });
-        if (this._hrPersonDetailRequestId !== detailRequestId
-          || String(this.data.detailHrId || '') !== hrId
-          || !this.data.showHrPersonDetail) return;
+        if (obsolete()) return;
         if (result.status !== 'success') {
           appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ showHrPersonDetail: false, loadingDetailHr: false });
@@ -2044,6 +2192,7 @@ module.exports = Behavior({
         }
         const vals = {};
         const profile = result.profile || {};
+        const membershipStatus = visibleMembershipStatus(result.membershipStatus || profile.membershipStatus);
         if (profile.name) vals._name = profile.name;
         if (profile.studentId) vals._studentId = profile.studentId;
         if (result.values) {
@@ -2085,8 +2234,8 @@ module.exports = Behavior({
           pendingValues,
           this.data.localeCopy.hrProfileNoValue
         ).map((row) => Object.assign({}, row, {
-          effectiveValue: formatProfileComparisonValue(fieldTypes.get(row.id), row.effectiveValue),
-          pendingValue: formatProfileComparisonValue(fieldTypes.get(row.id), row.pendingValue)
+          effectiveValue: utils.formatHrProfileValue(fieldTypes.get(row.id), row.effectiveValue),
+          pendingValue: utils.formatHrProfileValue(fieldTypes.get(row.id), row.pendingValue)
         }));
         // 序列字段按当前值定位索引；没有值时回落到第一项。
         // 日期字段把工作区文本值转成原生 picker 需要的 YYYY-MM-DD。
@@ -2123,8 +2272,8 @@ module.exports = Behavior({
           detailWritableFieldIds: Array.isArray(result.writableFieldIds) ? result.writableFieldIds : [],
           detailCanManagePeople: this.data.authorizationEnforced ? (result.writableFieldIds || []).length > 0 : this.data.canManageHrPeople,
           detailCanReviewProfiles: this.data.authorizationEnforced ? result.canReviewProfiles === true : this.data.canReviewHrProfile,
-          detailHrMembershipStatus: result.membershipStatus || profile.membershipStatus || 'active',
-          detailHrReadOnly: (result.membershipStatus || profile.membershipStatus) === 'left',
+          detailHrMembershipStatus: membershipStatus,
+          detailHrReadOnly: membershipStatus === 'left',
           detailHrJoinedAtText: formatDetailTime(result.joinedAt || profile.joinedAt, {
             reviewStatus: result.joinedAt ? result.joinedAtReviewStatus : profile.joinedAtReviewStatus
           }),
@@ -2158,18 +2307,10 @@ module.exports = Behavior({
           detailHrHasPending: !!result.hasPending,
           loadingDetailHr: false
         });
-        let detailPersonId = profile.personId || '';
-        if (!detailPersonId) {
-          const rows = this.data.hrProfileRows || [];
-          for (let i = 0; i < rows.length; i += 1) {
-            if (rows[i].id === this.data.detailHrId) { detailPersonId = rows[i].personId || ''; break; }
-          }
-        }
-        if (this.data.isSuperAdmin && detailPersonId) this.loadPersonOrgProfiles(detailPersonId);
+        if (this.data.isSuperAdmin) this.loadPersonOrgProfiles();
         await this.loadPersonIdentities(hrId, detailRequestId);
       } catch (err) {
-        if (this._hrPersonDetailRequestId !== detailRequestId
-          || String(this.data.detailHrId || '') !== hrId) return;
+        if (obsolete()) return;
         appToast.showToast({ title: localeCopy.copy_94b36657df, icon: 'none' });
         this.setData({ showHrPersonDetail: false, loadingDetailHr: false });
       }
@@ -2179,13 +2320,15 @@ module.exports = Behavior({
       const expectedHrId = String(hrId || this.data.detailHrId || '');
       const expectedRequestId = Number(detailRequestId || this._hrPersonDetailRequestId || 0);
       if (!expectedHrId || !this.data.showHrPersonDetail) return;
+      const request = orgSession.beginRequest(this, 'hrPersonIdentities');
+      const current = () => Number(this._hrPersonDetailRequestId || 0) === expectedRequestId
+        && String(this.data.detailHrId || '') === expectedHrId && this.data.showHrPersonDetail
+        && this._pageVisible !== false && orgSession.isRequestCurrent(this, request);
       try {
         const result = await this.callCloud('listPersonIdentities', {
           hrId: expectedHrId
         });
-        if (Number(this._hrPersonDetailRequestId || 0) !== expectedRequestId
-          || String(this.data.detailHrId || '') !== expectedHrId
-          || !this.data.showHrPersonDetail) return;
+        if (!current()) return;
         if (result.status !== 'success') {
           appToast.showToast({ title: result.message || localeCopy.copy_c24b3e04d9, icon: 'none' });
           return;
@@ -2205,9 +2348,7 @@ module.exports = Behavior({
           canAddGlobalSuperAdmin: result.canAddGlobalSuperAdmin === true
         });
       } catch (error) {
-        if (Number(this._hrPersonDetailRequestId || 0) !== expectedRequestId
-          || String(this.data.detailHrId || '') !== expectedHrId
-          || !this.data.showHrPersonDetail) return;
+        if (!current()) return;
         appToast.showToast({ title: localeCopy.copy_c24b3e04d9, icon: 'none' });
       }
     },
@@ -2614,7 +2755,10 @@ module.exports = Behavior({
       this._correctionTarget = null;
       this._hrPermanentDeletionPreviewSeq = Number(this._hrPermanentDeletionPreviewSeq || 0) + 1;
       this.setData({
+        ...emptyMemberProfiles(),
         showHrPersonDetail: false,
+        loadingDetailHr: false,
+        detailHrId: '',
         detailHrGovernance: null,
         detailHrSecurity: null,
         detailHrPassphraseInput: '',
@@ -2640,8 +2784,6 @@ module.exports = Behavior({
         detailHrComparisonRows: [],
         detailHrHistoricalFields: [],
         detailHrReviewHistory: [],
-        detailHrMembershipStatus: 'active',
-        detailHrReadOnly: false,
         detailHrJoinedAtText: '',
         detailHrLeftAtText: '',
         hrPermanentDeletionVisible: false,
@@ -3614,6 +3756,8 @@ module.exports = Behavior({
 
     deleteHr(e) {
       const { id } = e.currentTarget.dataset;
+      const active = () => this.data.canManageHrPeople && (this.getHrGovernanceRow(id) || {}).membershipStatus === 'active';
+      if (!active()) return showActionIssue('unavailable');
       appToast.showModal({
         title: localeCopy.leaveOrganizationTitle,
         content: localeCopy.leaveOrganizationMessage,
@@ -3622,6 +3766,7 @@ module.exports = Behavior({
           if (!res.confirm) {
             return;
           }
+          if (!active()) return showActionIssue('unavailable');
           try {
             const result = await this.callCloud('deleteHrInfo', { id });
             if (!result || result.status !== 'success') {

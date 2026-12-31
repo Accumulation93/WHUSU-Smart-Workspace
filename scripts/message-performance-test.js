@@ -4,6 +4,49 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
+async function testMessageCatalogReuse() {
+  const app = { globalData: {} };
+  const context = { contextId: 'one', role: 'user', organizationId: 'a', organizationName: 'A' };
+  const storage = { authSession: { token: 'local', role: 'user', orgId: 'a', orgName: 'A', contextId: 'one', version: 1 } };
+  const calls = [];
+  let contexts = [context];
+  global.getApp = () => app;
+  global.wx = {
+    getStorageSync: key => storage[key],
+    setStorageSync: (key, value) => { storage[key] = value; },
+    setStorage: ({ key, data }) => { storage[key] = data; },
+    request({ url, success }) {
+      const name = url.split('/api/')[1];
+      calls.push(name);
+      const data = name === 'auth/contexts'
+        ? { status: 'success', context, currentContextId: context.contextId, contexts, user: { name: 'A' } }
+        : { status: 'success', items: [] };
+      success({ data: JSON.parse(JSON.stringify(data)), statusCode: 200 });
+    }
+  };
+  const api = require('../miniprogram/utils/api');
+  const auth = require('../miniprogram/utils/authContext');
+  const queries = require('../miniprogram/utils/messageQueries');
+  const load = () => Promise.all(['listTodos', 'listNotifications'].map(name => queries.load(name, { limit: 6 })));
+  const counts = () => calls.filter(name => name.startsWith('list')).length;
+  await auth.refreshCatalog();
+  await load();
+  await auth.refreshCatalog();
+  await api.callFunction({ name: 'auth/security' });
+  await load();
+  assert.equal(counts(), 2, '相同目录及只读账户查询应复用两栏');
+  contexts = [context, { ...context, contextId: 'two' }];
+  await auth.refreshCatalog();
+  await load();
+  assert.equal(counts(), 4, '可用角色发生变化必须重新读取');
+  await api.callFunction({ name: 'markAllNotificationsRead' });
+  await load();
+  assert.equal(counts(), 6, '通知写成功后不能沿用旧缓存');
+  await api.callFunction({ name: 'submitScoreRecord', data: { activityId: 'local' } });
+  await load();
+  assert.equal(counts(), 8, '提交评分后仍作废消息缓存');
+}
+
 async function run() {
   const base = path.resolve(__dirname, '../miniprogram/subpackages/message/pages/messageCenter/messageCenter');
   const source = fs.readFileSync(base + '.js', 'utf8');
@@ -22,9 +65,14 @@ async function run() {
   const pages = [];
   const todo = new Promise(resolve => { completeTodo = resolve; });
   const success = items => ({ status: 'success', items, total: items.length, unreadCount: 1, organizations: [], nextCursor: '' });
+  // 三页各一条，末页已读。每次返回的是整个范围的总数与未读数。
+  const notificationPage = (id, nextCursor) => ({
+    ...success([{ id, isRead: !nextCursor }]), total: 3, unreadCount: 2, nextCursor
+  });
   vm.runInNewContext(source, {
     Page: value => { definition = value; },
     require: id => {
+      if (id.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (id.endsWith('/messageFactsView')) return require('../shared/messageFactsView');
       if (id.endsWith('/notificationNavigationReceipt')) return require('../miniprogram/utils/notificationNavigationReceipt');
       if (id.endsWith('/messageFacts')) return require('../shared/locales/zh-CN/messageFacts');
@@ -43,8 +91,9 @@ async function run() {
         consume: () => ({ changed: false, snapshot: { role: 'user' } }),
         invalidateRequests() { generation += 1; }
       };
+      if (id.endsWith('/messagePageRequests')) return require('../miniprogram/utils/messagePageRequests');
       if (id.endsWith('/messageQueries')) return {
-        load: name => { calls += 1; return name === 'listTodos' ? todo : Promise.resolve(success([{ id: 'notice' }])); }, invalidate() {}
+        load: name => { calls += 1; return name === 'listTodos' ? todo : Promise.resolve(notificationPage('notice', 'n2')); }, invalidate() {}
       };
       if (id.endsWith('/messageScope')) return { setScope() {}, resetScope() {} };
       if (id.endsWith('/api')) return {
@@ -67,11 +116,11 @@ async function run() {
   assert.strictEqual(page.data.todoLoading, true);
   const switchTo = tab => page.switchTab({ currentTarget: { dataset: { tab } } });
   switchTo('notifications');
-  page.data.notificationCursor = 'n2';
+  assert.equal(page.data.notificationCursor, 'n2');
   const next = page.onReachBottom();
   assert.equal(pages.length, 1, '待办尚未返回时通知仍可翻页');
   assert.equal(pages[0].request.data.cursor, 'n2');
-  pages.shift().resolve(success([{ id: 'notice2' }]));
+  pages.shift().resolve(notificationPage('notice2', 'n3'));
   await next;
   assert.equal(page.data.notifications.length, 2);
   completeTodo(success([{ id: 'todo' }])); await loading;
@@ -80,7 +129,7 @@ async function run() {
   await page.loadOverview(true);
   assert.strictEqual(patches.filter(patch => patch.todos || patch.notifications).length, previousCount, '无变化不得重传列表');
   assert.equal(page.data.notifications.length, 2, '刷新未改变首屏时保留后续页');
-  page.data.notificationCursor = 'n3';
+  assert.equal(page.data.notificationCursor, 'n3');
   page.data.todoCursor = 't2';
   const previousTab = page.onReachBottom();
   switchTo('todos');
@@ -116,10 +165,10 @@ async function run() {
   await interrupted;
   const resumed = page.onReachBottom();
   assert.equal(pages[0].request.data.cursor, 'n3');
-  pages.shift().resolve(success([{ id: 'notice3' }]));
+  pages.shift().resolve(notificationPage('notice3', ''));
   await resumed;
   assert.equal(page.data.notifications[2].id, 'notice3');
-  page.data.unreadCount = 2;
+  assert.equal(page.data.unreadCount, 2);
   const opening = page.confirmNotificationOpened(page.data.notifications[0]);
   const repeated = page.confirmNotificationOpened(page.data.notifications[0]);
   for (const reply of pages.splice(0)) reply.resolve({ status: 'success' });
@@ -180,6 +229,7 @@ async function run() {
     assert.strictEqual(lastPatch['filteredOptions[0]._selected'], true);
     assert(JSON.stringify(lastPatch).length < 2000, '单项切换载荷不随候选数增长');
   }
+  await testMessageCatalogReuse();
   console.log('消息独立加载、请求合并、无变化刷新、迟到隔离及人员选择增量更新测试通过');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

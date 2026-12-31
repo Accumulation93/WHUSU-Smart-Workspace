@@ -11,6 +11,7 @@ const { createResultError, getErrorText } = require('../../../../../utils/api');
 const relationCopy = require('../../../../../locales/zh-CN/identityNatureRelations');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!_identityNatureNames _refreshIdentityRows loadIdentityList onIdentityFieldInput onIdentityManagerAction')],
   data: { relationCopy, identityRelationEnabled:false,identityNatureOptions: [], identityNatureSelection: {}, identityNatureFilter: '', identityVisibleList: [], identityActionNotice: '', identityPreview: null, identityDescriptionChoice: '', identityForceStage: false },
   methods: {
     onIdentityManagerAction(event) {

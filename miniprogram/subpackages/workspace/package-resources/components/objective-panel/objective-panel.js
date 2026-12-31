@@ -3,7 +3,7 @@ const{pageKeyboardBehavior}=require('../../../../../utils/pageKeyboard');
 
 const copy=require('../../locales/zh-CN/objectiveScoring');
 const{searchPlaceholder:peopleSearch,groupWithDepartment}=require('../../../../../locales/zh-CN/personnelPicker');
-const{objectiveRoleRows,objectiveRoleFilter}=require('../../utils/workGroupLabels');
+const{objectiveRoleRows,objectiveRoleFilter}=require('../../../../../utils/workGroupLabels');
 const{entrySearch:objectSearch,noMatchingEntries:noMatchingObjects}=copy;
 const{buildRows,parseRows,parseDecimal,parseAnswers,entryRows,entryScopeMatches,refreshedEntry,
 sameEntryTask,reviewEntryRows}=require('../../utils/objectiveScoreTable');
@@ -156,7 +156,7 @@ return table;
 }
 
 Component({
-behaviors:[pageKeyboardBehavior],
+behaviors:[require('../../../../../utils/operationEvents').use('answer cancel chooseFile chooseTemplate closeEntry confirmImport discardPreview download openEntry openPicker openScores reload remove save saveEntry selectScope selectTemplate'),pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 initialActivityId:String,

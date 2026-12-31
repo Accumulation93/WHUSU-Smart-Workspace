@@ -2,11 +2,10 @@
 
 const pool = require('../../config/db');
 
-// 所有复制入口统一先锁账号，再按数据库顺序锁涉及组织，最后才锁分享、批次及草稿。
+// 与授权写入保持一致，先按数据库顺序锁涉及组织，再锁账号，最后锁分享、批次及草稿。
 // 预读只确定不可变的组织归属；权限、版本、状态在获得锁后仍由业务重新核验。
 async function transaction(reference, options, work) {
   return pool.withTransaction(async connection => {
-    if (reference.accountId) await connection.query('SELECT id FROM accounts WHERE id=? FOR UPDATE', [reference.accountId]);
     const ids = new Set([reference.organizationId, ...(options.targetOrganizationIds || [])]);
     let rows = [];
     if (options.batchId) {
@@ -31,6 +30,7 @@ async function transaction(reference, options, work) {
       const [locked] = await connection.query('SELECT id FROM organizations WHERE id=? FOR UPDATE', [organization.id]);
       if (!locked.length) throw Object.assign(new Error('config_copy_missing'), { code: 'config_copy_missing' });
     }
+    if (reference.accountId) await connection.query('SELECT id FROM accounts WHERE id=? FOR UPDATE', [reference.accountId]);
     return work(connection);
   });
 }

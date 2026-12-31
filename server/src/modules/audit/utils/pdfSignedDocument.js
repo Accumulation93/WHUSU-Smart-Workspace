@@ -4,7 +4,7 @@ const { PDFDocument, PDFSignature, PDFName, PDFRef } = require('pdf-lib');
 const { SignPdf } = require('@signpdf/signpdf');
 const { Signer } = require('@signpdf/utils');
 const { pdflibAddPlaceholder } = require('@signpdf/placeholder-pdf-lib');
-const { signCms, verifyCms, MAX_CMS_BYTES } = require('./cmsSignature');
+const { signCmsWithIdentity, verifyCms, validateIdentity, MAX_CMS_BYTES } = require('./cmsSignature');
 const { MAX_FILE_BYTES, sha256, fail } = require('./signingProtocol');
 const { displayedPdfPageSize, visualPointToPdf } = require('./auditPageGeometry');
 
@@ -12,12 +12,18 @@ class EvidencePdfSigner extends Signer {
   constructor(identity, createManifest) { super(); this.identity = identity; this.createManifest = createManifest; }
   async sign(bytes) {
     const manifest = this.createManifest ? await this.createManifest(bytes) : null;
-    return signCms(bytes, this.identity, { manifest });
+    return signCmsWithIdentity(bytes, this.identity, { manifest });
   }
 }
 
-async function signPdfBuffer(buffer, privateKeyPem, certificatePem, options = {}) {
+async function signPdfBuffer(buffer, privateKeyPemOrIdentity, certificatePem, options = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length > MAX_FILE_BYTES) fail('pdf_size_invalid');
+  const identity = privateKeyPemOrIdentity && typeof privateKeyPemOrIdentity === 'object'
+    ? { ...privateKeyPemOrIdentity,
+      certificateChainPem: privateKeyPemOrIdentity.certificateChainPem || options.certificateChainPem || '' }
+    : { privateKeyPem: privateKeyPemOrIdentity, certificatePem,
+      certificateChainPem: options.certificateChainPem || '' };
+  validateIdentity(identity);
   const doc = await PDFDocument.load(buffer, { updateMetadata: false });
   const form = doc.getForm();
   const previousSignatures = form.getFields().filter(field => field instanceof PDFSignature);
@@ -48,8 +54,7 @@ async function signPdfBuffer(buffer, privateKeyPem, certificatePem, options = {}
     signatureLength, subFilter: 'adbe.pkcs7.detached', ...(widgetRect ? { widgetRect, pdfPage } : {}) });
   const prepared = Buffer.from(await doc.save({ useObjectStreams: false, updateFieldAppearances: false }));
   if (prepared.length > MAX_FILE_BYTES) fail('pdf_size_invalid');
-  const signed = await new SignPdf().sign(prepared, new EvidencePdfSigner({ privateKeyPem, certificatePem,
-    certificateChainPem: options.certificateChainPem || '' }, options.createManifest));
+  const signed = await new SignPdf().sign(prepared, new EvidencePdfSigner(identity, options.createManifest));
   // 保存前复验最终字节，任何签名/占位/签后追加错误都不能进入文件提交事务。
   const checked = verifyPdfSignature(signed);
   if (!checked.valid || checked.signatures.length !== 1 || !checked.signatures[0].certificateBound

@@ -63,7 +63,7 @@ require('node:test').test('只读评分显示原因，触屏与物理键盘同�
     require(name) {
       if (name.endsWith('/appToast')) return { showModal: options => messages.push(options) };
       if (name.endsWith('/api')) return { callFunction: options => { requests.push(options); } };
-      if (name.includes('/locales/') || name.endsWith('/scoringScoreOptions') || name.endsWith('/scoreFillSummary')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/scoringScoreOptions') || name.endsWith('/scoreFillSummary')) return require(path.resolve(path.dirname(filename), name));
       return {};
     }
   }, { filename });

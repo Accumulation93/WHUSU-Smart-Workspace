@@ -6,11 +6,12 @@ const extensionCopy = require('../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/publications');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const publicationCopy = require('../../../locales/zh-CN/scoringPublication');
-const retiredCopy = require('../../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../../middleware/retiredEndpoint');
 const { format: localeFormat } = require('../../../locales/runtime');
 const express = require('express');
 const router = express.Router();
 const { respondScoringResponse, publicScoringHeaders } = require('../utils/scoringPrivacy');
+const { groupRowsBy } = require('../utils/groupRows');
 const notificationOutboxModel = require('../../audit/models/notificationOutbox');
 const { safeString, toNumber, roundScore, generateId, buildNameMap } = require('../../../utils/helpers');
 const { nowMysqlUtc } = require('../../../utils/dateTime');
@@ -517,13 +518,6 @@ function applyGradeBands(score, bands, unmatched = localeCopy.copy_201bb379be) {
   return unmatched;
 }
 
-function rejectRetiredEndpoint(res) {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-}
-
 // 部门、身份和职能组按组织缓存，禁止不同组织共享同一进程缓存。
 const _orgLookupsCache = new Map();
 const ORG_LOOKUPS_CACHE_TTL = 60000; // 60 seconds
@@ -871,24 +865,16 @@ router.post('/saveResultPublication', async (req, res) => {
 });
 
 // ─── saveResultViewPermission ───
-router.post('/saveResultViewPermission', (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/saveResultViewPermission', retiredEndpoint);
 
 // ─── deleteResultViewPermission ───
-router.post('/deleteResultViewPermission', (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/deleteResultViewPermission', retiredEndpoint);
 
 // ─── saveMeritListPermission ───
-router.post('/saveMeritListPermission', (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/saveMeritListPermission', retiredEndpoint);
 
 // ─── deleteMeritListPermission ───
-router.post('/deleteMeritListPermission', (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/deleteMeritListPermission', retiredEndpoint);
 
 // ─── saveMeritListDesignations ───
 router.post('/saveMeritListDesignations', async (req, res) => {
@@ -1076,9 +1062,7 @@ router.post('/saveMeritListDesignations', async (req, res) => {
 });
 
 // ─── removeMeritListDesignation ───
-router.post('/removeMeritListDesignation', (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/removeMeritListDesignation', retiredEndpoint);
 
 // ─── getPublicResults (user-facing) ───
 router.post('/getPublicResults', async (req, res) => {
@@ -1370,11 +1354,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
       // 新记录按岗位 ID 回显；旧 HR 记录仅在唯一岗位可解析时进入该集合。
       const designatedIdSet = new Set(result.map(d => d.targetObjectId || d.targetAssignmentId).filter(Boolean));
 
-      const clausesByRule = new Map();
-      matchingMeritClauses.forEach((clause) => {
-        if (!clausesByRule.has(clause.rule_id)) clausesByRule.set(clause.rule_id, []);
-        clausesByRule.get(clause.rule_id).push(clause);
-      });
+      const clausesByRule = groupRowsBy(matchingMeritClauses, 'rule_id');
       for (const rule of matchingRules) {
         const clauses = clausesByRule.get(rule.id) || [];
         for (const c of clauses) {
@@ -1651,9 +1631,7 @@ router.post('/batchSavePubViewRules', async (req, res) => {
 });
 
 // ─── listPubViewRules ───
-router.post('/listPubViewRules', async (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/listPubViewRules', retiredEndpoint);
 
 // ─── deletePubViewRule ───
 router.post('/deletePubViewRule', async (req, res) => {
@@ -1734,9 +1712,7 @@ router.post('/batchSavePubMeritRules', async (req, res) => {
 });
 
 // ─── listPubMeritRules ───
-router.post('/listPubMeritRules', async (req, res) => {
-  return rejectRetiredEndpoint(res);
-});
+router.post('/listPubMeritRules', retiredEndpoint);
 
 // ─── deletePubMeritRule ───
 router.post('/deletePubMeritRule', async (req, res) => {
@@ -1806,11 +1782,7 @@ router.post('/getMeritListSummary', async (req, res) => {
       `SELECT * FROM pub_merit_rule_clauses WHERE rule_id IN (${rulePh}) AND org_id = ? ORDER BY sort_order`,
       [...ruleIds, orgId]
     );
-    const clausesByRule = new Map();
-    allClauses.forEach(c => {
-      if (!clausesByRule.has(c.rule_id)) clausesByRule.set(c.rule_id, []);
-      clausesByRule.get(c.rule_id).push(c);
-    });
+    const clausesByRule = groupRowsBy(allClauses, 'rule_id');
 
     // Batch-load all designations
     const clauseIds = allClauses.map(c => c.id);
@@ -1822,11 +1794,7 @@ router.post('/getMeritListSummary', async (req, res) => {
         [...clauseIds, orgId]
       );
     }
-    const designationsByClause = new Map();
-    allDesignations.forEach(d => {
-      if (!designationsByClause.has(d.clause_id)) designationsByClause.set(d.clause_id, []);
-      designationsByClause.get(d.clause_id).push(d);
-    });
+    const designationsByClause = groupRowsBy(allDesignations, 'clause_id');
 
     const designationPresentations = buildDesignationPresentations(allDesignations, lookups);
     const presentationById = new Map(designationPresentations.map((item) => [item.id, item]));
@@ -1928,11 +1896,7 @@ router.post('/exportMeritListSummary', async (req, res) => {
       `SELECT * FROM pub_merit_rule_clauses WHERE rule_id IN (${rulePh}) AND org_id = ? ORDER BY sort_order`,
       [...ruleIds, orgId]
     );
-    const clausesByRule = new Map();
-    allClauses.forEach(c => {
-      if (!clausesByRule.has(c.rule_id)) clausesByRule.set(c.rule_id, []);
-      clausesByRule.get(c.rule_id).push(c);
-    });
+    const clausesByRule = groupRowsBy(allClauses, 'rule_id');
 
     // Batch-load ALL designations for ALL clauses in a single query
     const clauseIds = allClauses.map(c => c.id);
@@ -1944,11 +1908,7 @@ router.post('/exportMeritListSummary', async (req, res) => {
         [...clauseIds, orgId]
       );
     }
-    const designationsByClause = new Map();
-    allDesignations.forEach(d => {
-      if (!designationsByClause.has(d.clause_id)) designationsByClause.set(d.clause_id, []);
-      designationsByClause.get(d.clause_id).push(d);
-    });
+    const designationsByClause = groupRowsBy(allDesignations, 'clause_id');
 
     const designationPresentations = buildDesignationPresentations(allDesignations, lookups);
     const presentationById = new Map(designationPresentations.map((item) => [item.id, item]));

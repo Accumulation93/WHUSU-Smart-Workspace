@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import signing from '../../src/locales/zh-CN/shared/auditSigning.js';
-import { mockApi } from './fixtures.js';
+import { mockApi, submissionDetail } from './fixtures.js';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const records = Array.from({ length: 101 }, (_, i) => ({
@@ -73,6 +73,127 @@ for (const [tab, api, key] of [
     expect(requests.at(-1)).toBe(0);
   });
 }
+
+for (const scenario of ['back action', 'browser back', 'shorter', 'denied']) {
+  test('return to my filtered applications: ' + scenario, async ({ page }) => {
+    await mockApi(page);
+    const detail = submissionDetail({ userIsSubmitter: true, canApproveCurrentStep: false });
+    const source = [...records.slice(0, 50).map(row => ({ ...row, status: 'in_progress' })), detail.submission];
+    const filter = button(page, copy.audit.statusLabels.in_progress);
+    const requests = [];
+    let returning = false;
+    await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+    await page.route('**/api/listMySubmissions', route => {
+      const { offset, limit, status } = route.request().postDataJSON();
+      if (returning) {
+        requests.push({ offset, limit, status });
+        if (scenario === 'denied') return route.fulfill({ status: 403, json: { status: 'forbidden' } });
+      }
+      const matches = source.filter(row => !status || row.status === status);
+      return reply(route, 'submissions', matches.slice(offset, offset + limit));
+    });
+    await page.goto('/web/audit/my-submissions');
+    await expect(rows(page)).toHaveCount(50);
+    await filter.click();
+    await button(page, signing.more).click();
+    await expect(rows(page)).toHaveCount(51);
+    await rows(page).last().click();
+    await expect(page.locator('.audit-round').first()).toBeVisible();
+    source[0].title = 'Changed';
+    if (scenario === 'shorter') source.pop();
+    returning = true;
+    if (scenario === 'browser back') await page.goBack();
+    else await button(page, copy.audit.actionBackToList).click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
+    if (scenario === 'denied') {
+      await expect(page.locator('.notice-line').first()).toBeVisible();
+      await expect(rows(page)).toHaveCount(0);
+    } else {
+      await expect(rows(page)).toHaveCount(source.length);
+      await expect(rows(page).first()).toContainText('Changed');
+      await expect(rows(page).last()).toBeInViewport({ ratio: 0.95 });
+    }
+    expect(requests).toEqual([{ offset: 0, limit: 100, status: 'in_progress' }]);
+    returning = false;
+    await button(page, copy.audit.actionRefresh).click();
+    await expect(rows(page)).toHaveCount(50);
+  });
+}
+
+for (const changed of [false, true]) {
+  test('filtered submissions keep the 51st application when the first one ' + (changed ? 'finishes' : 'is unchanged'), async ({ page }) => {
+    await mockApi(page);
+    const source = records.slice(0, 51).map(row => ({ ...row, status: 'in_progress' }));
+    const requests = [];
+    await page.route('**/api/listMySubmissions', route => {
+      const { offset, limit, status } = route.request().postDataJSON();
+      if (status) requests.push(offset);
+      const matches = source.filter(row => !status || row.status === status);
+      return reply(route, 'submissions', matches.slice(offset, offset + limit));
+    });
+    await page.goto('/web/audit/my-submissions');
+    await expect(rows(page)).toHaveCount(50);
+    await button(page, copy.audit.statusLabels.in_progress).click();
+    await expect(button(page, signing.more)).toBeVisible();
+    if (changed) source[0].status = 'approved';
+    await button(page, signing.more).click();
+    await expect(button(page, signing.more)).toHaveCount(0);
+    await expect(rows(page).locator('.list-row-title')).toHaveText(source.filter(row => row.status === 'in_progress').map(row => row.title));
+    expect(requests).toEqual(changed ? [0, 50, 0] : [0, 50]);
+  });
+}
+
+test('a changing filtered list replaces the first three pages together and appends the remaining applications', async ({ page }) => {
+  await mockApi(page);
+  const source = Array.from({ length: 154 }, (_, i) => ({ ...records[0], id: String(i), title: 'Row ' + i, status: 'in_progress' }));
+  const requests = [];
+  await page.route('**/api/listMySubmissions', route => {
+    const { offset, limit, status } = route.request().postDataJSON();
+    if (status) requests.push({ offset, limit });
+    const matches = source.filter(row => !status || row.status === status);
+    return reply(route, 'submissions', matches.slice(offset, offset + limit));
+  });
+  await page.goto('/web/audit/my-submissions');
+  await expect(rows(page)).toHaveCount(50);
+  await button(page, copy.audit.statusLabels.in_progress).click();
+  const more = button(page, signing.more);
+  await more.click();
+  await expect(rows(page)).toHaveCount(100);
+  for (const index of [0, 45, 81]) source[index].status = 'approved';
+  await more.click();
+  await expect(rows(page)).toHaveCount(150);
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(rows(page).locator('.list-row-title')).toHaveText(source.filter(row => row.status === 'in_progress').map(row => row.title));
+  expect(requests.map(call => call.offset)).toEqual([0, 50, 100, 0, 99, 150]);
+  expect(requests.every(call => call.limit <= 100)).toBeTruthy();
+});
+
+test('another status change during a rebuild leaves the old rows intact until retry', async ({ page }) => {
+  await mockApi(page);
+  const source = records.map(row => ({ ...row, status: 'in_progress' }));
+  const requests = [];
+  await page.route('**/api/listMySubmissions', route => {
+    const { offset, limit, status } = route.request().postDataJSON();
+    if (status) requests.push(offset);
+    if (offset === 99) source[1].status = 'approved';
+    const matches = source.filter(row => !status || row.status === status);
+    return reply(route, 'submissions', matches.slice(offset, offset + limit));
+  });
+  await page.goto('/web/audit/my-submissions');
+  await expect(rows(page)).toHaveCount(50);
+  await button(page, copy.audit.statusLabels.in_progress).click();
+  await expect(button(page, signing.more)).toBeVisible();
+  source[0].status = 'approved';
+  await button(page, signing.more).click();
+  await expect(button(page, signing.retry)).toBeVisible();
+  await expect(rows(page).locator('.list-row-title')).toHaveText(records.slice(0, 50).map(row => row.title));
+  expect(requests).toEqual([0, 50, 0, 99]);
+  await button(page, signing.retry).click();
+  await expect(rows(page).locator('.list-row-title')).toHaveText(records.slice(2).map(row => row.title));
+  await expect(button(page, signing.retry)).toHaveCount(0);
+  await expect(button(page, signing.more)).toHaveCount(0);
+});
 
 test('changing application status resets the offset and ignores late append responses', async ({ page }) => {
   await mockApi(page);

@@ -40,6 +40,7 @@ function historicalAssignments(steps) {
 }
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('loadData onLoad onReachBottom retryList viewDetail')],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });

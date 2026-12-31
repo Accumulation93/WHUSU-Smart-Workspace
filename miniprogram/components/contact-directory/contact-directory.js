@@ -79,7 +79,7 @@ function stalePicker(data, event) {
 }
 
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../utils/operationEvents').use('!activate blocked canUpdateRule clearPrivate closeGroups closePeople confirmGroups confirmPeople current directoryFilterState nameInput refreshEditor revealSelectedWorkGroup scrollTo search setDirectoryTags setSelection toggleRelated write'), pageKeyboardBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: { admin: { type: Boolean, value: false }, initialKey: { type: String, value: '' }, copyId: { type: String, value: '' } },
   data: { copy, allFilterOptions, relations, groups: [], hasContacts: false, rules: [], selected: [], selectedText: '', query: '', tagGroups: [], selectedTags: [], tagsSelected: false, loading: false, busy: false, notice: '', loadFailed: false,

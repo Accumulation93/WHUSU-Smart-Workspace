@@ -1,6 +1,7 @@
 const copy = require('../../locales/zh-CN/scoringExtension');
 
 Component({
+  behaviors: [require('../../utils/operationEvents').use('!')],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     activities: { type: Array, value: [] },

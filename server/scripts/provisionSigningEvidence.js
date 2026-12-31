@@ -62,6 +62,25 @@ function provision(primary, backup) {
         writeNew(target, fs.readFileSync(row[key]));
         row[key] = target;
       }
+      for (const signerKey of ['externalSigner', 'documentExternalSigner']) {
+        const signer = row[signerKey];
+        if (!signer) continue;
+        for (const key of ['caPath', 'clientCertificatePath', 'clientPrivateKeyPath']) {
+          if (!signer[key]) continue;
+          const target = path.join(path.dirname(backup), version + '-' + signerKey + '-' + key + '.pem');
+          writeNew(target, fs.readFileSync(signer[key]));
+          signer[key] = target;
+        }
+      }
+      const authority = row.timestampAuthority;
+      if (authority) {
+        for (const key of ['rootPath', 'chainPath', 'tlsCaPath']) {
+          if (!authority[key]) continue;
+          const target = path.join(path.dirname(backup), version + '-timestamp-' + key + '.pem');
+          writeNew(target, fs.readFileSync(authority[key]));
+          authority[key] = target;
+        }
+      }
     }
     writeNew(backup, JSON.stringify(config));
   }

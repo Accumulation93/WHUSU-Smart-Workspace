@@ -25,8 +25,25 @@ async function sessionFor(req, connection, organizationId, lock = true) {
   return require('../../../core/services/authorizationSession').createAuthorizationSession(connection, reference, { lock });
 }
 
-async function checkTarget(req, connection, organizationId, target, action) {
-  const session = await sessionFor(req, connection, organizationId, action !== 'read');
+async function checkTarget(req, connection, organizationId, target, action, lockedActor) {
+  let session;
+  if (lockedActor) {
+    const reference = referenceFromRequest(req);
+    if (!reference || !lockedActor.active || organizationId !== reference.organizationId
+      || ['organizationId', 'accountId', 'personId', 'sessionId', 'contextId'].some(key => lockedActor[key] !== reference[key])) {
+      throw authorizationError('authorization_forbidden');
+    }
+    // 前面的行锁阻止撤销、切换或变更角色，但等待规则锁的时间可能跨过会话过期点。
+    const [live] = await connection.query(
+      `SELECT id FROM auth_sessions WHERE id=? AND account_id=? AND organization_id=? AND context_id=?
+       AND status='active' AND revoked_at IS NULL AND expires_at>UTC_TIMESTAMP(3) FOR UPDATE`,
+      [reference.sessionId, reference.accountId, organizationId, reference.contextId]);
+    if (!live.length) throw authorizationError('authorization_forbidden');
+    session = await require('../../../core/services/authorizationSession')
+      .createActorAuthorizationSession(connection, lockedActor, { lock: true });
+  } else {
+    session = await sessionFor(req, connection, organizationId, action !== 'read');
+  }
   const allows = (row, verb) => !session || session.check({ capability: 'scoring.participation.' + verb,
     resource: targetResource(row, organizationId), businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed;
   if (!allows(target, action)) throw authorizationError('authorization_forbidden');

@@ -5,10 +5,10 @@
 
   <view wx:if="{{showMessageTabs}}" class="tabs-card workspace-primary-tabs message-workspace-tabs">
     <view class="feature-tab {{activeTab === 'todos' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="todos" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">
-      {{copy.todos}} <text class="message-tab-count" wx:if="{{todoTotal}}">{{todoTotal}}</text>
+      {{copy.todos}} <text class="message-tab-count" wx:if="{{activeTab !== 'todos' && todoBoard && !todoLoading && !todoError && !todoPartial}}">{{todoTotal}}</text>
     </view>
     <view class="feature-tab {{activeTab === 'notifications' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="notifications" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">
-      {{copy.notifications}} <text class="message-tab-count" wx:if="{{unreadCount}}">{{unreadCount > 99 ? '99+' : unreadCount}}</text>
+      {{copy.notifications}} <text class="message-tab-count" wx:if="{{activeTab !== 'notifications' && notificationBoard && unreadCount && !notificationLoading && !notificationError && !notificationPartial}}">{{unreadCount > 99 ? '99+' : unreadCount}}</text>
     </view>
   </view>
 
@@ -29,7 +29,14 @@
   <app-loading wx:if="{{!messagePanelReady}}" text="{{copy.loading}}" />
   <view class="card message-card" wx:else>
     <view class="message-card-head">
-      <view class="section-title">{{activeTab === 'todos' ? copy.currentTodos : copy.allNotifications}}</view>
+      <view wx:if="{{activeTab === 'todos'}}" class="message-card-title">
+        <view class="section-title">{{copy.currentTodos}}</view>
+        <metric-board wx:if="{{todoBoard && !todoError && !todoPartial && !todoLoading}}" model="{{todoBoard}}" />
+      </view>
+      <view wx:else class="message-card-title">
+        <view wx:if="{{!showMessageTabs || !notificationBoard || notificationError || notificationPartial || notificationLoading}}" class="section-title">{{copy.allNotifications}}</view>
+        <metric-board wx:if="{{notificationBoard && !notificationError && !notificationPartial && !notificationLoading}}" model="{{notificationBoard}}" />
+      </view>
       <view class="message-actions" wx:if="{{activeTab === 'notifications' && notificationTotal && !notificationLoading && !notificationError && !notificationPartial}}">
         <view class="message-action ui-motion-chip ui-action-quiet" wx:if="{{unreadCount > 0}}" aria-disabled="{{notificationRefreshing || loadingMore}}" bindtap="markAllRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
         <view class="message-action message-action-danger ui-motion-chip ui-action-danger" aria-disabled="{{notificationRefreshing || loadingMore}}" bindtap="deleteAllNotifications" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.clearAll}}</view>

@@ -1,298 +1,298 @@
 'use strict';
 
 
-function createHrProfileDate(getSystemTimezoneConfig){
-const DEFAULT_SYSTEM_TIMEZONE_OFFSET=8;
-const MIN_TIMEZONE_OFFSET= -12;
-const MAX_TIMEZONE_OFFSET=14;
+function createHrProfileDate(F){
+const G=8;
+const H= -12;
+const I=14;
 
-const CJK_DIGITS={
+const o={
 '\u3007':0,'\u96f6':0,'\u4e00':1,'\u4e8c':2,'\u4e24':2,
 '\u4e09':3,'\u56db':4,'\u4e94':5,'\u516d':6,'\u4e03':7,'\u516b':8,'\u4e5d':9
 };
-const MONTH_NAMES={
+const w={
 jan:1,feb:2,mar:3,apr:4,may:5,jun:6,
 jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12
 };
-const WEEKDAY_NAME= /^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*,?$/i;
+const J= /^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*,?$/i;
 
-function padDatePart(value,width){
-return String(value).padStart(width||2,'0');
+function padDatePart(value,K){
+return String(value).padStart(K||2,'0');
 }
 
 function systemTimezoneOffset(value){
 const raw=Number(value);
-const offset=Number.isFinite(raw)?raw:getSystemTimezoneConfig().offset;
-const safe=Number.isFinite(offset)?offset:DEFAULT_SYSTEM_TIMEZONE_OFFSET;
-return Math.max(MIN_TIMEZONE_OFFSET,Math.min(MAX_TIMEZONE_OFFSET,safe));
+const j=Number.isFinite(raw)?raw:F().offset;
+const L=Number.isFinite(j)?j:G;
+return Math.max(H,Math.min(I,L));
 }
 
 function normalizeCharacters(value){
-let text=String(value==null?'':value);
-text=text.replace(/[\uFF10-\uFF19]/g,(char)=>String.fromCharCode(char.charCodeAt(0)-0xfee0));
-text=text.replace(/\u3000/g,' ');
-text=text.replace(/\uFF08/g,'(').replace(/\uFF09/g,')');
-text=text.replace(/[\uFF0D\u2212]/g,'-').replace(/\uFF0F/g,'/').replace(/\uFF0E/g,'.');
-text=text.replace(/\uFF1A/g,':').replace(/\uFF0C/g,',');
-return text.replace(/\s+/g,' ').trim();
+let c=String(value==null?'':value);
+c=c.replace(/[\uFF10-\uFF19]/g,(M)=>String.fromCharCode(M.charCodeAt(0)-0xfee0));
+c=c.replace(/\u3000/g,' ');
+c=c.replace(/\uFF08/g,'(').replace(/\uFF09/g,')');
+c=c.replace(/[\uFF0D\u2212]/g,'-').replace(/\uFF0F/g,'/').replace(/\uFF0E/g,'.');
+c=c.replace(/\uFF1A/g,':').replace(/\uFF0C/g,',');
+return c.replace(/\s+/g,' ').trim();
 }
 
-function chineseNumber(text){
-const source=String(text||'');
-if(!source)return null;
-if(/^[〇零一二三四五六七八九]+$/.test(source)){
-let digits='';
-for(let index=0;index<source.length;index+=1)digits+=String(CJK_DIGITS[source.charAt(index)]);
-return Number(digits);
+function chineseNumber(c){
+const e=String(c||'');
+if(!e)return null;
+if(/^[〇零一二三四五六七八九]+$/.test(e)){
+let x='';
+for(let index=0;index<e.length;index+=1)x+=String(o[e.charAt(index)]);
+return Number(x);
 }
-const match=source.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
-if(match){
-const tens=match[1]?CJK_DIGITS[match[1]]:1;
-const ones=match[2]?CJK_DIGITS[match[2]]:0;
-return tens*10+ones;
+const a=e.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+if(a){
+const N=a[1]?o[a[1]]:1;
+const O=a[2]?o[a[2]]:0;
+return N*10+O;
 }
-const single=CJK_DIGITS[source];
-return typeof single==='number'?single:null;
+const y=o[e];
+return typeof y==='number'?y:null;
 }
 
 function isValidCalendarDate(year,month,day){
 if(!Number.isInteger(year)|| !Number.isInteger(month)|| !Number.isInteger(day))return false;
 if(year<1000||year>9999||month<1||month>12||day<1||day>31)return false;
-const probe=new Date(Date.UTC(year,month-1,day));
-return probe.getUTCFullYear()===year&&probe.getUTCMonth()+1===month&&probe.getUTCDate()===day;
+const r=new Date(Date.UTC(year,month-1,day));
+return r.getUTCFullYear()===year&&r.getUTCMonth()+1===month&&r.getUTCDate()===day;
 }
 
-function splitDateAndTime(text){
-const source=normalizeCharacters(text);
-const match=source.match(/(?:^|[\sT])(\d{1,2}:\d{1,2}(?::\d{1,2})?(?:\.\d{1,3})?)\s*(.*)$/);
-if(!match)return{datePart:source.trim(),timePart:'',tail:''};
+function splitDateAndTime(c){
+const e=normalizeCharacters(c);
+const a=e.match(/(?:^|[\sT])(\d{1,2}:\d{1,2}(?::\d{1,2})?(?:\.\d{1,3})?)\s*(.*)$/);
+if(!a)return{datePart:e.trim(),timePart:'',tail:''};
 return{
-datePart:source.slice(0,match.index).trim(),
-timePart:match[1],
-tail:String(match[2]||'').trim()
+datePart:e.slice(0,a.index).trim(),
+timePart:a[1],
+tail:String(a[2]||'').trim()
 };
 }
 
-function parseTimeParts(text){
-const source=String(text||'').trim();
-if(!source)return{hour:0,minute:0,second:0,hasTime:false};
-const match=source.match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
-if(!match)return null;
-const hour=Number(match[1]);
-const minute=Number(match[2]);
-const second=Number(match[3]||0);
+function parseTimeParts(c){
+const e=String(c||'').trim();
+if(!e)return{hour:0,minute:0,second:0,hasTime:false};
+const a=e.match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
+if(!a)return null;
+const hour=Number(a[1]);
+const minute=Number(a[2]);
+const second=Number(a[3]||0);
 if(hour>23||minute>59||second>59)return null;
 return{hour,minute,second,hasTime:true};
 }
 
-function parseTimezoneOffsetMinutes(text){
-const source=normalizeCharacters(text);
-if(!source)return null;
-if(/(?:^|[^A-Za-z])Z(?:$|[^A-Za-z])/.test(source)|| /\b(?:UTC|GMT)\b(?!\s*[+-])/i.test(source))return 0;
-const match=source.match(/(?:GMT|UTC)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?/i);
-if(!match)return null;
-const sign=match[1]==='-'? -1:1;
-const hours=Number(match[2]);
-const minutes=Number(match[3]||0);
-if(!Number.isFinite(hours)||hours>14||minutes>59)return null;
-return sign*(hours*60+minutes);
+function parseTimezoneOffsetMinutes(c){
+const e=normalizeCharacters(c);
+if(!e)return null;
+if(/(?:^|[^A-Za-z])Z(?:$|[^A-Za-z])/.test(e)|| /\b(?:UTC|GMT)\b(?!\s*[+-])/i.test(e))return 0;
+const a=e.match(/(?:GMT|UTC)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?/i);
+if(!a)return null;
+const P=a[1]==='-'? -1:1;
+const s=Number(a[2]);
+const z=Number(a[3]||0);
+if(!Number.isFinite(s)||s>14||z>59)return null;
+return P*(s*60+z);
 }
 
 function stripWeekday(value){
-let text=normalizeCharacters(value);
-let changed=true;
-while(changed){
-changed=false;
-const first=text.split(' ')[0];
-if(first&&WEEKDAY_NAME.test(first)){
-text=text.slice(first.length).replace(/^[\s,]+/,'');
-changed=true;
+let c=normalizeCharacters(value);
+let t=true;
+while(t){
+t=false;
+const u=c.split(' ')[0];
+if(u&&J.test(u)){
+c=c.slice(u.length).replace(/^[\s,]+/,'');
+t=true;
 }
 }
-return text;
+return c;
 }
 
-function extractNumericDateParts(head){
-const compactFull=head.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
-if(compactFull){
+function extractNumericDateParts(f){
+const i=f.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+if(i){
 return{
-year:Number(compactFull[1]),month:Number(compactFull[2]),day:Number(compactFull[3]),
-compactTime:{hour:Number(compactFull[4]),minute:Number(compactFull[5]),second:Number(compactFull[6])}
+year:Number(i[1]),month:Number(i[2]),day:Number(i[3]),
+compactTime:{hour:Number(i[4]),minute:Number(i[5]),second:Number(i[6])}
 };
 }
-const compactMinute=head.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
-if(compactMinute){
+const k=f.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+if(k){
 return{
-year:Number(compactMinute[1]),month:Number(compactMinute[2]),day:Number(compactMinute[3]),
-compactTime:{hour:Number(compactMinute[4]),minute:Number(compactMinute[5]),second:0}
+year:Number(k[1]),month:Number(k[2]),day:Number(k[3]),
+compactTime:{hour:Number(k[4]),minute:Number(k[5]),second:0}
 };
 }
-let match=head.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
-if(!match)match=head.match(/^(\d{4})\s+(\d{1,2})\s+(\d{1,2})$/);
-if(match)return{year:Number(match[1]),month:Number(match[2]),day:Number(match[3])};
-match=head.match(/^(\d{4})(\d{2})(\d{2})$/);
-if(match)return{year:Number(match[1]),month:Number(match[2]),day:Number(match[3])};
+let a=f.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
+if(!a)a=f.match(/^(\d{4})\s+(\d{1,2})\s+(\d{1,2})$/);
+if(a)return{year:Number(a[1]),month:Number(a[2]),day:Number(a[3])};
+a=f.match(/^(\d{4})(\d{2})(\d{2})$/);
+if(a)return{year:Number(a[1]),month:Number(a[2]),day:Number(a[3])};
 return null;
 }
 
-function extractChineseDateParts(head){
-const match=head.match(/^([〇零一二三四五六七八九]{2,4})年([一二三四五六七八九十]{1,3})月([一二三四五六七八九十]{1,3})日?$/);
-if(!match)return null;
-const year=chineseNumber(match[1]);
-const month=chineseNumber(match[2]);
-const day=chineseNumber(match[3]);
+function extractChineseDateParts(f){
+const a=f.match(/^([〇零一二三四五六七八九]{2,4})年([一二三四五六七八九十]{1,3})月([一二三四五六七八九十]{1,3})日?$/);
+if(!a)return null;
+const year=chineseNumber(a[1]);
+const month=chineseNumber(a[2]);
+const day=chineseNumber(a[3]);
 if(year==null||month==null||day==null)return null;
 return{year,month,day};
 }
 
-function extractEnglishDateParts(head){
-let match=head.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/);
-if(match){
-const month=MONTH_NAMES[String(match[1]).toLowerCase()];
-if(month)return{year:Number(match[3]),month,day:Number(match[2])};
+function extractEnglishDateParts(f){
+let a=f.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/);
+if(a){
+const month=w[String(a[1]).toLowerCase()];
+if(month)return{year:Number(a[3]),month,day:Number(a[2])};
 }
-match=head.match(/^(\d{1,2})(?:st|nd|rd|th)?,?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/);
-if(match){
-const month=MONTH_NAMES[String(match[2]).toLowerCase()];
-if(month)return{year:Number(match[3]),month,day:Number(match[1])};
+a=f.match(/^(\d{1,2})(?:st|nd|rd|th)?,?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/);
+if(a){
+const month=w[String(a[2]).toLowerCase()];
+if(month)return{year:Number(a[3]),month,day:Number(a[1])};
 }
 return null;
 }
 
 
 function parseDateValue(value){
-const cleaned=stripWeekday(value);
-if(!cleaned)return null;
-const split=splitDateAndTime(cleaned);
-const head=split.datePart;
-const parts=extractNumericDateParts(head)||extractChineseDateParts(head)||extractEnglishDateParts(head);
-if(!parts|| !isValidCalendarDate(parts.year,parts.month,parts.day))return null;
-const time=split.timePart?parseTimeParts(split.timePart):(parts.compactTime?Object.assign({hasTime:true},parts.compactTime):parseTimeParts(''));
-if(time===null)return null;
+const A=stripWeekday(value);
+if(!A)return null;
+const p=splitDateAndTime(A);
+const f=p.datePart;
+const b=extractNumericDateParts(f)||extractChineseDateParts(f)||extractEnglishDateParts(f);
+if(!b|| !isValidCalendarDate(b.year,b.month,b.day))return null;
+const n=p.timePart?parseTimeParts(p.timePart):(b.compactTime?Object.assign({hasTime:true},b.compactTime):parseTimeParts(''));
+if(n===null)return null;
 
-const offsetMinutes=parseTimezoneOffsetMinutes(split.tail);
+const offsetMinutes=parseTimezoneOffsetMinutes(p.tail);
 return{
-year:parts.year,
-month:parts.month,
-day:parts.day,
-hour:time.hour,
-minute:time.minute,
-second:time.second,
-hasTime:time.hasTime,
+year:b.year,
+month:b.month,
+day:b.day,
+hour:n.hour,
+minute:n.minute,
+second:n.second,
+hasTime:n.hasTime,
 offsetMinutes
 };
 }
 
 
 function normalizeDateLiteral(value){
-const parsed=parseDateValue(value);
-if(!parsed)return'';
-return padDatePart(parsed.year,4)+'-'+padDatePart(parsed.month)+'-'+padDatePart(parsed.day);
+const d=parseDateValue(value);
+if(!d)return'';
+return padDatePart(d.year,4)+'-'+padDatePart(d.month)+'-'+padDatePart(d.day);
 }
 
 function isValidUtcIso(value){
-const text=String(value==null?'':value).trim();
-const match=text.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?Z$/);
-if(!match)return false;
-return isValidCalendarDate(Number(match[1]),Number(match[2]),Number(match[3]))
-&&Number(match[4])<=23&&Number(match[5])<=59&&Number(match[6]||0)<=59;
+const c=String(value==null?'':value).trim();
+const a=c.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?Z$/);
+if(!a)return false;
+return isValidCalendarDate(Number(a[1]),Number(a[2]),Number(a[3]))
+&&Number(a[4])<=23&&Number(a[5])<=59&&Number(a[6]||0)<=59;
 }
 
 
 function normalizeDateTimeInstant(value){
-const parsed=parseDateValue(value);
-if(!parsed)return'';
-const offset=parsed.offsetMinutes==null?0:parsed.offsetMinutes;
-const epoch=Date.UTC(parsed.year,parsed.month-1,parsed.day,parsed.hour,parsed.minute,parsed.second)-offset*60000;
-return new Date(epoch).toISOString().replace(/\.\d{3}Z$/,'Z');
+const d=parseDateValue(value);
+if(!d)return'';
+const j=d.offsetMinutes==null?0:d.offsetMinutes;
+const v=Date.UTC(d.year,d.month-1,d.day,d.hour,d.minute,d.second)-j*60000;
+return new Date(v).toISOString().replace(/\.\d{3}Z$/,'Z');
 }
 
-function getSystemDateTimeParts(utcIso,timezoneOffset){
-if(!isValidUtcIso(utcIso))return null;
-const offset=systemTimezoneOffset(timezoneOffset);
-const shifted=new Date(Date.parse(utcIso)+offset*3600000);
+function getSystemDateTimeParts(h,g){
+if(!isValidUtcIso(h))return null;
+const j=systemTimezoneOffset(g);
+const l=new Date(Date.parse(h)+j*3600000);
 return{
-year:shifted.getUTCFullYear(),
-month:shifted.getUTCMonth()+1,
-day:shifted.getUTCDate(),
-hour:shifted.getUTCHours(),
-minute:shifted.getUTCMinutes(),
-second:shifted.getUTCSeconds()
+year:l.getUTCFullYear(),
+month:l.getUTCMonth()+1,
+day:l.getUTCDate(),
+hour:l.getUTCHours(),
+minute:l.getUTCMinutes(),
+second:l.getUTCSeconds()
 };
 }
 
-function formatDateTimeText(utcIso,timezoneOffset){
-const parts=getSystemDateTimeParts(utcIso,timezoneOffset);
-if(!parts)return'';
-return padDatePart(parts.year,4)+'-'+padDatePart(parts.month)+'-'+padDatePart(parts.day)
-+' '+padDatePart(parts.hour)+':'+padDatePart(parts.minute);
+function formatDateTimeText(h,g){
+const b=getSystemDateTimeParts(h,g);
+if(!b)return'';
+return padDatePart(b.year,4)+'-'+padDatePart(b.month)+'-'+padDatePart(b.day)
++' '+padDatePart(b.hour)+':'+padDatePart(b.minute);
 }
 
-function formatDateTimePickerDate(utcIso,timezoneOffset){
-const parts=getSystemDateTimeParts(utcIso,timezoneOffset);
-if(!parts)return'';
-return padDatePart(parts.year,4)+'-'+padDatePart(parts.month)+'-'+padDatePart(parts.day);
+function formatDateTimePickerDate(h,g){
+const b=getSystemDateTimeParts(h,g);
+if(!b)return'';
+return padDatePart(b.year,4)+'-'+padDatePart(b.month)+'-'+padDatePart(b.day);
 }
 
-function formatDateTimePickerTime(utcIso,timezoneOffset){
-const parts=getSystemDateTimeParts(utcIso,timezoneOffset);
-if(!parts)return'';
-return padDatePart(parts.hour)+':'+padDatePart(parts.minute);
+function formatDateTimePickerTime(h,g){
+const b=getSystemDateTimeParts(h,g);
+if(!b)return'';
+return padDatePart(b.hour)+':'+padDatePart(b.minute);
 }
 
 
-function pickerToUtcIso(dateText,timeText,timezoneOffset){
-const dateMatch=String(dateText==null?'':dateText).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-if(!dateMatch)return'';
-const timeMatch=String(timeText==null?'':timeText).trim().match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
-const year=Number(dateMatch[1]);
-const month=Number(dateMatch[2]);
-const day=Number(dateMatch[3]);
-const hour=timeMatch?Number(timeMatch[1]):0;
-const minute=timeMatch?Number(timeMatch[2]):0;
-const second=timeMatch?Number(timeMatch[3]||0):0;
+function pickerToUtcIso(B,C,g){
+const q=String(B==null?'':B).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+if(!q)return'';
+const m=String(C==null?'':C).trim().match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
+const year=Number(q[1]);
+const month=Number(q[2]);
+const day=Number(q[3]);
+const hour=m?Number(m[1]):0;
+const minute=m?Number(m[2]):0;
+const second=m?Number(m[3]||0):0;
 if(!isValidCalendarDate(year,month,day)||hour>23||minute>59||second>59)return'';
-const epoch=Date.UTC(year,month-1,day,hour,minute,second)-systemTimezoneOffset(timezoneOffset)*3600000;
-return new Date(epoch).toISOString().replace(/\.\d{3}Z$/,'Z');
+const v=Date.UTC(year,month-1,day,hour,minute,second)-systemTimezoneOffset(g)*3600000;
+return new Date(v).toISOString().replace(/\.\d{3}Z$/,'Z');
 }
 
 
 
-function detectColumnDateType(values){
-const rows=(values||[]).filter((value)=>String(value==null?'':value).trim()!=='');
-if(!rows.length)return'';
-let sawDateTime=false;
-for(const value of rows){
-const parsed=parseDateValue(value);
-if(!parsed)return'';
-if(parsed.hasTime||parsed.offsetMinutes!=null)sawDateTime=true;
+function detectColumnDateType(Q){
+const D=(Q||[]).filter((value)=>String(value==null?'':value).trim()!=='');
+if(!D.length)return'';
+let E=false;
+for(const value of D){
+const d=parseDateValue(value);
+if(!d)return'';
+if(d.hasTime||d.offsetMinutes!=null)E=true;
 }
-return sawDateTime?'datetime':'date';
+return E?'datetime':'date';
 }
 
 
 function extractDateParts(value){
-const parsed=parseDateValue(value);
-if(!parsed)return null;
+const d=parseDateValue(value);
+if(!d)return null;
 return{
-year:padDatePart(parsed.year,4),
-month:padDatePart(parsed.month),
-day:padDatePart(parsed.day)
+year:padDatePart(d.year,4),
+month:padDatePart(d.month),
+day:padDatePart(d.day)
 };
 }
 
 
 function formatDateTextOnly(value){
-const parts=extractDateParts(value);
-if(!parts)return value;
-return parts.year+'.'+parts.month+'.'+parts.day;
+const b=extractDateParts(value);
+if(!b)return value;
+return b.year+'.'+b.month+'.'+b.day;
 }
 
 
 function toDatePickerValue(value){
-const parts=extractDateParts(value);
-if(!parts)return'';
-return parts.year+'-'+parts.month+'-'+parts.day;
+const b=extractDateParts(value);
+if(!b)return'';
+return b.year+'-'+b.month+'-'+b.day;
 }
 
 return{

@@ -1,6 +1,11 @@
 const localeCopy = require('../locales/zh-CN/generated/utils/schemaContract');
 const { usableLoginCredentialSql } = require('../core/models/accountLoginState');
 const REQUIRED_COLUMNS = [
+  ['operation_ledger', 'detail'],
+  ['operation_ledger', 'integrity_hmac'],
+  ['scoring_audit_history', 'before_answers'],
+  ['scoring_audit_history', 'after_answers'],
+  ['scoring_audit_history', 'integrity_hmac'],
   ['calendar_rules','actions_json'],
   ['calendar_events','targets_json'],
   ['calendar_exceptions','occurrence_date'],
@@ -126,6 +131,8 @@ const FORBIDDEN_TABLES = [
 ];
 
 const REQUIRED_TABLES = [
+  'operation_ledger',
+  'scoring_audit_history',
   'auth_challenges',
   'audit_number_sequences',
   'request_deduplication',
@@ -171,6 +178,10 @@ const REQUIRED_TABLES = [
 ];
 
 const REQUIRED_INDEXES = [
+  ['operation_ledger', 'uk_ledger_trace_kind'],
+  ['operation_ledger', 'idx_ledger_retention'],
+  ['scoring_audit_history', 'idx_scoring_audit_retention'],
+  ['scoring_audit_history', 'idx_scoring_audit_org'],
   ['score_records', 'uk_sr_business'],
   ['score_question_templates', 'idx_sqt_org'],
   ['score_answers', 'uk_sa_record_question'],

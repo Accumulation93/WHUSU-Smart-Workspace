@@ -1,6 +1,9 @@
 const pool = require('../../../config/db');
-const { toAssignmentSnapshot } = require('../services/venueAssignmentContext');
+const { toAssignmentSnapshot, resolveBookingApplicantAssignments, bookingApplicantDisplay } = require('../services/venueAssignmentContext');
+const { safeString } = require('../../../utils/helpers');
 const identity = require('../../../core/models/unifiedIdentity');
+const { toIsoUtc } = require('../../../utils/dateTime');
+const changes = require('../../../core/models/operationRows').trackLockedRows('venue_booking');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/venue/routes/venueUser');
 
 async function recordBookingAction(connection, id, actor, eventType, detail) {
@@ -18,6 +21,13 @@ async function recordBookingAction(connection, id, actor, eventType, detail) {
       adminLevel:actor.type === 'admin' ? actor.adminLevel || '' : '',assignmentSnapshot}},detail)});
 }
 
+// 日程和借用列表显示创建时资料、流程定义和已发生的审批。运行中的流程状态由管理列表另取。
+const LIST_COLUMNS = `vb.id, vb.venue_id, vb.user_hr_id, vb.creator_person_id, vb.creator_assignment_id,
+  vb.creator_admin_grant_id, vb.creator_context_snapshot, vb.creator_type, vb.creator_admin_id,
+  vb.creator_org_id, vb.approval_org_id, vb.title, vb.description, vb.time_start, vb.time_end, vb.status,
+  vb.approval_flow_id, vb.approval_flow_snapshot_json, vb.approval_current_step, vb.approval_total_steps,
+  vb.approval_reject_step, vb.approval_snapshots_json, vb.approver_hr_id, vb.approval_comment, vb.created_at`;
+
 // 借用记录已解绑组织 — 全局可见，跨组织冲突检测
 /**
  * Get bookings for a venue, optionally filtered by datetime range.
@@ -28,7 +38,7 @@ async function recordBookingAction(connection, id, actor, eventType, detail) {
  * @param {string} [filters.timeTo]   - "YYYY-MM-DD HH:MM:SS" — return bookings starting before this
  */
 async function getByVenueId(venueId, filters) {
-  let sql = 'SELECT * FROM venue_bookings WHERE venue_id = ?';
+  let sql = `SELECT ${LIST_COLUMNS} FROM venue_bookings vb WHERE venue_id = ?`;
   const params = [venueId];
   if (filters) {
     if (filters.status) { sql += ' AND status = ?'; params.push(filters.status); }
@@ -44,17 +54,100 @@ async function getByVenueId(venueId, filters) {
   return rows;
 }
 
+// 只接收路由已筛选为可见详情的借用。岗位资料始终来自历史快照，旧记录只补姓名。
+async function getBookingCreators(detailBookings) {
+  const assignments = await resolveBookingApplicantAssignments(detailBookings);
+  const creators = new Map();
+  const adminBookingIds = [];
+  const hrIds = new Set();
+  for (const booking of detailBookings) {
+    const applicant = bookingApplicantDisplay(booking, assignments.get(safeString(booking.id)));
+    creators.set(booking.id, { applicant });
+    if (booking.creator_type === 'admin') {
+      if (booking.creator_admin_id) adminBookingIds.push(booking.id);
+    } else if (!applicant.name && booking.user_hr_id) hrIds.add(booking.user_hr_id);
+  }
+
+  const admins = new Map();
+  const members = new Map();
+  if (adminBookingIds.length) {
+    // 按可见借用逐条关联，不能把某一条旧单查到的管理员姓名复用到其他组织。
+    const [rows] = await pool.query(
+      `SELECT b.id AS booking_id, a.name
+         FROM admin_info a
+         JOIN venue_bookings b ON b.creator_admin_id = a.id
+        WHERE b.id IN (?) AND b.creator_type = 'admin'
+          AND (a.org_id = b.creator_org_id
+               OR (a.org_id = '' AND a.admin_level = 'super_admin')
+               OR b.creator_org_id = '')`,
+      [adminBookingIds]
+    );
+    for (const row of rows) admins.set(row.booking_id, safeString(row.name));
+  }
+  if (hrIds.size) {
+    try {
+      const [rows] = await pool.query('SELECT id, org_id, name FROM hr_info WHERE id IN (?)', [[...hrIds]]);
+      for (const row of rows) members.set(row.id, row);
+    } catch (_) {
+      // 与原列表一致，旧单补名失败时仍显示快照和借用时段。
+    }
+  }
+  for (const booking of detailBookings) {
+    const creator = creators.get(booking.id);
+    if (booking.creator_type === 'admin') {
+      creator.rawName = admins.get(booking.id) || '';
+      creator.name = creator.rawName || localeCopy.copy_c01a9aef59;
+    } else {
+      const row = members.get(booking.user_hr_id);
+      // 跨组织借用按创建组织取姓名，未记创建组织的历史单仍按全局唯一人事编号关联。
+      const member = row && (!booking.creator_org_id || row.org_id === booking.creator_org_id) ? row : null;
+      creator.rawName = creator.applicant.name || safeString(member?.name);
+      creator.name = creator.applicant.name || (member ? member.name || localeCopy.copy_de00c3e48a : localeCopy.copy_e075eae47d);
+    }
+  }
+  return creators;
+}
+
+// 只处理已获准展示的列表。历史审批人可能已离任，姓名以当时的快照为准。
+async function fillBookingApproverNames(items) {
+  const missing = [];
+  const pairs = new Map();
+  let hasApproverId = false;
+  for (const item of items) {
+    // 一个账号的待办可能来自多个组织，补查范围随每条借用的审批组织确定。
+    const orgId = safeString(item.approvalOrgId);
+    for (const snapshot of item.approvalProgress?.snapshots || item.snapshots || []) {
+      if (snapshot.approverHrId) hasApproverId = true;
+      if (snapshot.approverName) continue;
+      const pair = [orgId, safeString(snapshot.approverHrId)];
+      const key = JSON.stringify(pair);
+      missing.push({ snapshot, key });
+      if (orgId && pair[1]) pairs.set(key, pair);
+    }
+  }
+  // 旧列表没有任何人事编号时保留原快照，混合列表中无编号的缺名项原样显示为空。
+  if (!hasApproverId || !missing.length) return;
+  const names = new Map();
+  if (pairs.size) {
+    try {
+      const [rows] = await pool.query(
+        'SELECT org_id, id, name FROM hr_info WHERE (org_id, id) IN (?)', [[...pairs.values()]]
+      );
+      for (const row of rows) names.set(JSON.stringify([row.org_id, row.id]), row.name || '');
+    } catch (_) {
+      // 补查失败不影响读取已保存的借用与审批进度。
+      return;
+    }
+  }
+  for (const { snapshot, key } of missing) snapshot.approverName = names.get(key) || '';
+}
+
 async function getByUserId(userHrId) {
   const [rows] = await pool.query(
-    `SELECT vb.*, v.name AS venue_name, v.location AS venue_location,
-            h.name AS user_name, d.name AS user_department,
-            i.name AS user_identity, wg.name AS user_work_group
+    `SELECT ${LIST_COLUMNS}, v.name AS venue_name, v.location AS venue_location, h.name AS user_name
        FROM venue_bookings vb
        JOIN venues v ON vb.venue_id = v.id
        LEFT JOIN hr_info h ON h.id = vb.user_hr_id AND h.org_id = vb.creator_org_id
-       LEFT JOIN departments d ON d.id = h.department_id AND d.org_id = h.org_id
-       LEFT JOIN identities i ON i.id = h.identity_id AND i.org_id = h.org_id
-       LEFT JOIN work_groups wg ON wg.id = h.work_group_id AND wg.org_id = h.org_id
       WHERE vb.user_hr_id = ?
       ORDER BY vb.time_start DESC`,
     [userHrId]
@@ -64,7 +157,7 @@ async function getByUserId(userHrId) {
 
 async function getByCreatorAssignment(organizationId, personId, assignmentId) {
   const [rows] = await pool.query(
-    `SELECT vb.*, v.name AS venue_name, v.location AS venue_location
+    `SELECT ${LIST_COLUMNS}, v.name AS venue_name, v.location AS venue_location
        FROM venue_bookings vb JOIN venues v ON vb.venue_id = v.id
       WHERE vb.creator_org_id = ? AND vb.creator_person_id = ? AND vb.creator_assignment_id = ?
       ORDER BY vb.time_start DESC`,
@@ -88,6 +181,19 @@ async function getAll(filters) {
   return rows;
 }
 
+async function getApprovalHistoryDetail(bookingId, orgId) {
+  const [rows] = await pool.query(
+    `SELECT b.*, v.name AS venue_name, v.location AS venue_location, h.name AS applicant_name
+       FROM venue_bookings b
+       LEFT JOIN venues v ON v.id = b.venue_id
+       LEFT JOIN hr_info h ON h.id = b.user_hr_id AND h.org_id = b.creator_org_id
+      WHERE b.id = ? AND b.approval_org_id = ?
+      LIMIT 1`,
+    [bookingId, orgId]
+  );
+  return rows[0] || null;
+}
+
 async function getById(id) {
   const [rows] = await pool.query(
     'SELECT vb.*, v.name AS venue_name, v.location AS venue_location FROM venue_bookings vb JOIN venues v ON vb.venue_id = v.id WHERE vb.id = ?',
@@ -103,6 +209,11 @@ async function getByIdForUpdate(id, conn) {
      WHERE vb.id = ? FOR UPDATE`,
     [id]
   );
+  const row = rows[0];
+  if (row) changes.remember(conn, id, {
+    status: row.status, currentStep: row.approval_current_step, stepCount: row.approval_total_steps,
+    rejectStep: row.approval_reject_step, timeStart: toIsoUtc(row.time_start), timeEnd: toIsoUtc(row.time_end)
+  });
   return rows[0] || null;
 }
 
@@ -153,6 +264,8 @@ async function create(id, data, conn) {
        : approvalFlowSnapshot || null,
      0, approvalTotalSteps || 0]
   );
+  changes.created(db, id, { status: status || 'pending', currentStep: 0, stepCount: approvalTotalSteps || 0,
+    rejectStep: null, timeStart: toIsoUtc(timeStart), timeEnd: toIsoUtc(timeEnd) });
 }
 
 async function updateApprovalFlowState(id, data, conn) {
@@ -170,7 +283,12 @@ async function updateApprovalFlowState(id, data, conn) {
   if (data.rejectStep !== undefined) { fields.push('approval_reject_step = ?'); values.push(data.rejectStep === null ? null : Number(data.rejectStep)); }
   if (!fields.length) return;
   values.push(id);
-  await db.query(`UPDATE venue_bookings SET ${fields.join(', ')} WHERE id = ?`, values);
+  const [result] = await db.query(`UPDATE venue_bookings SET ${fields.join(', ')} WHERE id = ?`, values);
+  changes.updated(db, id, result, 'approval', {
+    currentStep: data.currentStep === undefined ? undefined : Number(data.currentStep) || 0,
+    stepCount: data.totalSteps === undefined ? undefined : Number(data.totalSteps) || 0,
+    rejectStep: data.rejectStep == null ? data.rejectStep : Number(data.rejectStep)
+  });
 }
 
 async function updateStatus(id, status, approverHrId, approvalComment, conn, actor) {
@@ -178,7 +296,8 @@ async function updateStatus(id, status, approverHrId, approvalComment, conn, act
     if (!conn) return pool.withTransaction(connection => updateStatus(id,status,approverHrId,approvalComment,connection,actor));
     await recordBookingAction(conn,id,actor,'venue_booking_cancelled',{reason:approvalComment || ''});
     // 取消是独立动作，不能把原来的审批人改写成取消人。
-    await conn.query('UPDATE venue_bookings SET status = ? WHERE id = ?', [status,id]);
+    const [result] = await conn.query('UPDATE venue_bookings SET status = ? WHERE id = ?', [status,id]);
+    changes.updated(conn, id, result, 'cancel', { status });
     return;
   }
   const db = conn || pool;
@@ -191,7 +310,7 @@ async function updateStatus(id, status, approverHrId, approvalComment, conn, act
     assignmentSnapshot: actor.assignment ? toAssignmentSnapshot(actor.assignment) : null,
     ...(actor.directApproval ? { directApproval: true } : {})
   }) : null;
-  await db.query(
+  const [result] = await db.query(
     `UPDATE venue_bookings
         SET status = ?, approver_hr_id = ?, approver_person_id = ?,
             approver_assignment_id = ?, approver_admin_grant_id = ?,
@@ -208,23 +327,26 @@ async function updateStatus(id, status, approverHrId, approvalComment, conn, act
       id
     ]
   );
+  changes.updated(db, id, result, 'status', { status });
 }
 
 async function updateTimeEnd(id, timeEnd, conn, actor) {
   if (!conn) return pool.withTransaction(connection => updateTimeEnd(id,timeEnd,connection,actor));
   await recordBookingAction(conn,id,actor,'venue_booking_ended',{timeEnd});
-  await conn.query(
+  const [result] = await conn.query(
     'UPDATE venue_bookings SET time_end = ? WHERE id = ?',
     [timeEnd, id]
   );
+  changes.updated(conn, id, result, 'end', { timeEnd: toIsoUtc(timeEnd) });
 }
 
 async function updateTimeStart(id, timeStart, conn) {
   const db = conn || pool;
-  await db.query(
+  const [result] = await db.query(
     'UPDATE venue_bookings SET time_start = ? WHERE id = ?',
     [timeStart, id]
   );
+  changes.updated(db, id, result, 'start', { timeStart: toIsoUtc(timeStart) });
 }
 
 /**
@@ -255,6 +377,7 @@ async function findConflict(venueId, timeStart, timeEnd, excludeId, conn, forUpd
 }
 
 module.exports = {
-  getByVenueId, getByUserId, getByCreatorAssignment, getAll, getById, getByIdForUpdate, create,
+  LIST_COLUMNS, getApprovalHistoryDetail, fillBookingApproverNames,
+  getByVenueId, getBookingCreators, getByUserId, getByCreatorAssignment, getAll, getById, getByIdForUpdate, create,
   updateStatus, updateApprovalFlowState, updateTimeEnd, updateTimeStart, findConflict
 };

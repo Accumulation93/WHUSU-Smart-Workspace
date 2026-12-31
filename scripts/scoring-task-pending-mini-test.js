@@ -30,6 +30,7 @@ function fixture() {
     Page(value) { definition = value; },
     setTimeout, clearTimeout,
     require(id) {
+      if (id.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (id.endsWith('/orgSession')) return session.exports;
       if (id.endsWith('/appToast')) return { showActionSheet: options => sheets.push(options) };
       if (id.endsWith('/tableFile')) return { saveAndShareFile: (...args) => files.push(args) };

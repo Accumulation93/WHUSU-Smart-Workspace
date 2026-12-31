@@ -6,19 +6,27 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const { createRequire } = require('node:module');
+const { EventEmitter } = require('node:events');
 
 function mount(name, options = {}) {
   const file = path.resolve(__dirname, '../../miniprogram/subpackages/audit/pages', name, name + '.js');
   const local = createRequire(file);
   const session = { token: 'current', contextId: 'a' };
   const calls = [], notices = [], routes = [];
+  const scrolls = [];
   const channels = new Map();
+  const bus = options.bus || new EventEmitter();
   let page, answer;
   const scope = {
     getSnapshot: () => session,
-    consume: () => ({ changed: false, snapshot: session }),
+    consume(owner) {
+      const changed = Boolean(owner._activeOrgSnapshot && !scope.isCurrent(owner._activeOrgSnapshot));
+      owner._activeOrgSnapshot = { ...session };
+      return { changed, snapshot: owner._activeOrgSnapshot };
+    },
+    isCurrent: state => state.contextId === session.contextId && state.token === session.token,
     beginRequest(owner, channel) {
-      const request = { channel, context: session.contextId };
+      const request = { channel, context: session.contextId, snapshot: { ...session } };
       channels.set(channel, request);
       return request;
     },
@@ -27,16 +35,18 @@ function mount(name, options = {}) {
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     Page(value) { page = value; }, setTimeout, clearTimeout, clearInterval, console,
-    wx: { nextTick: options.nextTick || (() => {}), stopPullDownRefresh() {}, redirectTo: options.redirectTo },
+    wx: { nextTick: options.nextTick || (() => {}), stopPullDownRefresh() {}, redirectTo: options.redirectTo,
+      pageScrollTo: input => scrolls.push(input) },
     require(id) {
       if (options.authContext && id.endsWith('/authContext')) return options.authContext;
       if (id.endsWith('/orgSession')) return scope;
       if (options.prepare && id.endsWith('/auditInk')) return { prepareSignatureWidths: options.prepare };
-      if (id.endsWith('/eventBus')) return { emit() {} };
+      if (id.endsWith('/eventBus')) return bus;
       if (id.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 88 }) };
       if (id.endsWith('/appToast')) return options.appToast || { showModal: value => notices.push(value.content) };
       if (id.endsWith('/trustedNavigation')) return {
-        navigateToTrustedRoute: url => routes.push(url), reLaunchTrustedRoute: url => routes.push(url)
+        navigateToTrustedRoute(url, callbacks) { routes.push(url); callbacks?.success?.(); },
+        reLaunchTrustedRoute: url => routes.push(url)
       };
       if (id.endsWith('/api')) return {
         async callFunction(request) { calls.push(request); return answer(request); },
@@ -52,6 +62,8 @@ function mount(name, options = {}) {
     _formatTime: () => '14:00',
     setData(patch, done) {
       for (const [key, value] of Object.entries(patch)) {
+        const flag = key.match(/^submissions\[(\d+)\]\.isUnread$/);
+        if (flag) { this.data.submissions[Number(flag[1])].isUnread = value; continue; }
         const row = key.match(/^(items|submissions)\[(\d+)\]$/);
         if (row) this.data[row[1]][Number(row[2])] = value;
         else this.data[key] = value;
@@ -60,9 +72,57 @@ function mount(name, options = {}) {
     }
   });
   Object.assign(page.data, { hasActiveAssignment: true, submissionId: 'case' });
-  return { page, session, calls, notices, routes, respond(fn) { answer = fn; },
+  return { page, session, calls, notices, routes, scrolls, respond(fn) { answer = fn; },
     markup: fs.readFileSync(file.slice(0, -3) + '.wxml', 'utf8') };
 }
+
+test('快速返回我的申请时，迟到回执只更新同一会话、申请和进度，不覆盖后续刷新', async () => {
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  for (const scenario of ['quick', 'inflight', 'two', 'failed', 'state_changed', 'offline', 'step', 'status', 'updated', 'role', 'login']) {
+    const bus = new EventEmitter();
+    const list = mount('mySubmissions', { bus });
+    const view = mount('submissionDetail', { bus });
+    let acknowledge, fail, release;
+    const mark = new Promise((resolve, reject) => { acknowledge = resolve; fail = reject; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const row = { id: 'case', status: 'in_progress', currentStepIndex: 1, updatedAt: '2026-12-16 10:18:00' };
+    view.respond(({ name }) => name === 'markSubmissionRead' ? mark
+      : { status: 'success', submission: { ...row }, userIsSubmitter: true });
+    await view.page.loadDetail();
+    view.page.releaseDialogScrollLock = () => {};
+    view.page.onUnload();
+    const item = { ...row, isUnread: true };
+    if (scenario === 'step') item.currentStepIndex++;
+    if (scenario === 'status') item.status = 'approved';
+    if (scenario === 'updated') item.updatedAt = '2026-12-17 11:18:00';
+    if (scenario === 'role') list.session.contextId = view.session.contextId = 'b';
+    if (scenario === 'login') list.session.token = view.session.token = 'new';
+    list.page.refreshActiveWorkContext = () => {};
+    list.respond(async () => {
+      if (scenario === 'inflight') await gate;
+      return { status: 'success', submissions: scenario === 'two' ? [item, { ...item, id: 'other' }] : [item] };
+    });
+    list.page.onShow();
+    await flush();
+    if (scenario !== 'inflight') assert.equal(list.page.data.hasUnread, true, scenario);
+    if (scenario === 'offline') fail(new Error('offline'));
+    else acknowledge({ status: ['failed', 'state_changed'].includes(scenario) ? scenario : 'success' });
+    await flush();
+    release();
+    await flush();
+    const shouldRead = ['quick', 'inflight', 'two'].includes(scenario);
+    assert.equal(list.page.data.submissions[0].isUnread, !shouldRead, scenario);
+    assert.equal(list.page.data.hasUnread, !shouldRead || scenario === 'two', scenario);
+    if (scenario === 'two') assert.equal(list.page.data.submissions[1].isUnread, true);
+    assert.equal(view.calls.filter(call => call.name === 'markSubmissionRead').length, 1, scenario);
+    assert.equal(list.calls.length, 1, scenario);
+    assert.deepEqual([...view.notices, ...list.notices], [], scenario);
+    await list.page.loadData();
+    assert.equal(list.page.data.submissions[0].isUnread, true, scenario);
+    list.page.onUnload();
+    assert.equal(bus.listenerCount('audit:submissionRead'), 0);
+  }
+});
 
 test('普通步骤的操作类型始终为审批，已撤回、处理中、已通过与已驳回分别显示实际结果', async () => {
   const { page, respond, markup } = mount('submissionDetail');
@@ -135,6 +195,40 @@ test('审核步骤仅有摘要时不展开，意见、岗位、直接审批和�
   assert.equal(markup.split('bindtap="toggleFlowNode"').length - 1, 1);
   assert.ok(markup.includes('canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep'));
   assert.ok(markup.includes('catchtap="openApprove"') && markup.includes('catchtap="openReject"'));
+});
+
+test('流程快捷入口只定位审批操作，不提交、不改草稿，离开或步骤变化时不跳转', () => {
+  const { page, calls, scrolls, markup } = mount('submissionDetail');
+  const shortcuts = markup.slice(markup.indexOf('<view class="flow-actions"'), markup.indexOf('</template>'));
+  assert.ok(shortcuts.includes('localeCopy.copy_7bc6908a17') && shortcuts.includes('localeCopy.copy_47a12cc974'));
+  assert.doesNotMatch(shortcuts, /[✓✗]|copy_1bb7eb3e1a|copy_0c90eb0204/);
+  assert.ok(markup.includes('node.id === activeApprovalStepId'));
+  Object.assign(page.data, {
+    navTopPx: 88, activeApprovalStepId: 's', canApproveCurrentStep: true,
+    submission: { status: 'in_progress' }, rejectionReason: 'draft', approvalComment: 'comment'
+  });
+  let complete;
+  page.createSelectorQuery = () => ({
+    select(selector) { assert.equal(selector, '#active-approval-card'); return this; },
+    boundingClientRect() {}, selectViewport() { return this; }, scrollOffset() {},
+    exec(done) { complete = done; }
+  });
+  const initial = JSON.stringify(page.data);
+  const go = () => page.openApprove({ currentTarget: { dataset: { stepId: 's' } } });
+  const position = [{ top: -250 }, { scrollTop: 900 }];
+  go();
+  complete(position);
+  assert.equal(scrolls[0].scrollTop, 554);
+  assert.equal(JSON.stringify(page.data), initial);
+  go();
+  page.data.activeApprovalStepId = 'next';
+  complete(position);
+  page.data.activeApprovalStepId = 's';
+  go();
+  page._pageActive = false;
+  complete(position);
+  assert.equal(scrolls.length, 1);
+  assert.equal(calls.length, 0);
 });
 
 test('旧轮次无可见步骤和签章时不展开，有签章时保留轮次入口', async () => {
@@ -312,6 +406,142 @@ for (const [name, field, size] of [['mySubmissions', 'submissions', 50], ['myApp
     assert.ok(view.markup.includes('wx:elif="{{!' + field + '.length}}"'));
   });
 }
+
+function filteredSubmissions(size) {
+  const view = mount('mySubmissions');
+  const source = Array.from({ length: size }, (_, i) => ({ id: String(i + 1), status: 'in_progress', isUnread: i === 0 }));
+  view.page.data.statusFilter = 'in_progress';
+  const read = ({ data: { status, offset, limit } }) => ({
+    status: 'success',
+    submissions: source.filter(item => item.status === status).slice(offset, offset + limit).map(item => ({ ...item }))
+  });
+  view.respond(read);
+  return { ...view, source, read, ids: () => Array.from(view.page.data.submissions, item => item.id) };
+}
+
+test('从第 151 份申请返回时重读原范围，处理缩短、读取失败和切换身份，不带回旧内容', async () => {
+  for (const scenario of ['same', 'shorter', 'retry', 'forbidden', 'role', 'login']) {
+    const { page, session, respond, calls, source, read, scrolls, ids } = filteredSubmissions(151);
+    page.refreshActiveWorkContext = () => {};
+    page.data.statusFilterIndex = 3;
+    await page.onShow();
+    for (let i = 0; i < 3; i++) await page.onReachBottom();
+    assert.equal(ids().length, 151);
+    page.viewDetail({ currentTarget: { dataset: { id: '151' } } });
+    page.onHide();
+    source[0].title = 'Changed';
+    if (scenario === 'shorter') source.splice(49);
+    if (scenario === 'role') session.contextId = 'b';
+    if (scenario === 'login') session.token = 'other';
+    const switched = ['role', 'login'].includes(scenario);
+    respond(request => {
+      if (switched) return { status: 'success', submissions: [{ id: 'new' }] };
+      if (scenario === 'forbidden') return { status: 'forbidden' };
+      if (scenario === 'retry' && request.data.offset === 99) throw new Error('offline');
+      return read(request);
+    });
+    const returning = page.onShow();
+    assert.deepEqual(ids(), []);
+    await returning;
+    if (switched || scenario === 'forbidden') {
+      assert.deepEqual(ids(), switched ? ['new'] : []);
+      assert.equal(scrolls.length, 0);
+      assert.equal(calls.at(-1).data.status, switched ? '' : 'in_progress');
+      if (!switched) assert.ok(page.data.loadError);
+      page.onUnload();
+      continue;
+    }
+    if (scenario === 'retry') {
+      assert.ok(page.data.loadError);
+      assert.deepEqual(ids(), []);
+      respond(read);
+      await page.retryList();
+    }
+    assert.equal(page.data.statusFilterIndex, 3);
+    assert.equal(page.data.submissions[0].title, 'Changed');
+    assert.deepEqual(ids(), source.map(item => item.id));
+    assert.deepEqual(scrolls.map(entry => entry.selector), ['#my-submission-' + (source.length - 1)]);
+    assert.equal(calls.every(call => call.data.limit <= 100), true);
+    await page.loadData();
+    assert.equal(ids().length, Math.min(50, source.length));
+    assert.equal(scrolls.length, 1);
+    page.onUnload();
+  }
+});
+
+test('审核中第 1 份办结后不漏第 51 份，无变化时每页只请求一次', async () => {
+  for (const changed of [false, true]) {
+    const { page, source, calls, ids } = filteredSubmissions(51);
+    await page.loadData();
+    assert.equal(page.data.submissions.length, 50);
+    if (changed) source[0].status = 'approved';
+    await page.onReachBottom();
+    await page.onReachBottom();
+    assert.deepEqual(ids(), source.filter(item => item.status === 'in_progress').map(item => item.id));
+    assert.equal(page.data.hasUnread, !changed);
+    assert.equal(page._nextOffset, 0);
+    assert.deepEqual(calls.map(call => call.data.offset), changed ? [0, 50, 0] : [0, 50]);
+  }
+});
+
+test('多页中多份申请办结后重读可见范围，继续翻页不重复', async () => {
+  const { page, source, calls, ids } = filteredSubmissions(154);
+  await page.loadData();
+  await page.onReachBottom();
+  for (const index of [0, 45, 81]) source[index].status = 'approved';
+  await page.onReachBottom();
+  const expected = source.filter(item => item.status === 'in_progress').map(item => item.id);
+  assert.deepEqual(ids(), expected.slice(0, 150));
+  await page.onReachBottom();
+  assert.deepEqual(ids(), expected);
+  assert.equal(page._nextOffset, 0);
+  assert.deepEqual(calls.map(call => call.data.offset), [0, 50, 100, 0, 99, 150]);
+  assert.ok(calls.every(call => call.data.limit <= 100));
+});
+
+test('核对两页之间又有申请办结时不拼接旧数据，重试后只展示仍在审核的申请', async () => {
+  const { page, source, calls, respond, read, ids } = filteredSubmissions(103);
+  await page.loadData();
+  const previous = ids();
+  source[0].status = 'approved';
+  respond(input => {
+    if (input.data.offset === 99) source[1].status = 'approved';
+    return read(input);
+  });
+  await page.onReachBottom();
+  assert.ok(page.data.loadError);
+  assert.deepEqual(ids(), previous);
+  assert.deepEqual(calls.map(call => call.data.offset), [0, 50, 0, 99]);
+  await page.retryList();
+  await page.onReachBottom();
+  assert.equal(page.data.loadError, '');
+  assert.deepEqual(ids(), source.slice(2).map(item => item.id));
+  assert.equal(page._nextOffset, 0);
+});
+
+test('状态变动后的重读失败可重试，切换筛选后原请求不得覆盖新列表', async () => {
+  const { page, source, calls, respond, read, ids } = filteredSubmissions(51);
+  await page.loadData();
+  const previous = ids();
+  source[0].status = 'approved';
+  respond(input => input.data.offset ? read(input) : { status: 'error' });
+  await page.onReachBottom();
+  assert.ok(page.data.loadError);
+  assert.deepEqual(ids(), previous);
+  let resume;
+  respond(input => input.data.offset ? read(input) : new Promise(resolve => { resume = () => resolve(read(input)); }));
+  const retry = page.retryList();
+  await new Promise(resolve => setImmediate(resolve));
+  respond(read);
+  page.onStatusFilterChange({ detail: { value: page.data.statusValues.indexOf('approved') } });
+  resume();
+  await retry;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ids(), ['1']);
+  assert.equal(page.data.loading, false);
+  assert.equal(page.data.loadError, '');
+  assert.deepEqual(calls.map(call => call.data.offset), [0, 50, 0, 50, 0, 0]);
+});
 
 test('全部已读在离页或换岗后不提示、不刷新旧列表，也不结束其他页面的加载', async () => {
   for (const outcome of ['forbidden', 'http', 'success']) {
@@ -850,7 +1080,12 @@ test('管理员直接审批中、回执不明和回读期间均不允许移除�
 });
 
 async function approvalReceipt(direct, prepare = async () => {}) {
-  const view = mount('submissionDetail', { prepare, appToast: { showModal: options => options.success({ confirm: true }) } });
+  const view = mount('submissionDetail', { prepare, appToast: { showModal(options) {
+    if (options.showCancel === false) {
+      view.noticeTitle = options.title;
+      view.notices.push(options.content);
+    } else options.success({ confirm: true });
+  } } });
   const { page, respond } = view;
   require('../../miniprogram/utils/auditSigningDrafts').store.reset();
   page.ensureActiveAssignment = () => true;
@@ -870,6 +1105,132 @@ async function approvalReceipt(direct, prepare = async () => {}) {
   view.submit = () => direct ? page.submitDirectApproval() : page.confirmApprovalDirect({ currentTarget: { dataset: { action: 'approve' } } });
   return view;
 }
+
+test('审批拒绝只补读一次，原步骤确已办理时才提示，下一步不带旧签章和指定人', async () => {
+  for (const scenario of ['approved', 'rejected', 'next', 'withdrawn', 'bypassed', 'event', 'round', 'denied', 'file']) {
+    const view = await approvalReceipt(false);
+    const { page, calls, respond, submit, read, notices } = view;
+    const original = page._signingDraft;
+    original.materials.push({ signatureType: 'signature', fileId: 'one', imageData: 'draft' });
+    const next = read();
+    const step = next.steps[0];
+    next.canApproveCurrentStep = ['next', 'round', 'file'].includes(scenario);
+    if (scenario === 'round') {
+      step.status = 'rejected';
+      next.steps.push({ ...step, round: 2, id: 'other', status: 'pending' });
+    } else if (scenario === 'next') {
+      step.status = 'approved';
+      next.submission.currentStepIndex = 2;
+    } else if (scenario === 'withdrawn') next.submission.status = 'withdrawn';
+    else if (scenario === 'file') next.files = [{ id: 'new', fileHash: 'new' }];
+    else if (scenario !== 'denied') {
+      next.submission.status = step.status = scenario === 'rejected' ? 'rejected' : 'approved';
+      if (scenario === 'bypassed') step.processedContextSnapshot = { bypassedStep: true };
+      if (scenario === 'event') next.events.push({ eventType: 'approve', stepId: step.id, round: 1,
+        operatorContextSnapshot: JSON.stringify({ bypassedStep: true }) });
+    }
+    respond(({ name }) => name === 'approveStep' ? { status: 'forbidden' } : next);
+    await submit();
+    assert.equal(page.data.submission.status, next.submission.status, scenario);
+    assert.equal(page.data.canApproveCurrentStep, next.canApproveCurrentStep, scenario);
+    assert.equal(notices.includes(page.data.localeCopy.approvalAlreadyHandled), ['approved', 'rejected', 'next'].includes(scenario), scenario);
+    if (scenario === 'next') assert.equal(view.noticeTitle, page.data.localeCopy.stepNumber(1));
+    assert.equal(page.data.approvalComment, '', scenario);
+    assert.equal(page.data.designatedNextPersons.length, 0, scenario);
+    assert.equal(page.data.pendingSignatures.length, 0, scenario);
+    assert.notEqual(original, page._signingDraft);
+    if (scenario === 'denied') {
+      assert.equal(notices[0], require('../../miniprogram/locales/zh-CN/requestFeedback').forbidden);
+      assert.equal(original.locked, false);
+    }
+    assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', 'approveStep', 'getSubmissionDetail']);
+  }
+});
+
+test('弹窗驳回被拒后原步骤仍可办理，保留理由与取消前的正文，允许本人修改后提交', async () => {
+  const { page, calls, respond, read, notices } = await approvalReceipt(false);
+  const original = page._signingDraft;
+  page.onRejectionReasonInput({ detail: { value: 'inline' } });
+  page.openReject({ currentTarget: { dataset: { stepId: 'review' } } });
+  page.onRejectionReasonInput({ detail: { value: 'edited' } });
+  respond(({ name }) => name === 'rejectStep' ? { status: 'forbidden' } : read());
+  await page.confirmApproval();
+  assert.equal(page.data.approvalVisible, true);
+  assert.equal(page.data.rejectionReason, 'edited');
+  assert.equal(page._signingDraft, original);
+  assert.equal(page.data.designatedNextPersons[0].assignmentId, 'role');
+  assert.deepEqual(notices, [require('../../miniprogram/locales/zh-CN/requestFeedback').writeRejected]);
+  page.closeApproval();
+  assert.equal(page.data.rejectionReason, 'inline');
+  page.onRejectionReasonInput({ detail: { value: 'corrected' } });
+  const final = read();
+  final.canApproveCurrentStep = false;
+  final.steps[0].rejectionReason = 'corrected';
+  final.submission.status = final.steps[0].status = 'rejected';
+  respond(({ name }) => name === 'rejectStep' ? { status: 'success' } : final);
+  await page.submitStepDecision('reject');
+  assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', 'rejectStep', 'getSubmissionDetail', 'rejectStep', 'getSubmissionDetail']);
+  assert.equal(calls[3].data.rejectionReason, 'corrected');
+  assert.equal(page.data.steps[0].rejectionReason, 'corrected');
+});
+
+test('复核断网、失权或关键信息不足时只允许重新读取，确认原步骤后才恢复意见和指定人', async () => {
+  const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
+  for (const scenario of ['role', 'wrong', 'duplicate', 'missing', 'network', 'forbidden', 'not_found']) {
+    const { page, calls, submit, respond, read, notices } = await approvalReceipt(false);
+    const original = page._signingDraft;
+    const partial = read();
+    if (scenario === 'role') delete partial.canApproveCurrentStep;
+    if (scenario === 'wrong') partial.submission.id = 'other';
+    if (scenario === 'duplicate') partial.steps.push({ ...partial.steps[0], id: 'duplicate' });
+    if (scenario === 'missing') partial.steps = [];
+    if (scenario === 'network') partial.status = 'error';
+    const unavailable = ['forbidden', 'not_found'].includes(scenario);
+    if (unavailable) partial.status = scenario;
+    respond(({ name }) => name === 'approveStep' ? { status: 'state_changed' } : partial);
+    await submit();
+    assert.deepEqual(notices, [unavailable ? feedback.resourceUnavailable : feedback.readFailed], scenario);
+    assert.equal(page.data.signingReadFailed, true);
+    assert.equal(page.data.detailReadError, notices[0]);
+    await submit();
+    await page.submitStepDecision('reject');
+    respond(read);
+    await page.loadDetail();
+    assert.equal(page.data.detailReadError, '');
+    assert.equal(page._signingDraft, original);
+    assert.equal(page.data.approvalComment, 'first');
+    assert.equal(page.data.designatedNextPersons[0].assignmentId, 'role');
+    assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', 'approveStep', 'getSubmissionDetail', 'getSubmissionDetail']);
+  }
+});
+
+test('复核期间重复点击只发一次，换岗或离页后丢弃补读结果，直接处理拒绝不走普通审批复核', async () => {
+  for (const change of ['switch', 'leave', 'step', 'submission', 'direct']) {
+    const { page, calls, submit, respond, read, session, notices } = await approvalReceipt(change === 'direct');
+    const pending = Promise.withResolvers();
+    respond(({ name }) => name === 'getSubmissionDetail' ? pending.promise : { status: 'forbidden' });
+    const decision = submit();
+    await new Promise(resolve => setImmediate(resolve));
+    if (change === 'direct') {
+      await decision;
+      assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', 'directApproveSubmission']);
+      continue;
+    }
+    await submit();
+    if (change === 'switch') session.contextId = 'new';
+    if (change === 'leave') { page.releaseDialogScrollLock = () => {}; page.onUnload(); }
+    if (change === 'step') page.data.activeApprovalStepId = 'new';
+    if (change === 'submission') page.data.submissionId = 'new';
+    const done = read();
+    done.canApproveCurrentStep = false;
+    done.submission.status = done.steps[0].status = 'approved';
+    pending.resolve(done);
+    await decision;
+    assert.equal(page.data.submission.status, 'in_progress');
+    assert.deepEqual(notices, []);
+    assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', 'approveStep', 'getSubmissionDetail']);
+  }
+});
 
 for (const direct of [false, true]) {
   const operation = direct ? 'directApproveSubmission' : 'approveStep';
@@ -1073,7 +1434,111 @@ test('模板指定和下一步审批的移除按钮共用不收缩的最小点�
   }
 });
 
+function mountAuditCreation(mode) {
+  const dialogs = [];
+  const view = mount('submissionDetail', { appToast: { showModal(dialog) { dialogs.push(dialog); } } });
+  const { page } = view;
+  page.ensureActiveAssignment = () => true;
+  page.refreshActiveWorkContext = () => {};
+  Object.assign(page.data, {
+    action: 'create', submissionId: '', createTitle: '申请', createDesc: '活动', createMode: mode,
+    selectedTemplateId: 'blueprint', templatePreviewSteps: [{ stepIndex: 1, actionType: 'pass' }],
+    uploadedFiles: [{ fileName: 'report.pdf', mimeType: 'application/pdf', base64: 'JVBERi0xLjQ=' }],
+    adHocSteps: [{ name: '初审', approverType: 'identity', approverIdentityId: 'office', actionType: 'pass' }]
+  });
+  return {
+    ...view, dialogs, feedback: require('../../miniprogram/locales/zh-CN/requestFeedback'),
+    upload: { status: 'success', fileId: 'file', fileToken: 'ticket', fileName: 'report.pdf' },
+    write: mode === 'template' ? 'startAuditSubmission' : 'startAdHocAudit'
+  };
+}
+
 for (const mode of ['template', 'ad_hoc']) {
+  test('首次提交没有可靠回执时只允许查看本人申请，返回原页也不重新发起 ' + mode, async () => {
+    for (const failure of [
+      { timedOut: true }, { statusCode: 408, status: 'timeout' }, { statusCode: 503, status: 'invalid_params' },
+      { status: 'error', message: 'internal-error' }, { status: 'network_failed' }, { status: 'request_in_progress' },
+      { status: 'unrecognized_response' }, { status: 'unexpected' }, { status: 'success' }, { status: 'success', id: '  ' }, null
+    ]) {
+      const { page, feedback, upload, write, calls, respond, markup, dialogs, routes } = mountAuditCreation(mode);
+      respond(({ name }) => {
+        if (name === 'uploadAuditFile') return upload;
+        if (failure && (failure.timedOut || failure.statusCode)) throw failure;
+        return failure;
+      });
+      await Promise.all([page.submitAudit(), page.submitAudit()]);
+      assert.equal(page.data.loading, false);
+      assert.equal(page.data.createResultUnknown, true);
+      assert.equal(dialogs[0].title, feedback.unknownTitle);
+      assert.equal(dialogs[0].content, page.data.localeCopy.createResultUnknown);
+      assert.ok(markup.includes('wx:if="{{createResultUnknown}}"'));
+      assert.ok(markup.includes('bindtap="checkMySubmissions"'));
+      await page.submitAudit();
+      page.checkMySubmissions();
+      assert.deepEqual(routes, ['/subpackages/audit/pages/mySubmissions/mySubmissions']);
+      page.onHide();
+      page.onShow();
+      await page.submitAudit();
+      assert.deepEqual(calls.map(call => call.name), ['uploadAuditFile', write]);
+      assert.equal(dialogs.length, 1);
+    }
+  });
+
+  test('创建后隐藏页面仅向原工作角色提示结果不明 ' + mode, async () => {
+    for (const changed of [true, false]) {
+      const { page, session, upload, respond, dialogs, calls } = mountAuditCreation(mode);
+      respond(({ name }) => {
+        if (name === 'uploadAuditFile') return upload;
+        page.onHide();
+        if (changed) session.contextId = 'different';
+        throw new Error('lost');
+      });
+      await page.submitAudit();
+      assert.equal(dialogs.length, 0);
+      assert.equal(page.data.createResultUnknown, !changed);
+      if (!changed) {
+        page.onShow();
+        assert.equal(dialogs[0].content, page.data.localeCopy.createResultUnknown);
+        await page.submitAudit();
+      }
+      assert.equal(calls.length, 2);
+    }
+  });
+
+  test('第二份附件中断或缺凭据不发创建，明确拒绝后仍可修改并成功 ' + mode, async () => {
+    const { page, upload, write, calls, respond, dialogs, feedback } = mountAuditCreation(mode);
+    page.data.uploadedFiles.push({ ...page.data.uploadedFiles[0], fileName: 'second.pdf' });
+    let attempts = 0, uploads = 0;
+    respond(({ name, data }) => {
+      if (name === 'uploadAuditFile') {
+        uploads++;
+        if (uploads === 2) throw { timedOut: true };
+        if (uploads === 3) return { status: 'success', fileId: 'no-ticket' };
+        return { ...upload, fileId: 'file-' + uploads, fileName: data.fileName };
+      }
+      return ++attempts === 1 ? { status: 'invalid_params', message: 'raw-error' } : { status: 'success', id: 'saved' };
+    });
+    for (let i = 0; i < 2; i++) {
+      await page.submitAudit();
+      assert.equal(dialogs[i].title, page.data.localeCopy.copy_c363ddef77);
+      assert.equal(dialogs[i].content, page.data.localeCopy.copy_060a64d6e7);
+      assert.equal(attempts, 0);
+      assert.equal(page.data.loading, false);
+      assert.equal(page.data.createResultUnknown, false);
+      assert.equal(page.data.uploadedFiles.length, 2);
+    }
+    await page.submitAudit();
+    assert.equal(dialogs[2].content, feedback.invalidInput);
+    assert.equal(page.data.createResultUnknown, false);
+    page.onTitleInput({ detail: { value: '已修正' } });
+    await page.submitAudit();
+    const submissions = calls.filter(call => call.name === write);
+    assert.equal(submissions.length, 2);
+    assert.equal(submissions[1].data.title, '已修正');
+    assert.deepEqual(Array.from(submissions[1].data.files, file => file.fileName), ['report.pdf', 'second.pdf']);
+    assert.equal(page._createdSubmissionId, 'saved');
+  });
+
   test('新申请成功仅展示详情，跳转失败原页回读且连点只提交一份 ' + mode, async () => {
     let redirect;
     const view = mount('submissionDetail', { redirectTo(value) { redirect = value; } });
@@ -1097,7 +1562,7 @@ for (const mode of ['template', 'ad_hoc']) {
           assert.equal(data.templateId, 'blueprint');
           assert.equal(data.stepOverrides[0].assignmentIds[0], 'assignment');
         } else assert.equal(data.steps[0].approverAssignmentId, 'assignment');
-        record = { id: 'new-id', title: data.title, description: data.description, status: 'in_progress', type: mode };
+        record = { id: 'new-id', title: data.title, description: data.description, status: 'in_progress', currentStepIndex: 1, type: mode };
         return { status: 'success', id: record.id };
       }
       if (name === 'markSubmissionRead') return { status: 'success' };

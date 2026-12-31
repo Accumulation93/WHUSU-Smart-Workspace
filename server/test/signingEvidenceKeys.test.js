@@ -13,9 +13,19 @@ const { sha256 } = require('../src/modules/audit/utils/signingProtocol');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whusu-evidence-keys-'));
 const primary = path.join(root, 'primary', 'keyring.json');
 const backup = path.join(root, 'backup', 'keyring.json');
+(async () => {
 try {
   process.env.JWT_SECRET = crypto.randomBytes(32).toString('base64');
   assert.equal(provision(primary, backup).ready, true);
+  process.env.AUDIT_REQUIRE_EXTERNAL_SIGNER = 'true';
+  assert.throws(assertSigningReadiness, /evidence_external_signer_required/);
+  process.env.AUDIT_REQUIRE_EXTERNAL_SIGNER = 'false';
+  process.env.AUDIT_REQUIRE_TRUSTED_TIMESTAMP = 'true';
+  assert.throws(assertSigningReadiness, /evidence_trusted_timestamp_required/);
+  process.env.AUDIT_REQUIRE_TRUSTED_TIMESTAMP = 'false';
+  process.env.AUDIT_REQUIRE_EXTERNAL_TRUST = 'true';
+  assert.throws(assertSigningReadiness, /evidence_external_trust_required/);
+  process.env.AUDIT_REQUIRE_EXTERNAL_TRUST = 'false';
   const original = fs.readFileSync(primary, 'utf8');
   const originalBackup = fs.readFileSync(backup, 'utf8');
   assert.equal(provision(primary, backup).ready, true);
@@ -26,7 +36,7 @@ try {
     organizationId: 'org-a', eventId: 'event-a', fileId: 'file-a', submissionId: 'case-a',
     action: 'pass', time: new Date().toISOString(), round: 1, step: 1,
     inputDigest: sha256('before'), outputDigest: sha256('after'), outputDigestType: 'file_sha256', materialsDigest: sha256('[]') };
-  const receipt = createReceipt(opts);
+  const receipt = await createReceipt(opts);
   const row = { id: receipt.ref, key_version: receipt.keyVersion, certificate_fingerprint: receipt.fingerprint,
     identity_ciphertext: receipt.identityCiphertext, receipt_digest: receipt.receiptDigest,
     payload_json: receipt.payload, input_digest: opts.inputDigest, output_digest: opts.outputDigest,
@@ -69,3 +79,4 @@ try {
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
+})().catch(error => { console.error(error); process.exitCode = 1; });

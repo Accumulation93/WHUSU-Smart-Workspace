@@ -72,7 +72,7 @@ test('审批历史展示我处理过的记录', async ({ page }) => {
 });
 
 test('申请详情展示进度与附件，并可下载附件', async ({ page }) => {
-  const api = await mockApi(page);
+  const api = await mockApi(page, { detail: { userIsSubmitter: true, canApproveCurrentStep: false } });
   await login(page);
 
   await page.goto(`${WEB_BASE}/audit/submission/submission-1`);
@@ -89,9 +89,115 @@ test('申请详情展示进度与附件，并可下载附件', async ({ page }) 
   await expect.poll(() => callsOf(api.calls, 'getSubmissionDetail').length).toBe(1);
   const detailCall = callsOf(api.calls, 'getSubmissionDetail')[0];
   expect(detailCall.body.submissionId).toBe('submission-1');
-  // 打开详情即标记已读，与小程序行为一致。
   await expect.poll(() => callsOf(api.calls, 'markSubmissionRead').length).toBe(1);
+  expect(callsOf(api.calls, 'markSubmissionRead')[0].body).toEqual({
+    submissionId: 'submission-1', readState: { status: 'in_progress', currentStepIndex: 1 }
+  });
 });
+
+test('approval access never marks a submission as read, and a hidden detail waits until visible', async ({ page }) => {
+  const { calls } = await mockApi(page);
+  const detail = submissionDetail();
+  await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+  const open = async () => {
+    await page.goto(WEB_BASE + '/audit/submission/submission-1');
+    await expect(page.locator('.audit-round').first()).toBeVisible();
+  };
+  await open();
+  expect(callsOf(calls, 'markSubmissionRead')).toHaveLength(0);
+  detail.userIsSubmitter = true;
+  detail.submission.currentStepIndex = 3;
+  await page.addInitScript(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); });
+  await open();
+  expect(callsOf(calls, 'markSubmissionRead')).toHaveLength(0);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => callsOf(calls, 'markSubmissionRead').map(item => item.body)).toEqual([
+    { submissionId: 'submission-1', readState: { status: 'in_progress', currentStepIndex: 3 } }
+  ]);
+});
+
+test('a pending read receipt does not block a workflow refresh or leaving the page', async ({ page }) => {
+  await mockApi(page);
+  const detail = submissionDetail({ userIsSubmitter: true, canApproveCurrentStep: false });
+  const marked = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+  await page.route('**/api/markSubmissionRead', async route => {
+    marked.push(route.request().postDataJSON());
+    await gate;
+    await route.fulfill({ json: { status: 'state_changed' } });
+  });
+  await page.route('**/api/withdrawSubmission', route => {
+    detail.submission.status = 'withdrawn';
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  try {
+    await page.goto(WEB_BASE + '/audit/submission/submission-1');
+    await expect.poll(() => marked.length).toBe(1);
+    await page.getByRole('button', { name: copy.audit.actionWithdraw }).click();
+    await page.getByRole('dialog').getByRole('button', { name: copy.audit.actionWithdraw }).click();
+    await expect.poll(() => marked.length).toBe(2);
+    expect(marked.map(row => row.readState)).toEqual([{ status: 'in_progress', currentStepIndex: 1 },
+      { status: 'withdrawn', currentStepIndex: 1 }]);
+    await page.getByRole('button', { name: copy.audit.actionBackToList }).click();
+    await expect(page.locator('.audit-row-open').first()).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+for (const scenario of ['quick', 'inflight', 'new revision', 'state changed']) {
+  test(`returning to applications reconciles a delayed read receipt: ${scenario}`, async ({ page }) => {
+    await mockApi(page);
+    const detail = submissionDetail({ userIsSubmitter: true, canApproveCurrentStep: false });
+    let acknowledge, release;
+    const mark = new Promise(resolve => { acknowledge = resolve; });
+    const list = new Promise(resolve => { release = resolve; });
+    let writes = 0, reads = 0;
+    await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+    await page.route('**/api/markSubmissionRead', async route => {
+      writes++;
+      await mark;
+      await route.fulfill({ json: { status: scenario === 'state changed' ? 'state_changed' : 'success' } });
+    });
+    await page.route('**/api/listMySubmissions', async route => {
+      const row = { ...detail.submission, isUnread: true };
+      if (++reads === 2) {
+        if (scenario === 'new revision') row.updatedAt = '2026-12-29 12:05:53';
+        if (scenario === 'inflight') await list;
+      }
+      await route.fulfill({ json: { status: 'success', submissions: [row] } });
+    });
+    const dot = page.locator('.unread-dot');
+    try {
+      await page.goto(WEB_BASE + '/audit/my-submissions');
+      await expect(dot).toBeVisible();
+      await page.locator('.audit-row-open').click();
+      await expect.poll(() => writes).toBe(1);
+      await page.getByRole('button', { name: copy.audit.actionBackToList }).click();
+      await expect.poll(() => reads).toBe(2);
+      if (scenario !== 'inflight') await expect(dot).toBeVisible();
+      const finished = page.waitForEvent('requestfinished', req => req.url().endsWith('/api/markSubmissionRead'));
+      acknowledge();
+      await finished;
+      release();
+      await expect(page.locator('.audit-row-open')).toBeVisible();
+      const count = ['new revision', 'state changed'].includes(scenario) ? 1 : 0;
+      await expect(dot).toHaveCount(count);
+      await expect(page.getByRole('button', { name: copy.audit.markAllRead })).toHaveCount(count);
+      expect(writes).toBe(1);
+      expect(reads).toBe(2);
+    } finally {
+      acknowledge();
+      release();
+    }
+  });
+}
 
 test('审核步骤、编辑记录和附件材料按实际数据展示', async ({ page }) => {
   await mockApi(page);
@@ -296,6 +402,11 @@ test('提交关系不覆盖服务端明确禁止撤回', async ({ page }) => {
 
 test('发起申请会先上传附件再提交申请', async ({ page }) => {
   const api = await mockApi(page);
+  const startCalls = [];
+  await page.route('**/api/startAuditSubmission', route => {
+    startCalls.push({ body: route.request().postDataJSON() });
+    return route.fulfill({ json: { status: 'success', id: 'submission-1' } });
+  });
   await login(page);
 
   await page.goto(`${WEB_BASE}/audit/create`);
@@ -314,7 +425,6 @@ test('发起申请会先上传附件再提交申请', async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`${WEB_BASE}/audit/my-submissions$`));
 
   expect(callsOf(api.calls, 'uploadAuditFile')).toHaveLength(1);
-  const startCalls = callsOf(api.calls, 'startAuditSubmission');
   expect(startCalls).toHaveLength(1);
   expect(startCalls[0].body.templateId).toBe('template-1');
   expect(startCalls[0].body.title).toBe('活动室使用申请');

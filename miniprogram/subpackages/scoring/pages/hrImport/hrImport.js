@@ -57,7 +57,7 @@ function categoryCounts(categories, view) {
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!api applyAction askActions closePicker confirmPicker editProfile editValue editorChoiceState editorOptions importPersonKeys issueSelectionKey loadItems loadMetadata markEditorField onHide onPageScroll onResize onShow onUnload openRow payload resetSession scrollToSection submitExecution switchList updateIssueSelection'), pageKeyboardBehavior],
   data: {
     copy, navigationTitle: copy.navigationTitle, navTopPx: 0, busy: false, metadataLoading: false, metadataError: '', busyText: '', error: '', stage: 'file', fileSummary: '',
     mappings: [], mappingOptions: [], natureOptions: [copy.chooseNature], rowNatureOptions: [copy.choose],

@@ -20,7 +20,7 @@ function unknownWrite(error) {
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('!buildCapabilityBusinesses buildSelectedCapabilities canUseDraft clear closePersonnel confirmPersonnel dimensions finishSave impactPageData nameInput onHide onResize onShow onUnload searchCapabilities selectDelegationDraft showDraftIssue toggleEffect updateDraft withoutRestrictedSchemeKeys'), pageKeyboardBehavior],
   openIdentitySettings: function() { if (!this.data.busy) navigateToTrustedRoute('/subpackages/org/pages/authorization/authorization?tab=schemes'); },
   data: { ui, paginationCopy, navTopPx: 0, heroTone: 'blue', kind: 'rule', ready: false, loading: true, busy: false, notice: '', advanced: false,
     unified: false, assignmentMode: 'fixed', selectionText: '', schemeRestrictedOperations: [], schemeNeedsGeneralCapability: false,

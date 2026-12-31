@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+process.env.AUTH_IDENTITY_SECRET = require('node:crypto').randomBytes(32).toString('hex');
 process.env.DB_USER ||= 'test-only';
 process.env.DB_PASSWORD ||= 'test-only';
 const rescoreImpact = require('../src/modules/scoring/services/rescoreImpact');
@@ -61,6 +62,15 @@ const connection = {
     }
     if (normalized.startsWith('SELECT id, rule_id, scorer_subject_key, target_subject_key, scorer_person_id, revision_number FROM score_records')) {
       return [records.filter(row => row.org_id === undefined || row.org_id === params[0]).filter(row => row.rule_id === params[1])];
+    }
+    if (normalized.startsWith('SELECT id, org_id, activity_id, rule_id') && normalized.includes('FROM score_records')) {
+      return [records.filter(row => params[1].includes(row.id)).map(row => ({ ...row, org_id: 'org-1' }))];
+    }
+    if (normalized.includes('FROM score_answers')) return [[]];
+    if (normalized.startsWith('INSERT INTO scoring_audit_history')) {
+      assert.equal(params[0].length, 2);
+      assert.doesNotMatch(JSON.stringify(params), /calculation_context_snapshot|template-1/);
+      return [{ affectedRows: params[0].length }];
     }
     if (normalized.startsWith('DELETE FROM score_records')) {
       const ids = new Set(params.slice(1));

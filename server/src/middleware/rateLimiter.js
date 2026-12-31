@@ -18,7 +18,8 @@ function createRateLimiter(options) {
 
   return function rateLimiter(req, res, next) {
     const now = Date.now();
-    const routePath = normalizeRoutePath(req.path);
+    const telemetry = /^\/api\/operationEvents\/?$/i.test(req.path);
+    const routePath = telemetry ? '/api/operationEvents' : normalizeRoutePath(req.path);
   const isLoginPath = routePath === '/api/userLogin'
       || routePath === '/api/adminLogin'
       || routePath === '/api/auth/wechat/session'
@@ -28,7 +29,8 @@ function createRateLimiter(options) {
       || routePath === '/api/auth/password/session'
       || routePath === '/api/auth/recovery/start'
       || routePath === '/api/auth/recovery/complete';
-    const maxRequests = isLoginPath ? loginMax : defaultMax;
+    // 校园网出口可能共用地址，操作事件另受已认证账号及进程吞吐量限制。
+    const maxRequests = telemetry ? 1800 : isLoginPath ? loginMax : defaultMax;
     const key = String(req.ip || '-') + ':' + routePath;
     let bucket = buckets.get(key);
 

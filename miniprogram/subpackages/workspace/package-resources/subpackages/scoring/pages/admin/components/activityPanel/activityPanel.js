@@ -1,12 +1,12 @@
 const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
-const pickerList=require('../../../../../../utils/pickerList');
+const pickerList=require('../../../../../../../../../utils/pickerList');
 const personnel=require('../../../../../../../../../locales/zh-CN/personnelPicker');
 const workGroupScope=require('../../../../../../utils/workGroupScope');
 const relations=require('../../../../../../../../../locales/zh-CN/identityNatureRelations');
 const extension=require('../../../../../../locales/zh-CN/scoringExtension');
 const{formatDateTextOnly}=require('../../../../../../utils/hrProfileDate');
 Component({
-behaviors:[pageKeyboardBehavior],
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!onActivityFieldInput onActivityObjectInput'),pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 localeCopy:Object,

@@ -61,6 +61,8 @@ function createHarness() {
       if (id.endsWith('/actionFeedback')) return () => wxStub.showModal();
       if (id.indexOf('locales/zh-CN/generated') >= 0) return require(path.resolve(moduleDir, id));
       if (id === '../../../../../locales/zh-CN/home' || id === '../../../../../locales/zh-CN/authorization'
+        || id === '../../../../../locales/zh-CN/requestFeedback'
+        || id === '../../../../../utils/operationEvents'
         || id === '../../../../../utils/hrProfileStatusView' || id === '../../../../../utils/dialogFocus') {
         return require(path.resolve(moduleDir, id));
       }

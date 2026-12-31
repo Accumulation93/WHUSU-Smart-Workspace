@@ -32,6 +32,8 @@ const LARGE_JSON_ROUTES = new Set([
 ]);
 
 function resolveJsonBodyLimit(routePath) {
+  // 操作上报最多 16 条短标识。与 Express 默认的大小写、末尾斜线匹配保持一致。
+  if (/^\/api\/operationEvents\/?$/i.test(routePath)) return 8 * 1024;
   return LARGE_JSON_ROUTES.has(String(routePath || '')) ? LARGE_JSON_BODY_BYTES : DEFAULT_JSON_BODY_BYTES;
 }
 

@@ -47,7 +47,7 @@ const {
 const { createNotification } = require('../utils/notificationHelper');
 const requestDeduplication = require('../../../utils/requestDeduplication');
 const { resolveCurrentActor } = require('../../../core/services/currentActor');
-const authorizationIdentity = require('../../../core/models/authorizationIdentity');
+const { isDeepStrictEqual } = require('node:util');
 const directApprovalActor = require('../services/directApprovalActor');
 const auditDirectApproval = require('../services/auditDirectApproval');
 const unifiedIdentityModel = require('../../../core/models/unifiedIdentity');
@@ -75,6 +75,7 @@ const {
   applyDesignationOverride,
   effectiveConditionsForAuthorization
 } = require('../services/auditWorkflowPolicy');
+const { collectConditionReferences, collectDisplayReferences, conditionFacts } = require('../utils/auditConditionFacts');
 
 const { matchesAnyCondition } = submissionStepModel;
 
@@ -317,7 +318,7 @@ async function resolveAuditAssignmentActor(req, db) {
       if (error.code !== 'authorization_forbidden') throw error;
     }
   }
-  const actorResult = await resolveCurrentActor(req);
+  const actorResult = await resolveCurrentActor(req, db);
   if (!actorResult.ok || actorResult.actor.type !== 'user') {
     return { ok: false, actorResult };
   }
@@ -344,6 +345,13 @@ function submissionRecipient(submission) {
   return snapshot?.systemRole === 'super_admin' && snapshot.adminGrantId
     ? { recipientType: 'admin', recipientId: snapshot.adminGrantId }
     : { hrId: submission.submitted_by };
+}
+
+async function loadHrNameMap(ids, connection) {
+  const names = {};
+  const rows = await hrInfoModel.getNamesByIds([...ids], connection);
+  for (const row of rows) names[row.id] = safeString(row.name);
+  return names;
 }
 
 function submissionAuthorName(submission, hrMap) {
@@ -458,13 +466,7 @@ router.post('/listPendingApprovals', async (req, res) => {
     }
     const steps = await visiblePendingSteps(req, actorContext);
 
-    // Load submitter names
-    const submitterIds = [...new Set(steps.map((s) => s.submitted_by))];
-    const hrMap = {};
-    if (submitterIds.length) {
-      const hrRows = await hrInfoModel.getByIds(submitterIds);
-      for (const hr of hrRows) hrMap[hr.id] = safeString(hr.name);
-    }
+    const hrMap = await loadHrNameMap(new Set(steps.map(s => s.submitted_by)));
 
     const result = steps.map((s) => ({
       id: safeString(s.id),
@@ -492,6 +494,27 @@ router.post('/listPendingApprovals', async (req, res) => {
 // ═══════════════════════════════════════════════════
 // Start Submission
 // ═══════════════════════════════════════════════════
+
+// 同一次创建的重试必须指向同一申请。只比较实际提交内容，忽略对象字段顺序，
+// 保留附件和步骤顺序。账号、岗位取自登录态及事务内锁定的工作角色。
+function submissionCreateRequest(req, orgId, assignment, operationType, payload) {
+  const clientRequestId = requestDeduplication.normalizeClientRequestId(req.body.clientRequestId);
+  const actorKey = 'user:' + assignment.hr_id;
+  const resourceId = clientRequestId ? requestDeduplication.stableResourceId(operationType, [
+    orgId, actorKey, req.authAccount.id, assignment.assignment_id, clientRequestId,
+    JSON.stringify(payload, (key, value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.keys(value).sort().map(field => [field, value[field]]));
+    })
+  ]) : generateId();
+  return { orgId, actorKey, operationType, clientRequestId, resourceId };
+}
+
+function submissionCreateReceipt({ response, resourceId }) {
+  // 仅返回同一申请已经写完的成功回执，不能只凭占位行上的资源编号推断提交成功。
+  return response?.status === 'success' && response.id === resourceId && response.submissionNumber
+    ? response : { status: 'request_in_progress' };
+}
 
 // startAuditSubmission — Create a new submission from a template
 router.post('/startAuditSubmission', async (req, res) => {
@@ -526,7 +549,7 @@ router.post('/startAuditSubmission', async (req, res) => {
     }
 
     // Load template
-    let template = await flowTemplateModel.getById(templateId);
+    let template = await flowTemplateModel.getById(templateId, conn);
     if (!template) {
       return res.json({ status: 'not_found', message: localeCopy.copy_bb180253a4 });
     }
@@ -545,7 +568,7 @@ router.post('/startAuditSubmission', async (req, res) => {
       return res.json({ status: 'forbidden', message: localeCopy.copy_bc75efaa89 });
     }
 
-    let templateSteps = await flowTemplateStepModel.getByTemplateId(templateId);
+    let templateSteps = await flowTemplateStepModel.getRowsByTemplateId(templateId, conn);
     if (!templateSteps.length) {
       return res.json({ status: 'invalid_params', message: localeCopy.copy_f428da1450 });
     }
@@ -578,7 +601,7 @@ router.post('/startAuditSubmission', async (req, res) => {
       try { starterConditions = JSON.parse(template.starter_conditions_json); } catch (_) { starterConditions = []; }
     }
     if (!Array.isArray(starterConditions)) starterConditions = [];
-    templateSteps = template ? await flowTemplateStepModel.getByTemplateId(templateId, conn) : [];
+    templateSteps = template ? await flowTemplateStepModel.getRowsByTemplateId(templateId, conn) : [];
     if (!submitterFull || !template || !template.is_active
       || !templateSteps.length
       || !matchesStarter(template, starterConditions, submitterFull)) {
@@ -594,19 +617,14 @@ router.post('/startAuditSubmission', async (req, res) => {
     }), orgId);
 
     // Create submission
-    const submissionId = generateId();
-    const dedupClaim = await requestDeduplication.claim(conn, {
-      orgId,
-      actorKey: 'user:' + hrId,
-      operationType: 'start_audit',
-      clientRequestId: req.body.clientRequestId,
-      resourceId: submissionId
+    const createRequest = submissionCreateRequest(req, orgId, submitterFull, 'start_audit', {
+      templateId, title, description, files: uploadedFiles, stepOverrides
     });
+    const submissionId = createRequest.resourceId;
+    const dedupClaim = await requestDeduplication.claim(conn, createRequest);
     if (!dedupClaim.claimed) {
       await conn.commit();
-      return res.json(dedupClaim.response || {
-        status: 'success', id: dedupClaim.resourceId, message: localeCopy.copy_16580ff4c7, idempotent: true
-      });
+      return res.json(submissionCreateReceipt(dedupClaim));
     }
     const submissionNumber = await submissionModel.generateSubmissionNumber(conn);
     await submissionModel.create(submissionId, {
@@ -734,17 +752,12 @@ router.post('/startAuditSubmission', async (req, res) => {
       submissionNumber,
       message: localeCopy.copy_5a31c906d7
     };
-    await requestDeduplication.complete(conn, {
-      ...dedupClaim,
-      resourceId: submissionId,
-      orgId,
-      actorKey: 'user:' + hrId,
-      operationType: 'start_audit'
-    }, response);
+    await requestDeduplication.complete(conn, { ...createRequest, ...dedupClaim }, response);
     await conn.commit();
     res.json(response);
   } catch (e) {
     await conn.rollback();
+    if (e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT') return res.status(409).json({ status: 'conflict' });
     if (e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     if (e && e.code === 'AUDIT_STEP_CONDITIONS_REQUIRED') {
       return res.json({ status: 'invalid_params', message: e.message });
@@ -796,19 +809,14 @@ router.post('/startAdHocAudit', async (req, res) => {
       });
     }), orgId);
 
-    const submissionId = generateId();
-    const dedupClaim = await requestDeduplication.claim(conn, {
-      orgId,
-      actorKey: 'user:' + hrId,
-      operationType: 'start_ad_hoc_audit',
-      clientRequestId: req.body.clientRequestId,
-      resourceId: submissionId
+    const createRequest = submissionCreateRequest(req, orgId, submitterAssignment, 'start_ad_hoc_audit', {
+      title, description, files: uploadedFiles, steps
     });
+    const submissionId = createRequest.resourceId;
+    const dedupClaim = await requestDeduplication.claim(conn, createRequest);
     if (!dedupClaim.claimed) {
       await conn.commit();
-      return res.json(dedupClaim.response || {
-        status: 'success', id: dedupClaim.resourceId, message: localeCopy.copy_828cc5bcd7, idempotent: true
-      });
+      return res.json(submissionCreateReceipt(dedupClaim));
     }
     const submissionNumber = await submissionModel.generateSubmissionNumber(conn);
     await submissionModel.create(submissionId, {
@@ -910,17 +918,12 @@ router.post('/startAdHocAudit', async (req, res) => {
     }, conn);
 
     const response = { status: 'success', id: submissionId, submissionNumber, message: localeCopy.copy_828cc5bcd7 };
-    await requestDeduplication.complete(conn, {
-      ...dedupClaim,
-      resourceId: submissionId,
-      orgId,
-      actorKey: 'user:' + hrId,
-      operationType: 'start_ad_hoc_audit'
-    }, response);
+    await requestDeduplication.complete(conn, { ...createRequest, ...dedupClaim }, response);
     await conn.commit();
     res.json(response);
   } catch (e) {
     await conn.rollback();
+    if (e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT') return res.status(409).json({ status: 'conflict' });
     if (e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     if (e && e.code === 'AUDIT_STEP_CONDITIONS_REQUIRED') {
       return res.json({ status: 'invalid_params', message: e.message });
@@ -951,24 +954,23 @@ function resolveMultiNames(rawIds, map) {
   return ids.map(function(id) { return map[id] || id; }).filter(Boolean).join('、');
 }
 
+async function loadNatureMap(orgId, needed, connection = pool) {
+  if (!needed) return {};
+  const rows = await require('../../../core/models/assignmentNature').list(connection, orgId);
+  return Object.fromEntries(rows.map(row => [row.id, row.name]));
+}
+
 /**
- * Build human-readable display strings from step conditions JSON.
+ * Build human-readable display strings from step conditions.
  * Resolves all IDs to names using provided lookup maps.
- * @param {string|null} conditionsJson - Raw step_conditions_json
+ * @param {Array} conditions
  * @param {object} maps - { hrMap, identityMap, deptMap, wgMap }
  * @returns {object} { displayParts, approverDesc }
  */
-function buildStepConditionsDisplay(conditionsJson, maps) {
+function buildStepConditionsDisplay(conditions, maps) {
   const { hrMap, identityMap, deptMap, wgMap } = maps;
   let displayParts = [];
   let approverDesc = '';
-
-  if (!conditionsJson) return { displayParts, approverDesc, conditionFacts: [] };
-
-  let conditions;
-  try {
-    conditions = typeof conditionsJson === 'string' ? JSON.parse(conditionsJson) : conditionsJson;
-  } catch (_) { return { displayParts, approverDesc, conditionFacts: [] }; }
 
   if (!Array.isArray(conditions) || !conditions.length) return { displayParts, approverDesc, conditionFacts: [] };
   conditions = effectiveConditionsForAuthorization(conditions);
@@ -1026,247 +1028,171 @@ function buildStepConditionsDisplay(conditionsJson, maps) {
   }
 
   approverDesc = displayParts.join(' 或 ');
-  return { displayParts, approverDesc, conditionFacts: require('../utils/auditConditionFacts').conditionFacts(conditions, maps) };
+  return { displayParts, approverDesc, conditionFacts: conditionFacts(conditions, maps) };
 }
 
 const editableStatuses = ['draft', 'pending', 'rejected', 'withdrawn'];
 
-// 申请人的可修改详情和超时回读共用一个只读快照，版本只由该次返回的记录生成。
-// 审批人等普通查看路径不增加事务，权限判定仍使用下方的实际申请和当前工作角色。
-async function readEditSnapshot(submissionId) {
-  return pool.withTransaction(async conn => {
-    const submission = await submissionModel.getById(submissionId, conn);
-    if (!submission) return null;
-    const steps = await submissionStepModel.getBySubmissionId(submissionId, conn);
-    const events = await auditEventModel.getBySubmissionId(submissionId, conn);
-    const files = await submissionFileModel.getBySubmissionId(submissionId, conn);
-    return { submission, steps, events, files };
+// 两次读取使用独立事务。首次获准后读取展示字典，最终复查时重新读取工作角色、业务关系、
+// 申请及签章元数据。不会把第一次的权限会话带出事务，也不从签章表读取原图。
+async function readSubmissionDetail(req, conn, orgId, submissionId, authorizationReference) {
+  const detailActorResult = await resolveCurrentActor(req, conn);
+  if (!detailActorResult.ok) {
+    return { status: detailActorResult.status || 'forbidden', message: detailActorResult.message || localeCopy.copy_c22a252e97 };
+  }
+  const currentActor = detailActorResult.actor;
+  const detailActor = currentActor.type === 'user' ? currentActor : null;
+  const admin = currentActor.type === 'admin' ? currentActor.profile : null;
+  const detailAssignment = detailActor
+    ? await resolveActorAssignment(detailActor, orgId, conn)
+    : currentActor.adminLevel === 'super_admin' && (await resolveAuditAssignmentActor(req, conn)).assignment;
+  if ((!detailActor?.id || !detailAssignment) && !admin && !authorizationReference) {
+    return { status: 'forbidden', message: localeCopy.copy_c22a252e97 };
+  }
+  const submission = await submissionModel.getById(submissionId, conn);
+  if (!submission) return { status: 'not_found', message: localeCopy.copy_780fb113f1 };
+  const steps = await submissionStepModel.getBySubmissionId(submissionId, conn);
+  const events = await auditEventModel.getBySubmissionId(submissionId, conn);
+  const hasHistoricalApprovalEvent = events.some(function(event) {
+    return event.event_type === 'approve' || event.event_type === 'reject'
+      ? eventMatchesAssignment(event, steps, detailAssignment && detailAssignment.assignment_id)
+      : false;
   });
+
+  // Check access: submitter, approver in any step, or admin
+  const isSubmitter = Boolean(detailAssignment) && submissionMatchesSubmitterAssignment(
+    submission,
+    detailAssignment.assignment_id
+  );
+  let isApprover = hasHistoricalApprovalEvent;
+
+  // Check identity-based matching — always run so submitter-as-approver is detected
+  // Also runs for admins so they get properly identified as approvers when their identity matches
+  if (!isApprover && detailAssignment) {
+    const approverInfo = detailAssignment;
+    const submitterInfo = await getSubmissionSubmitterAssignments(submission, orgId, conn);
+    // Only check CURRENT pending steps (at current_step_index).
+    // Don't match against already-approved or future steps — the user
+    // must match the step that is actually waiting for approval.
+    for (const s of submitterInfo.length ? steps : []) {
+      if (s.status !== 'pending') continue;
+      if (s.sort_order !== submission.current_step_index) continue;
+      if (!s.step_conditions_json) continue;
+      try {
+        const conds = JSON.parse(s.step_conditions_json);
+        if (matchesAnyCondition(conds, approverInfo, submitterInfo)) {
+          isApprover = true; break;
+        }
+      } catch (_) {
+        // 历史步骤只使用不可变快照；缺失或损坏时失败关闭。
+      }
+    }
+  }
+  const activeSession = await auditManagementAuthorization.session(conn, orgId, authorizationReference, { readOnly: true });
+  const allowed = (action, businessGranted) => activeSession.check({
+    capability: 'audit.submissions.' + action,
+    resource: { id: submissionId, type: 'audit.submissions', organizationId: orgId },
+    requestedFields: [], businessAllowed: true, businessGranted, legacyAllowed: false
+  }).allowed;
+  if (activeSession ? !allowed('read', isSubmitter || isApprover) : !isSubmitter && !isApprover && !admin) {
+    return { status: 'forbidden', message: localeCopy.copy_534ae184dc };
+  }
+  const files = await submissionFileModel.getCurrentMetadataBySubmissionId(submissionId, conn);
+  const currentFileIds = new Set(files.map(file => safeString(file.id)));
+  const signatures = (await submissionSignatureModel.getBySubmissionId(submissionId, conn))
+    .filter(signature => currentFileIds.has(safeString(signature.file_id)));
+  return { facts: { submission, steps, events, files, signatures }, detailAssignment, admin, isSubmitter, isApprover,
+    allowed, activeSession };
 }
 
 // getSubmissionDetail
 router.post('/getSubmissionDetail', async (req, res) => {
   try {
-    const detailActorResult = await resolveCurrentActor(req);
-    if (!detailActorResult.ok) {
-      return res.json({ status: detailActorResult.status || 'forbidden', message: detailActorResult.message || localeCopy.copy_c22a252e97 });
-    }
-    const currentActor = detailActorResult.actor;
-    const detailActor = currentActor.type === 'user'
-      ? currentActor
-      : null;
-    const hrId = detailActor ? detailActor.id : null;
-    const admin = currentActor.type === 'admin' ? currentActor.profile : null;
-    const authorizationReference = req.unifiedAuthorization?.reference;
-    const orgId = await getCurrentOrgId();
-    const detailAssignment = detailActor
-      ? await resolveActorAssignment(detailActor, orgId)
-      : currentActor.adminLevel === 'super_admin' && (await resolveAuditAssignmentActor(req)).assignment;
-    if ((!hrId || !detailAssignment) && !admin && !authorizationReference) {
-      return res.json({ status: 'forbidden', message: localeCopy.copy_c22a252e97 });
-    }
-
     const submissionId = safeString(req.body.submissionId);
     if (!submissionId) return res.json({ status: 'invalid_params', message: localeCopy.copy_fa1dcca5ac });
-
     if (!validEditCheck(req.body)) return res.json({ status: 'invalid_params' });
-    let submission = await submissionModel.getById(submissionId);
-    if (!submission) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
+    const orgId = await getCurrentOrgId();
+    const authorizationReference = req.unifiedAuthorization?.reference;
+    const initial = await pool.withTransaction(async conn => {
+      const detail = await readSubmissionDetail(req, conn, orgId, submissionId, authorizationReference);
+      if (detail.status) return detail;
+      const { submission, steps, events, signatures } = detail.facts;
+      const { allHrIds, identityIds, deptIdSet, wgIdSet, conditionsByStep, needsNatures } =
+        collectDisplayReferences(steps, { legacyCsv: true });
+      allHrIds.add(submission.submitted_by);
+      signatures.forEach((s) => allHrIds.add(s.signer_hr_id));
+      events.forEach((e) => { if (e.operator_hr_id) allHrIds.add(e.operator_hr_id); });
+      const hrMap = await loadHrNameMap(allHrIds, conn);
 
-    let snapshot;
-    if ((editableStatuses.includes(submission.status) || req.body.editRequestId)
-      && detailAssignment && submissionMatchesSubmitterAssignment(submission, detailAssignment.assignment_id)) {
-      snapshot = await readEditSnapshot(submissionId);
-      if (!snapshot) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
-      submission = snapshot.submission;
-    }
-    const steps = snapshot ? snapshot.steps : await submissionStepModel.getBySubmissionId(submissionId);
-    // 审批历史入口的访问依据是实际审批事件，而不是当前待处理步骤。
-    // 身份条件审批可能没有把当前人写进 approver_hr_id，且记录打开时当前步骤已经推进，
-    // 只检查 pending step 会把本人已经处理过的记录错误拦截为“没有查看权限”。
-    const events = snapshot ? snapshot.events : await auditEventModel.getBySubmissionId(submissionId);
-    const hasHistoricalApprovalEvent = events.some(function(event) {
-      return event.event_type === 'approve' || event.event_type === 'reject'
-        ? eventMatchesAssignment(event, steps, detailAssignment && detailAssignment.assignment_id)
-        : false;
+      // Load template name if applicable
+      let templateName = '';
+      if (submission.template_id) {
+        const template = await flowTemplateModel.getById(submission.template_id, conn);
+        templateName = template ? safeString(template.name) : '';
+      }
+      const identityMap = {};
+      if (identityIds.size) {
+        const [identRows] = await conn.query(
+          'SELECT id, name FROM identities WHERE id IN (?) AND org_id = ?',
+          [[...identityIds], orgId]
+        );
+        for (const ident of identRows) identityMap[ident.id] = safeString(ident.name);
+      }
+
+      const deptMap = {}, wgMap = {};
+      const natureMap = await loadNatureMap(orgId, needsNatures, conn);
+      if (deptIdSet.size) {
+        const [deptRows] = await conn.query(
+          'SELECT id, name FROM departments WHERE id IN (?) AND org_id = ?',
+          [[...deptIdSet], orgId]
+        );
+        for (const d of deptRows) deptMap[d.id] = safeString(d.name);
+      }
+      if (wgIdSet.size) {
+        const [wgRows] = await conn.query(
+          'SELECT id, name FROM work_groups WHERE id IN (?) AND org_id = ?',
+          [[...wgIdSet], orgId]
+        );
+        for (const w of wgRows) wgMap[w.id] = safeString(w.name);
+      }
+      return { facts: detail.facts, templateName, conditionsByStep, hrMap, identityMap, deptMap, wgMap, natureMap };
     });
+    if (initial.status) return res.json(initial);
 
-    // Check access: submitter, approver in any step, or admin
-    const isSubmitter = Boolean(detailAssignment) && submissionMatchesSubmitterAssignment(
-      submission,
-      detailAssignment.assignment_id
-    );
-    let isApprover = hasHistoricalApprovalEvent;
-
-    // Check identity-based matching — always run so submitter-as-approver is detected
-    // Also runs for admins so they get properly identified as approvers when their identity matches
-    if (!isApprover && detailAssignment) {
-      const approverInfo = detailAssignment;
-      const submitterInfo = await getSubmissionSubmitterAssignments(submission, orgId);
-      // Only check CURRENT pending steps (at current_step_index).
-      // Don't match against already-approved or future steps — the user
-      // must match the step that is actually waiting for approval.
-      for (const s of submitterInfo.length ? steps : []) {
-        if (s.status !== 'pending') continue;
-        if (s.sort_order !== submission.current_step_index) continue;
-        if (!s.step_conditions_json) continue;
-        try {
-          const conds = JSON.parse(s.step_conditions_json);
-          if (matchesAnyCondition(conds, approverInfo, submitterInfo)) {
-            isApprover = true; break;
-          }
-        } catch (_) {
-          // 历史步骤只使用不可变快照；缺失或损坏时失败关闭。
-        }
+    // 不能只比对秒级更新时间。同一秒内可转交、撤回或重提，附件和步骤也能独立变化。
+    const final = await pool.withTransaction(async conn => {
+      const detail = await readSubmissionDetail(req, conn, orgId, submissionId, authorizationReference);
+      if (detail.status) return detail;
+      if (!isDeepStrictEqual(detail.facts, initial.facts)) return { status: 'conflict' };
+      const { activeSession, allowed, detailAssignment, admin, isSubmitter, isApprover } = detail;
+      const { submission, steps } = detail.facts;
+      let currentPendingStep = null;
+      for (const candidate of steps) {
+        if (candidate.status !== 'pending' || candidate.sort_order !== submission.current_step_index) continue;
+        if (!currentPendingStep || (candidate.round || 1) > (currentPendingStep.round || 1)) currentPendingStep = candidate;
       }
-    }
-
-    const detailDecision = await auditManagementAuthorization.readDecision(
-      orgId, authorizationReference, 'audit.submissions', 'read', submissionId,
-      { businessGranted: isSubmitter || isApprover });
-    if (detailDecision ? !detailDecision.allowed : (!isSubmitter && !isApprover && !admin)) {
-      return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
-    }
-
-    // 当前待处理步骤是否由当前岗位负责：必须与 approveStep 的授权判断同源。
-    // userIsApprover 只代表"看过或处理过这条申请"，不代表当前步骤归他处理，
-    // 不能用来决定是否显示通过/驳回入口。
-    let currentPendingStep = null;
-    for (const candidate of steps) {
-      if (candidate.status !== 'pending') continue;
-      if (candidate.sort_order !== submission.current_step_index) continue;
-      if (!currentPendingStep || (candidate.round || 1) > (currentPendingStep.round || 1)) {
-        currentPendingStep = candidate;
+      // 历史参与仅允许查看，当前步骤仍使用与实际审批相同的条件校验。
+      let canApproveCurrentStep = false;
+      if (detailAssignment && currentPendingStep) {
+        const currentAuthorization = await checkStepAuthorization(currentPendingStep, submission, detailAssignment, conn);
+        canApproveCurrentStep = currentAuthorization.authorized === true && (!activeSession || allowed('approve', true));
       }
-    }
-    let canApproveCurrentStep = false;
-    if (detailAssignment && currentPendingStep) {
-      const currentAuthorization = await checkStepAuthorization(currentPendingStep, submission, detailAssignment);
-      canApproveCurrentStep = currentAuthorization.authorized === true;
-      if (canApproveCurrentStep && authorizationReference) {
-        const approvalDecision = await auditManagementAuthorization.readDecision(orgId, authorizationReference,
-          'audit.submissions', 'approve', submissionId, { businessGranted: true });
-        canApproveCurrentStep = approvalDecision.allowed;
-      }
-    }
-    const directActor = submission.status === 'in_progress' && admin && authorizationReference
-      ? await authorizationIdentity.loadActor(pool, authorizationReference) : null;
-    const directSteps = directActor?.unifiedAuthorization && directActor.isSuper && currentPendingStep
-      ? auditDirectApproval.remainingSteps(steps, submission, currentPendingStep.id) : [];
-    const directApprovalSteps = auditDirectApproval.describe(directSteps);
-
-    const files = snapshot ? snapshot.files : await submissionFileModel.getBySubmissionId(submissionId);
-    const currentFileIds = new Set(files.map(function(file) { return safeString(file.id); }));
-    const signatures = (await submissionSignatureModel.getBySubmissionId(submissionId))
-      .filter(function(signature) { return currentFileIds.has(safeString(signature.file_id)); });
-    // Load HR names
-    const allHrIds = new Set();
-    allHrIds.add(submission.submitted_by);
-    steps.forEach(function(s) { if (s.approver_hr_id) addCsvToSet(s.approver_hr_id, allHrIds); });
-    signatures.forEach((s) => allHrIds.add(s.signer_hr_id));
-    events.forEach((e) => { if (e.operator_hr_id) allHrIds.add(e.operator_hr_id); });
-    const hrMap = {};
-    if (allHrIds.size) {
-      const hrRows = await hrInfoModel.getByIds([...allHrIds]);
-      for (const hr of hrRows) {
-        hrMap[hr.id] = safeString(hr.name);
-      }
-    }
-
-    // Load template name if applicable
-    let templateName = '';
-    if (submission.template_id) {
-      const template = await flowTemplateModel.getById(submission.template_id);
-      templateName = template ? safeString(template.name) : '';
-    }
-
-    // Helper: add comma-separated IDs to a Set
-    function addCsvToSet(csv, targetSet) {
-      if (!csv) return;
-      String(csv).split(',').forEach(function(id) {
-        let tid = id.trim();
-        if (tid) targetSet.add(tid);
-      });
-    }
-
-    // Load identity names — split comma-separated IDs
-    const identityIds = new Set();
-    steps.forEach(function(s) { addCsvToSet(s.approver_identity_id, identityIds); });
-    const deptIdSet = new Set();
-    steps.forEach(function(s) { addCsvToSet(s.scope_department_id, deptIdSet); });
-    const wgIdSet = new Set();
-    steps.forEach(function(s) { addCsvToSet(s.scope_work_group_id, wgIdSet); });
-    const hrIdSet = new Set();
-    // Also collect from step_conditions_json
-    for (const s of steps) {
-      if (s.step_conditions_json) {
-        try {
-          const conds = JSON.parse(s.step_conditions_json);
-          if (Array.isArray(conds)) {
-            for (const c of conds) {
-              if (c.conditionType === 'person' && c.personHrIds) {
-                addCsvToSet(c.personHrIds, hrIdSet);
-              } else {
-                // identity_scope or unknown type — treat as identity_scope
-                addCsvToSet(c.specificIdentityId, identityIds);
-                addCsvToSet(c.specificDepartmentId, deptIdSet);
-                addCsvToSet(c.specificWorkGroupId, wgIdSet);
-              }
-            }
-          }
-        } catch (_) { }
-      }
-    }
-    const identityMap = {};
-    if (identityIds.size) {
-      const [identRows] = await pool.query(
-        'SELECT id, name FROM identities WHERE id IN (?) AND org_id = ?',
-        [[...identityIds], orgId]
-      );
-      for (const ident of identRows) identityMap[ident.id] = safeString(ident.name);
-    }
-
-    const deptMap = {}, wgMap = {};
-    const natureMap = Object.fromEntries((await require('../../../core/models/assignmentNature').list(pool, orgId)).map(row => [row.id, row.name]));
-    if (deptIdSet.size) {
-      const [deptRows] = await pool.query(
-        'SELECT id, name FROM departments WHERE id IN (?) AND org_id = ?',
-        [[...deptIdSet], orgId]
-      );
-      for (const d of deptRows) deptMap[d.id] = safeString(d.name);
-    }
-    if (wgIdSet.size) {
-      const [wgRows] = await pool.query(
-        'SELECT id, name FROM work_groups WHERE id IN (?) AND org_id = ?',
-        [[...wgIdSet], orgId]
-      );
-      for (const w of wgRows) wgMap[w.id] = safeString(w.name);
-    }
-    if (hrIdSet.size) {
-      const hrCondRows = await hrInfoModel.getByIds([...hrIdSet]);
-      for (const hr of hrCondRows) {
-        if (!hrMap[hr.id]) hrMap[hr.id] = safeString(hr.name);
-      }
-    }
-
-    // 字典、签章与历史读取期间可能撤权，返回详情前再次核验当前工作角色。
-    const finalDetailDecision = await auditManagementAuthorization.readDecision(
-      orgId, authorizationReference, 'audit.submissions', 'read', submissionId,
-      { businessGranted: isSubmitter || isApprover });
-    if (finalDetailDecision && !finalDetailDecision.allowed) {
-      return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
-    }
-    let canUpdateSubmission = isSubmitter && editableStatuses.includes(submission.status);
-    let canWithdrawSubmission = isSubmitter && ['in_progress', 'rejected'].includes(submission.status);
-    if (authorizationReference && canUpdateSubmission) {
-      canUpdateSubmission = (await auditManagementAuthorization.readDecision(orgId, authorizationReference,
-        'audit.submissions', 'update', submissionId, { businessGranted: true })).allowed;
-    }
-    if (authorizationReference && canWithdrawSubmission) {
-      canWithdrawSubmission = (await auditManagementAuthorization.readDecision(orgId, authorizationReference,
-        'audit.submissions', 'cancel', submissionId, { businessGranted: true })).allowed;
-    }
+      const directActor = submission.status === 'in_progress' && admin && activeSession?.actor;
+      const directSteps = directActor?.unifiedAuthorization && directActor.isSuper && currentPendingStep
+        ? auditDirectApproval.remainingSteps(steps, submission, currentPendingStep.id) : [];
+      const canUpdateSubmission = isSubmitter && editableStatuses.includes(submission.status)
+        && (!activeSession || allowed('update', true));
+      const canWithdrawSubmission = isSubmitter && ['in_progress', 'rejected'].includes(submission.status)
+        && (!activeSession || allowed('cancel', true));
+      return { isSubmitter, isApprover, admin: !!admin, canApproveCurrentStep,
+        directApprovalSteps: auditDirectApproval.describe(directSteps), canUpdateSubmission, canWithdrawSubmission };
+    });
+    if (final.status) return res.json(final);
+    const { templateName, conditionsByStep, hrMap, identityMap, deptMap, wgMap, natureMap } = initial;
+    const { submission, steps, events, files, signatures } = initial.facts;
+    const { isSubmitter, isApprover, admin, canApproveCurrentStep, directApprovalSteps, canUpdateSubmission, canWithdrawSubmission } = final;
     const requestedEdit = isSubmitter && req.body.editRequestId ? editEventId(submission, req.body) : null;
+    const submittedContextSnapshot = parseSnapshot(submission.submitted_context_snapshot);
     res.json({
       status: 'success',
       userIsSubmitter: isSubmitter,
@@ -1303,8 +1229,8 @@ router.post('/getSubmissionDetail', async (req, res) => {
         submittedBy: safeString(submission.submitted_by),
         submittedPersonId: safeString(submission.submitted_person_id),
         submittedAssignmentId: safeString(submission.submitted_assignment_id),
-        submittedContextSnapshot: parseSnapshot(submission.submitted_context_snapshot),
-        submitterName: parseSnapshot(submission.submitted_context_snapshot)?.name
+        submittedContextSnapshot,
+        submitterName: submittedContextSnapshot?.name
           || hrMap[submission.submitted_by] || localeCopy.copy_8d3451355b,
         currentStepIndex: submission.current_step_index,
         resubmitMode: 'fresh',
@@ -1312,33 +1238,30 @@ router.post('/getSubmissionDetail', async (req, res) => {
         createdAt: submission.created_at,
         updatedAt: submission.updated_at
       },
-      steps: steps.map((s) => {
-        // Build condition display strings from step_conditions_json
+      steps: steps.map((s, index) => {
         const condDisplay = buildStepConditionsDisplay(
-          s.step_conditions_json,
+          conditionsByStep[index],
           { hrMap, identityMap, deptMap, wgMap, natureMap }
         );
 
-        // Build legacy approverDesc as fallback
-        let legacyApproverDesc = '';
-        // Resolve legacy identity field — may contain comma-separated IDs (multi-select)
-        const rawIdentId = (s.approver_identity_id || '').trim();
-        let identName = '';
-        if (rawIdentId) {
-          const identIds = rawIdentId.split(',').map(function(id) { return id.trim(); }).filter(Boolean);
-          const identNames = identIds.map(function(id) { return identityMap[id] || id; }).filter(Boolean);
-          identName = identNames.join('、');
+        // 旧步骤可能包含多个人。展示名称保留缺失编号，原审批人名单只列出能查到的姓名。
+        const rawHrId = (s.approver_hr_id || '').trim();
+        const personNames = [], originalApproverNames = [];
+        if (rawHrId) {
+          for (const token of rawHrId.split(',')) {
+            const id = token.trim(), name = hrMap[id];
+            if (name) originalApproverNames.push(name);
+            if (id) personNames.push(name || id);
+          }
         }
+        const approverName = rawHrId ? personNames.join('、') : localeCopy.copy_86bbf0d28e;
+        const identName = resolveMultiNames(s.approver_identity_id, identityMap);
+        const scopeDepartmentName = resolveMultiNames(s.scope_department_id, deptMap);
+        const scopeWorkGroupName = resolveMultiNames(s.scope_work_group_id, wgMap);
+        let legacyApproverDesc = '';
         const scopeType = (s.scope_type || '').trim();
         if (s.approver_type === 'specific_person') {
-          const rawHrId = (s.approver_hr_id || '').trim();
-          let personNames = '';
-          if (rawHrId) {
-            const hrIds = rawHrId.split(',').map(function(id) { return id.trim(); }).filter(Boolean);
-            const names = hrIds.map(function(id) { return hrMap[id] || id; }).filter(Boolean);
-            personNames = names.join('、');
-          }
-          legacyApproverDesc = localeCopy.copy_d3028048b3 + (personNames || localeCopy.copy_86bbf0d28e) + localeCopy.copy_7abed5378f;
+          legacyApproverDesc = localeCopy.copy_d3028048b3 + (approverName || localeCopy.copy_86bbf0d28e) + localeCopy.copy_7abed5378f;
         } else if (identName || scopeType) {
           // Always build from scope + identity, using fallback labels when names are missing
           const identLabel = identName || localeCopy.copy_5a83091c13;
@@ -1348,41 +1271,12 @@ router.post('/getSubmissionDetail', async (req, res) => {
             legacyApproverDesc = localeCopy.copy_fc98ff863c + identLabel + localeCopy.copy_7abed5378f;
           } else if (scopeType === 'same_work_group') {
             legacyApproverDesc = localeCopy.copy_d0348010eb + identLabel + localeCopy.copy_7abed5378f;
-          } else if (scopeType === 'specific_department') {
-            const dn = resolveMultiNames(s.scope_department_id, deptMap);
-            if (dn) {
-              legacyApproverDesc = localeCopy.copy_d3028048b3 + dn + ' ' + identLabel + localeCopy.copy_7abed5378f;
-            } else {
-              legacyApproverDesc = localeCopy.copy_d3028048b3 + identLabel + localeCopy.copy_7abed5378f;
-            }
-          } else if (scopeType === 'specific_work_group') {
-            const dn = resolveMultiNames(s.scope_department_id, deptMap);
-            const wn = resolveMultiNames(s.scope_work_group_id, wgMap);
-            const loc = [dn, wn].filter(Boolean).join('·');
-            if (loc) {
-              legacyApproverDesc = localeCopy.copy_d3028048b3 + loc + ' ' + identLabel + localeCopy.copy_7abed5378f;
-            } else {
-              legacyApproverDesc = localeCopy.copy_d3028048b3 + identLabel + localeCopy.copy_7abed5378f;
-            }
           } else {
-            legacyApproverDesc = localeCopy.copy_d3028048b3 + identLabel + localeCopy.copy_7abed5378f;
+            let loc = '';
+            if (scopeType === 'specific_department') loc = scopeDepartmentName;
+            if (scopeType === 'specific_work_group') loc = [scopeDepartmentName, scopeWorkGroupName].filter(Boolean).join('·');
+            legacyApproverDesc = localeCopy.copy_d3028048b3 + (loc ? loc + ' ' : '') + identLabel + localeCopy.copy_7abed5378f;
           }
-        }
-
-        // Resolve multi-select names for legacy flat fields
-        let approverNameDisplay = localeCopy.copy_86bbf0d28e;
-        let rawHrId2 = (s.approver_hr_id || '').trim();
-        if (rawHrId2) {
-          let hrIds2 = rawHrId2.split(',').map(function(id) { return id.trim(); }).filter(Boolean);
-          let hrNames2 = hrIds2.map(function(id) { return hrMap[id] || id; }).filter(Boolean);
-          approverNameDisplay = hrNames2.join('、');
-        }
-        let approverIdentityNameDisplay = '';
-        let rawIdentId2 = (s.approver_identity_id || '').trim();
-        if (rawIdentId2) {
-          let identIds2 = rawIdentId2.split(',').map(function(id) { return id.trim(); }).filter(Boolean);
-          let identNames2 = identIds2.map(function(id) { return identityMap[id] || id; }).filter(Boolean);
-          approverIdentityNameDisplay = identNames2.join('、');
         }
 
         return {
@@ -1391,15 +1285,15 @@ router.post('/getSubmissionDetail', async (req, res) => {
         stepName: safeString(s.step_name || s.name || ''),
         approverType: safeString(s.approver_type),
         approverHrId: safeString(s.approver_hr_id),
-        approverName: approverNameDisplay,
-        originalApproverNames: rawHrId2 ? rawHrId2.split(',').map(id => hrMap[id.trim()]).filter(Boolean) : [],
+        approverName,
+        originalApproverNames,
         approverIdentityId: safeString(s.approver_identity_id),
-        approverIdentityName: approverIdentityNameDisplay,
+        approverIdentityName: identName,
         scopeType: safeString(s.scope_type),
         scopeDepartmentId: safeString(s.scope_department_id),
-        scopeDepartmentName: resolveMultiNames(s.scope_department_id, deptMap),
+        scopeDepartmentName,
         scopeWorkGroupId: safeString(s.scope_work_group_id),
-        scopeWorkGroupName: resolveMultiNames(s.scope_work_group_id, wgMap),
+        scopeWorkGroupName,
         actionType: safeString(s.action_type),
         allowApproverDesignation: Number(s.allow_approver_designation) === 1,
         status: safeString(s.status),
@@ -2261,7 +2155,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
     const submissionId = safeString(req.body.submissionId);
     if (!submissionId) return res.json({ status: 'invalid_params', message: localeCopy.copy_fa1dcca5ac });
 
-    let submission = await submissionModel.getById(submissionId);
+    let submission = await submissionModel.getById(submissionId, conn);
     if (!submission) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
     if (submission.submitted_by !== hrId || !submissionMatchesSubmitterAssignment(
       submission,
@@ -2312,7 +2206,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
     let templateForEdit = null;
     if (newType === 'template') {
       if (!newTemplateId) return res.json({ status: 'invalid_params', message: localeCopy.copy_85cf825c00 });
-      templateForEdit = await flowTemplateModel.getById(newTemplateId);
+      templateForEdit = await flowTemplateModel.getById(newTemplateId, conn);
       if (!templateForEdit || !templateForEdit.is_active) {
         return res.json({ status: 'invalid_params', message: localeCopy.copy_479f3dbce7 });
       }
@@ -2324,10 +2218,10 @@ router.post('/updateAuditSubmission', async (req, res) => {
         || !matchesStarter(templateForEdit, starterConditionsForEdit, editorAssignment)) {
         return res.json({ status: 'forbidden', message: localeCopy.copy_bc75efaa89 });
       }
-      templateStepsForEdit = await flowTemplateStepModel.getByTemplateId(newTemplateId);
+      templateStepsForEdit = await flowTemplateStepModel.getRowsByTemplateId(newTemplateId, conn);
       if (!templateStepsForEdit.length) return res.json({ status: 'invalid_params', message: localeCopy.copy_f9f6b991ba });
       templateConditionsForEdit = buildTemplateConditionMap(
-        await flowTemplateStepConditionModel.getByTemplateId(newTemplateId)
+        await flowTemplateStepConditionModel.getByTemplateId(newTemplateId, conn)
       );
       if (requestedOverrides.length && Number(templateStepsForEdit[0].allow_approver_designation) !== 1) {
         return res.json({ status: 'invalid_params', message: localeCopy.copy_670f4a48f1 });
@@ -2355,7 +2249,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
         await conn.rollback();
         return res.json({ status: 'forbidden', message: localeCopy.copy_bc75efaa89 });
       }
-      templateStepsForEdit = await flowTemplateStepModel.getByTemplateId(newTemplateId, conn);
+      templateStepsForEdit = await flowTemplateStepModel.getRowsByTemplateId(newTemplateId, conn);
       if (!templateStepsForEdit.length) {
         await conn.rollback();
         return res.json({ status: 'invalid_params', message: localeCopy.copy_f9f6b991ba });
@@ -2629,7 +2523,7 @@ router.post('/resubmitAudit', async (req, res) => {
     const submissionId = safeString(req.body.submissionId);
     if (!submissionId) return res.json({ status: 'invalid_params', message: localeCopy.copy_fa1dcca5ac });
 
-    let submission = await submissionModel.getById(submissionId);
+    let submission = await submissionModel.getById(submissionId, conn);
     if (!submission) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
     if (submission.submitted_by !== hrId || !submissionMatchesSubmitterAssignment(
       submission,
@@ -2999,21 +2893,20 @@ router.post('/listAvailableFlowTemplates', async (req, res) => {
     }
     const submitterFull = actorContext.assignment;
 
-    const templates = await flowTemplateModel.getActive();
-    const result = [];
-
-    for (const t of templates) {
-      // Check if user is eligible to start this template
-      // Parse starter conditions
+    const templates = (await flowTemplateModel.getActive()).filter(t => {
       let starterConditions = [];
       if (t.starter_conditions_json) {
         try { starterConditions = JSON.parse(t.starter_conditions_json); } catch (_) {}
       }
       if (!Array.isArray(starterConditions)) starterConditions = [];
 
-      if (!matchesStarter(t, starterConditions, submitterFull)) continue;
+      return matchesStarter(t, starterConditions, submitterFull);
+    });
 
-      const steps = await flowTemplateStepModel.getByTemplateId(t.id);
+    const stepsByTemplate = await flowTemplateStepModel.getGroupedByTemplateIds(templates.map(t => t.id));
+    const result = [];
+    for (const t of templates) {
+      const steps = stepsByTemplate.get(t.id);
       if (!steps.length || steps.some(function(step) {
         const conditions = (step.conditions || []).map(function(condition) {
           return {
@@ -3069,29 +2962,11 @@ router.post('/previewTemplateSteps', async (req, res) => {
     }
 
     const templateSteps = await flowTemplateStepModel.getByTemplateId(templateId);
-    const allConditions = await flowTemplateStepConditionModel.getByTemplateId(templateId);
     if (!templateSteps.length) {
       return res.json({ status: 'invalid_params', message: localeCopy.copy_f9f6b991ba });
     }
 
-    // Group conditions by template_step_id
-    const stepConditionMap = {};
-    for (const c of allConditions) {
-      const sid = c.template_step_id;
-      if (!stepConditionMap[sid]) stepConditionMap[sid] = [];
-      stepConditionMap[sid].push({
-        conditionType: c.condition_type,
-        natureIds: natureRulePolicy.normalize(c.nature_ids),
-        personHrIds: c.person_hr_ids,
-        assignmentIds: c.assignment_ids,
-        departmentScope: c.department_scope,
-        specificDepartmentId: c.specific_department_id,
-        workGroupScope: c.work_group_scope,
-        specificWorkGroupId: c.specific_work_group_id,
-        identityScope: c.identity_scope,
-        specificIdentityId: c.specific_identity_id
-      });
-    }
+    const stepConditionMap = buildTemplateConditionMap(templateSteps.flatMap(step => step.conditions));
     if (templateSteps.some(function(step) {
       const conditions = stepConditionMap[step.id] || [];
       return !conditions.length || !validateStepShape({
@@ -3104,29 +2979,15 @@ router.post('/previewTemplateSteps', async (req, res) => {
 
     // Collect IDs to resolve names
     const orgId = await getCurrentOrgId();
-    const hrIdSet = new Set();
-    const identIdSet = new Set();
-    const deptIdSet = new Set();
-    const wgIdSet = new Set();
-
-    for (const sid in stepConditionMap) {
-      for (const cond of stepConditionMap[sid]) {
-        if (cond.conditionType === 'person' && cond.personHrIds) {
-          cond.personHrIds.split(',').forEach(function(id) { hrIdSet.add(id.trim()); });
-        } else {
-          if (cond.specificDepartmentId) cond.specificDepartmentId.split(',').forEach(function(id) { deptIdSet.add(id.trim()); });
-          if (cond.specificWorkGroupId) cond.specificWorkGroupId.split(',').forEach(function(id) { wgIdSet.add(id.trim()); });
-          if (cond.specificIdentityId) cond.specificIdentityId.split(',').forEach(function(id) { identIdSet.add(id.trim()); });
-        }
-      }
-    }
+    const { allHrIds: hrIdSet, identityIds: identIdSet, deptIdSet, wgIdSet, needsNatures } =
+      collectConditionReferences(Object.values(stepConditionMap));
 
     const identityMap = {};
     if (identIdSet.size) {
       const [idRows] = await pool.query('SELECT id, name FROM identities WHERE id IN (?) AND org_id = ?', [[...identIdSet], orgId]);
       for (const r of idRows) identityMap[r.id] = safeString(r.name);
     }
-    const natureMap = Object.fromEntries((await require('../../../core/models/assignmentNature').list(pool, orgId)).map(row => [row.id, row.name]));
+    const natureMap = await loadNatureMap(orgId, needsNatures);
     const deptMap = {};
     if (deptIdSet.size) {
       const [dRows] = await pool.query('SELECT id, name FROM departments WHERE id IN (?) AND org_id = ?', [[...deptIdSet], orgId]);
@@ -3137,11 +2998,7 @@ router.post('/previewTemplateSteps', async (req, res) => {
       const [wRows] = await pool.query('SELECT id, name FROM work_groups WHERE id IN (?) AND org_id = ?', [[...wgIdSet], orgId]);
       for (const r of wRows) wgMap[r.id] = safeString(r.name);
     }
-    const hrMap = {};
-    if (hrIdSet.size) {
-      const hrRows = await hrInfoModel.getByIds([...hrIdSet]);
-      for (const hr of hrRows) hrMap[hr.id] = safeString(hr.name);
-    }
+    const hrMap = await loadHrNameMap(hrIdSet);
 
     // Build step preview
     const previewSteps = templateSteps.sort((a, b) => a.sort_order - b.sort_order).map(function(ts, idx) {
@@ -3150,8 +3007,7 @@ router.post('/previewTemplateSteps', async (req, res) => {
       const actionLabel = actionMap[ts.action_type] || ts.action_type || localeCopy.copy_49cbf30d6b;
 
       // Build condition display using shared helper
-      const condJson = conds.length ? JSON.stringify(conds) : null;
-      const display = buildStepConditionsDisplay(condJson, { hrMap, identityMap, deptMap, wgMap, natureMap });
+      const display = buildStepConditionsDisplay(conds, { hrMap, identityMap, deptMap, wgMap, natureMap });
 
       return {
         stepIndex: Number(ts.sort_order) || idx + 1,
@@ -3255,8 +3111,16 @@ router.post('/markSubmissionRead', async (req, res) => {
     const submissionId = safeString(req.body.submissionId);
     if (!submissionId) return res.json({ status: 'invalid_params', message: localeCopy.copy_fa1dcca5ac });
 
-    await submissionModel.markOwnRead(hrId, actorContext.assignment.assignment_id,
-      require('../../../core/services/authorizationReference').referenceFromRequest(req), submissionId);
+    // 旧客户端仅发送申请编号。新版状态和步骤必须同时有效，不能因参数残缺退回旧行为。
+    const { readState } = req.body;
+    if (readState !== undefined && (!readState || typeof readState !== 'object' || Array.isArray(readState)
+      || !['draft', 'pending', 'in_progress', 'rejected', 'approved', 'withdrawn'].includes(readState.status)
+      || !Number.isInteger(readState.currentStepIndex) || readState.currentStepIndex < 0 || readState.currentStepIndex > 2147483647)) {
+      return res.json({ status: 'invalid_params' });
+    }
+    const marked = await submissionModel.markOwnRead(hrId, actorContext.assignment.assignment_id,
+      require('../../../core/services/authorizationReference').referenceFromRequest(req), submissionId, readState);
+    if (!marked) return res.json({ status: 'state_changed' });
 
     res.json({ status: 'success' });
   } catch (e) {
@@ -3321,13 +3185,7 @@ router.post('/listMyApprovalHistory', async (req, res) => {
       });
     }
 
-    // Load submitter names
-    const submitterIds = [...new Set(rows.map(r => r.submitted_by))];
-    const hrMap = {};
-    if (submitterIds.length) {
-      const hrRows = await hrInfoModel.getByIds(submitterIds);
-      hrRows.forEach(hr => { hrMap[hr.id] = safeString(hr.name); });
-    }
+    const hrMap = await loadHrNameMap(new Set(rows.map(row => row.submitted_by)));
 
     // Note: isUnread intentionally omitted — approval history no longer uses read/unread
     const result = rows.map(s => {
@@ -3391,8 +3249,7 @@ router.post('/listEligibleApprovers', async (req, res) => {
         (templateId && templateId !== String(editSubmission.template_id))) {
         return res.json({ status: 'invalid_params', message: localeCopy.copy_490b4fe026 });
       }
-      const editTemplateSteps = await flowTemplateStepModel.getByTemplateId(editSubmission.template_id);
-      const editTargetStep = editTemplateSteps.find(function(step) { return Number(step.sort_order) === 1; });
+      const editTargetStep = await flowTemplateStepModel.getFirstStepForDesignation(editSubmission.template_id);
       if (!editTargetStep) return res.json({ status: 'not_found', message: localeCopy.copy_7913354ccb });
       if (Number(editTargetStep.allow_approver_designation) !== 1) {
         return res.json({ status: 'forbidden', message: localeCopy.copy_670f4a48f1 });
@@ -3475,8 +3332,7 @@ router.post('/listEligibleApprovers', async (req, res) => {
       if (!template || !template.is_active) {
         return res.json({ status: 'not_found', message: localeCopy.copy_bb180253a4 });
       }
-      const templateSteps = await flowTemplateStepModel.getByTemplateId(templateId);
-      const targetStep = templateSteps.find(function(s) { return Number(s.sort_order) === stepIndex; });
+      const targetStep = await flowTemplateStepModel.getFirstStepForDesignation(templateId);
       if (!targetStep) {
         return res.json({ status: 'not_found', message: localeCopy.copy_7913354ccb });
       }

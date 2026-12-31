@@ -162,22 +162,6 @@ function isValidImmutableRule(rule) {
   return true;
 }
 
-function canonicalCsv(value) {
-  return safeString(value).split(',').map(function(item) {
-    return item.trim();
-  }).filter(Boolean).sort().join(',');
-}
-
-function canonicalRuleSignature(rule) {
-  return [
-    JSON.stringify(natureRulePolicy.normalize(rule.nature_ids)),
-    safeString(rule.assignment_id), safeString(rule.legacy_hr_id),
-    safeString(rule.department_scope), canonicalCsv(rule.specific_department_id),
-    safeString(rule.work_group_scope), canonicalCsv(rule.specific_work_group_id),
-    safeString(rule.identity_scope), canonicalCsv(rule.specific_identity_id)
-  ].join('|');
-}
-
 function buildSyntheticFlowsFromBookingRules(bookingRules) {
   const activeRules = (Array.isArray(bookingRules) ? bookingRules : []).filter(function(rule) {
     return safeString(rule && rule.rule_type) !== 'direct';
@@ -224,18 +208,6 @@ function buildSyntheticFlowsFromBookingRules(bookingRules) {
       steps: [step]
     };
   });
-}
-
-function canonicalStepContract(step) {
-  if (!step || safeString(step.approval_mode) !== 'hr_rule') return '';
-  const rules = Array.isArray(step.rules) ? step.rules : [];
-  if (!rules.length || rules.some(function(rule) { return !isValidImmutableRule(rule); })) return '';
-  return rules.map(canonicalRuleSignature).sort().join('||');
-}
-
-function stepsHaveEquivalentApprovalContract(previousStep, nextStep) {
-  const previous = canonicalStepContract(previousStep);
-  return Boolean(previous) && previous === canonicalStepContract(nextStep);
 }
 
 function immutableStep(step, index) {
@@ -374,15 +346,35 @@ function validateFlowState(state, flowsMap, snapshots) {
   return true;
 }
 
-function getSnapshotFlowSteps(booking, orgId, flowId) {
-  const parsed = parseFlowDefinitionSnapshot(booking, orgId);
+// 只在列表内复用同一行的不可变快照。每个身份仍独立读取流程状态并校验审批资格。
+function listFlowSnapshots(booking, orgId, reads) {
+  const saved = reads.get(booking);
+  if (saved && saved.orgId === orgId) return saved;
+  const parsed = {
+    orgId,
+    definition: parseFlowDefinitionSnapshot(booking, orgId),
+    history: parseSnapshotsResult(booking.approval_snapshots_json)
+  };
+  reads.set(booking, parsed);
+  return parsed;
+}
+
+// 姓名补写仅用于展示，不更改审批校验使用的原记录。
+function listApprovalHistory(booking, orgId, reads) {
+  const { history } = listFlowSnapshots(booking, orgId, reads);
+  return history.snapshots.map(item => item && typeof item === 'object' && !Array.isArray(item) && !item.approverName
+    ? { ...item } : item);
+}
+
+function getSnapshotFlowSteps(booking, orgId, flowId, reads) {
+  const parsed = reads ? listFlowSnapshots(booking, orgId, reads).definition : parseFlowDefinitionSnapshot(booking, orgId);
   if (!parsed.ok) return [];
   const targetFlowId = safeString(flowId || (booking && booking.approval_flow_id));
   const flow = parsed.flowsMap[targetFlowId] || parsed.snapshot.flows[0];
-  return flow ? flow.steps.map(function(step) {
+  return flow ? flow.steps.map(function(step, stepIndex) {
     return {
-      stepIndex: flow.steps.indexOf(step),
-      sortOrder: Number(step.sort_order) || flow.steps.indexOf(step) + 1,
+      stepIndex,
+      sortOrder: Number(step.sort_order) || stepIndex + 1,
       name: safeString(step.name),
       actionType: '',
       approvalMode: safeString(step.approval_mode)
@@ -390,7 +382,33 @@ function getSnapshotFlowSteps(booking, orgId, flowId) {
   }) : [];
 }
 
-function parseFlowState(booking) {
+// 我的借用与管理列表共用创建时固化的流程，不回查当前规则，也不改变旧列表的快照解析方式。
+function bookingListProgress(booking, reads) {
+  if (!booking.approval_flow_id || !(booking.approval_total_steps > 0)) return null;
+  const flowSteps = getSnapshotFlowSteps(booking, booking.approval_org_id, booking.approval_flow_id, reads);
+  const history = reads && listFlowSnapshots(booking, booking.approval_org_id, reads).history;
+  let snapshots = [];
+  if (history?.ok && typeof booking.approval_snapshots_json === 'string') {
+    snapshots = listApprovalHistory(booking, booking.approval_org_id, reads);
+  } else if (booking.approval_snapshots_json) {
+    // 保留旧列表对非数组、非字符串和异常数据的展示方式。
+    try { snapshots = JSON.parse(booking.approval_snapshots_json); }
+    catch (_) { snapshots = []; }
+  }
+  return {
+    flowId: booking.approval_flow_id,
+    currentStep: booking.approval_current_step,
+    totalSteps: booking.approval_total_steps,
+    isApproved: booking.approval_current_step >= booking.approval_total_steps,
+    isRejected: booking.approval_current_step < 0,
+    rejectStep: booking.approval_reject_step,
+    snapshots,
+    flowSteps,
+    flowSnapshotAvailable: flowSteps.length > 0
+  };
+}
+
+function parseFlowState(booking, history) {
   if (booking && booking.approval_flow_state_json) {
     try {
       const parsed = JSON.parse(booking.approval_flow_state_json);
@@ -406,7 +424,7 @@ function parseFlowState(booking) {
   const flowId = safeString(booking && booking.approval_flow_id);
   const currentStep = Math.max(0, Number(booking && booking.approval_current_step) || 0);
   const rejected = Number(booking && booking.approval_current_step) < 0;
-  const approvedSteps = parseSnapshots(booking && booking.approval_snapshots_json)
+  const approvedSteps = (history?.snapshots || parseSnapshots(booking && booking.approval_snapshots_json))
     .filter(function(item) { return Number(item.stepIndex) >= 0 && Number(item.stepIndex) < currentStep; })
     .map(function(item) {
       return {
@@ -688,23 +706,26 @@ function summarizeState(state, flowsMap) {
   };
 }
 
-async function evaluateActorEligibility(booking, actor, orgId, direct = false) {
+async function evaluateActorEligibility(booking, actor, orgId, direct = false, reads, conn) {
   let effectiveActor = actor;
   if (actor && actor.type === 'user') {
     const assignment = actor.assignment
       && safeString(actor.assignment.organizationId) === safeString(orgId)
       && safeString(actor.assignment.assignmentId) === safeString(actor.assignmentId)
       ? actor.assignment
-      : await resolveCurrentActorAssignment(actor, orgId);
+      : await resolveCurrentActorAssignment(actor, orgId, conn);
     effectiveActor = Object.assign({}, actor, {
       assignment: assignment || null,
       profile: assignment ? toRuleProfile(assignment) : null
     });
   }
-  const state = parseFlowState(booking);
-  const flowDefinition = await memo('venueDefinition:' + orgId + ':' + booking.id, () => parseFlowDefinitionSnapshot(booking, orgId));
+  const listed = reads && listFlowSnapshots(booking, orgId, reads);
+  const state = parseFlowState(booking, listed?.history);
+  const flowDefinition = listed?.definition || await memo('venueDefinition:' + orgId + ':' + booking.id,
+    () => parseFlowDefinitionSnapshot(booking, orgId));
   const flowsMap = flowDefinition.flowsMap;
-  const snapshotsResult = await memo('venueApprovalSnapshots:' + orgId + ':' + booking.id, () => parseSnapshotsResult(booking && booking.approval_snapshots_json));
+  const snapshotsResult = listed?.history || await memo('venueApprovalSnapshots:' + orgId + ':' + booking.id,
+    () => parseSnapshotsResult(booking && booking.approval_snapshots_json));
   const stateFlowIds = Object.keys(state.flows || {});
   const snapshotFlowIds = Object.keys(flowsMap);
   const stateMatchesSnapshot = flowDefinition.ok
@@ -774,7 +795,7 @@ async function prepareApproval(booking, actor, comment, nextDesignations, orgId,
   if (direct && (!actor || actor.adminLevel !== 'super_admin' || !actor.assignmentId || !actor.adminGrantId)) {
     return { ok: false, reason: REASONS.ADMIN_REQUIRED };
   }
-  const eligibility = await evaluateActorEligibility(booking, actor, orgId, direct);
+  const eligibility = await evaluateActorEligibility(booking, actor, orgId, direct, undefined, conn);
   if (!eligibility.ok) return eligibility;
 
   const state = eligibility.state;
@@ -937,7 +958,7 @@ async function prepareApproval(booking, actor, comment, nextDesignations, orgId,
       const st = state.flows[flowId];
       const flow = flowsMap[flowId];
       if (Number(st.stepIndex) >= flow.steps.length) continue;
-      hasCandidate.push(await countStepCandidates(flow, st, applicantHrInfo, orgId));
+      hasCandidate.push(await countStepCandidates(flow, st, applicantHrInfo, orgId, conn));
     }
     candidateMissing = hasCandidate.length > 0 && hasCandidate.every(function(count) { return count === 0; });
   } else {
@@ -964,12 +985,12 @@ async function prepareApproval(booking, actor, comment, nextDesignations, orgId,
   };
 }
 
-async function evaluateWorkContextEligibility(booking, workActors, currentContextId, currentOrgId) {
+async function evaluateWorkContextEligibility(booking, workActors, currentContextId, currentOrgId, reads) {
   const targetOrgId = safeString(booking && booking.approval_org_id);
   const eligible = [];
   for (const actor of (workActors || [])) {
     if (safeString(actor && actor.organizationId) !== targetOrgId) continue;
-    const eligibility = await evaluateActorEligibility(booking, actor, targetOrgId);
+    const eligibility = await evaluateActorEligibility(booking, actor, targetOrgId, false, reads);
     if (eligibility.ok) eligible.push({ actor, eligibility });
   }
   const current = eligible.find(function(item) {
@@ -1011,7 +1032,9 @@ module.exports = {
   buildFlowDefinitionSnapshot,
   buildSyntheticFlowsFromBookingRules,
   parseFlowDefinitionSnapshot,
+  listApprovalHistory,
   getSnapshotFlowSteps,
+  bookingListProgress,
   isSingleFlowState,
   selectMatchedFlow,
   assertDesignationAllowed,

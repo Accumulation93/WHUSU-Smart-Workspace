@@ -9,7 +9,33 @@ vm.runInNewContext(process.binding('natives')['internal/deps/acorn/acorn/dist/ac
 const ROOT = path.resolve(__dirname, '..');
 const RESOURCE_DIR = '/package-resources/';
 const { templateReferences, styleReferences } = require('./miniprogram-static-assets');
+const { walkElements } = require('./lib/wxmlElements');
 const SHARED_WORKBENCH_ROOT = 'subpackages/scoring/pages/admin/';
+// 仅工作台消费时，组件直接读取自身样式，不再从主包绕一次 @import。
+const workspaceStyles = new Set([
+  'components/contact-directory/contact-directory.wxss',
+  SHARED_WORKBENCH_ROOT + 'components/hrTemplateEditor/hrTemplateEditor.wxss',
+  SHARED_WORKBENCH_ROOT + 'components/hrImportIssueList/hrImportIssueList.wxss'
+]);
+// 只缩短下列工作台副本的局部变量。接口名、对象键及对外导出保持原样。
+const workspaceScripts = new Set([
+  'components/contact-directory/contact-directory.js',
+  'components/calendar-conditions/calendar-conditions.js',
+  'components/personnel-picker/personnelPickerModel.js',
+  'utils/scoreDashboard.js', 'utils/scoringPublicationView.js',
+  'utils/contactDirectoryView.js', 'utils/calendarView.js', 'utils/hrProfileDateRules.js',
+  'utils/hrFieldMatching.js', 'utils/hrTemplateValidationView.js',
+  SHARED_WORKBENCH_ROOT + 'components/hrTemplateEditor/hrTemplateEditor.js',
+  SHARED_WORKBENCH_ROOT + 'components/hrProfileApplicability/hrProfileApplicability.js'
+]);
+// 仅处理已核对开发、生产两种编译结果的模板。保留其他模板的缩进，尤其是带本地 template 的组件。
+const compactTemplates = new Set([
+  SHARED_WORKBENCH_ROOT + 'adminWorkbenchContent.wxml',
+  SHARED_WORKBENCH_ROOT + 'adminWorkbenchAudit.wxml',
+  SHARED_WORKBENCH_ROOT + 'components/activityPanel/activityPanel.wxml',
+  SHARED_WORKBENCH_ROOT + 'components/hrTemplateEditor/hrTemplateEditor.wxml',
+  'components/objective-panel/objective-panel.wxml'
+]);
 // 大型组件的静态布局与已有工作台模板放在一起。脚本、组件注册及作用域仍属于实际使用的分包。
 const sharedLayouts = new Set([
   'components/personnel-picker/personnel-picker',
@@ -275,11 +301,17 @@ function shortenLocals(source) {
   visit(tree, null, new Set());
   if (dynamic) return source;
   const edits = [];
+  // 单字母优先分给出现次数最多的局部变量。同次数保留源码顺序，耗尽后沿用原来的 _0、_1 等别名。
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const bindings = [...positions].filter(([name, refs]) => !keep.has(name) && refs.length >= 2);
+  bindings.sort((a, b) => b[1].length - a[1].length);
   let index = 0;
-  for (const [name, refs] of positions) {
-    if (keep.has(name) || refs.length < 2) continue;
+  for (const [name, refs] of bindings) {
     let alias;
-    do { alias = '_' + (index++).toString(36); } while (used.has(alias));
+    do {
+      alias = letters[index] || '_' + (index - letters.length).toString(36);
+      index++;
+    } while (used.has(alias));
     for (const ref of refs) edits.push({ start: ref.start, end: ref.end, alias, name });
   }
   if (!edits.length) return source;
@@ -301,8 +333,44 @@ function shortenLocals(source) {
   if (serialize(tree, true) !== serialize(parse(result), false)) throw new Error('工作台副本局部变量还原后与源文件不一致');
   return result;
 }
+// 逐字符定位开始标签，向前仅跨过独占一行的布局结束标签。
+function compactWorkbenchTemplate(source) {
+  const parts = [];
+  let cursor = 0;
+  let previousEnd = -1;
+  walkElements(source, ({ start, end }, stack) => {
+    const previous = previousEnd;
+    previousEnd = end;
+    if (stack.some(node => ['text', 'textarea', 'rich-text', 'pre'].includes(node.name))) return;
+    // 只处理两个相邻标签间的行首空白，保留换行及所有文本、属性、插值、注释和 WXS。
+    const lines = [];
+    let at = start;
+    while (at > 0) {
+      let line = at;
+      while (source[line - 1] === ' ' || source[line - 1] === '\t') line--;
+      if (source[line - 1] !== '\n' || source[line - 2] !== '>') break;
+      const boundary = line - 1;
+      let closing = '';
+      if (boundary !== previous) {
+        let pos = boundary - 2;
+        while (pos > previous && source[pos] !== '<' && source[pos] !== '\n' && source[pos] !== '>') pos--;
+        if (!source.startsWith('</', pos)) break;
+        closing = source.slice(pos, boundary);
+      }
+      if (line < at) lines.push([line, at]);
+      if (closing !== '</view>' && closing !== '</block>') break;
+      at = boundary - closing.length;
+    }
+    for (const [from, to] of lines.reverse()) {
+      parts.push(source.slice(cursor, from));
+      cursor = to;
+    }
+  });
+  return parts.join('') + source.slice(cursor);
+}
 function shareLayout(expected, source, target, content, packages, state) {
   if (!packages.includes('subpackages/workspace') || !sharedLayouts.has(source.slice(0, -5))) return false;
+  if (packages.length === 1 && workspaceStyles.has(source)) return false;
   const template = source.endsWith('.wxml');
   if (!template && !source.endsWith('.wxss')) return false;
   // include 不导入 template、wxs 定义，带有本地引用的模板也留在原组件目录。
@@ -331,11 +399,13 @@ function sync(root = ROOT, write = false) {
     const content = fs.readFileSync(path.join(state.mini, source), 'utf8').replace(/\r\n/g, '\n');
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
-      const rewritten = rewrite(content, source, target, pkg, state);
+      let rewritten = rewrite(content, source, target, pkg, state);
+      if (compactTemplates.has(source)) rewritten = compactWorkbenchTemplate(rewritten);
       if (shareLayout(expected, source, target, rewritten, packages, state)) continue;
       const compact = pkg === 'subpackages/workspace' && source.endsWith('.js') && !source.startsWith('locales/');
       const script = compact ? compactScript(rewritten) : rewritten;
-      expected.set(target, compact && source.startsWith(SHARED_WORKBENCH_ROOT + 'modules/') ? shortenLocals(script) : script);
+      const shorten = compact && (source.startsWith(SHARED_WORKBENCH_ROOT + 'modules/') || workspaceScripts.has(source));
+      expected.set(target, shorten ? shortenLocals(script) : script);
     }
   }
   const generated = walk(state.mini).map(file => slash(path.relative(state.mini, file))).filter(file => file.includes(RESOURCE_DIR));
@@ -381,4 +451,4 @@ function sync(root = ROOT, write = false) {
   return { excludedSources: state.mapping.size, generatedResources: expected.size, packagedJs: packed.files.length, unusedJs: unused.length };
 }
 if (require.main === module) console.log(JSON.stringify(sync(ROOT, process.argv.includes('--write'))));
-module.exports = { graph, plan, sync, requires, canonical, ignored };
+module.exports = { graph, plan, sync, requires, canonical, ignored, compactWorkbenchTemplate };

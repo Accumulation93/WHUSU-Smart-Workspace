@@ -17,6 +17,8 @@
   overflow-wrap: anywhere;
 }
 .pending-context-action { flex: none; width: auto; min-width: 190rpx; }
+.pending-board { flex: 1 1 0; min-width: 0; }
+.section-title.pending-board-title { margin: 0; }
 
 .pending-item {
   display: flex; align-items: center; gap: var(--ui-inline-gap, 10rpx);

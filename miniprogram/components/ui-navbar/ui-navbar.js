@@ -38,6 +38,7 @@ function readPageDepth() {
  * 左侧放自定义内容时传 leftMode="slot"。
  */
 Component({
+  behaviors: [require('../../utils/operationEvents').use('onBackTap')],
   options: {
     multipleSlots: true,
     styleIsolation: 'apply-shared'

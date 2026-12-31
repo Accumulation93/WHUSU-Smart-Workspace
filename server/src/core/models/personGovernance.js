@@ -419,14 +419,7 @@ async function applyCorrection(data, actor) {
       actorPersonId: actor && actor.personId,
       targetPersonId: impact.person.id,
       organizationId: safeString(data.organizationId),
-      contextId: actor && actor.contextId,
-      detail: {
-        previousName: safeString(impact.person.name),
-        previousStudentId: safeString(impact.person.student_id),
-        nextName,
-        nextStudentId,
-        affectedOrganizations: impact.memberships.length
-      }
+      contextId: actor && actor.contextId
     });
     return { personId: impact.person.id, affectedOrganizations: impact.memberships.length };
   });
@@ -633,7 +626,7 @@ async function mergePersons(data, actor) {
       targetPersonId,
       organizationId,
       contextId: actor && actor.contextId,
-      detail: { sourcePersonId, targetPersonId, memberships: sourceMemberships.length }
+      detail: { sourcePersonId }
     });
     return { personId: targetPersonId, mergedPersonId: sourcePersonId };
   });

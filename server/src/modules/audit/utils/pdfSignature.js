@@ -21,10 +21,6 @@ const asn1 = forge.asn1;
 const pki = forge.pki;
 const OIDS = forge.pki.oids;
 
-function sha256Bytes(buffer) {
-  return crypto.createHash('sha256').update(buffer).digest();
-}
-
 function aInteger(value) {
   return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.INTEGER, false, asn1.integerToDer(value).getBytes());
 }
@@ -51,10 +47,6 @@ function aSet(children) {
 
 function aContext(n, children) {
   return asn1.create(asn1.Class.CONTEXT_SPECIFIC, n, true, children);
-}
-
-function aOctets(bytes) {
-  return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.OCTETSTRING, false, bytes);
 }
 
 function aUtf8(str) {

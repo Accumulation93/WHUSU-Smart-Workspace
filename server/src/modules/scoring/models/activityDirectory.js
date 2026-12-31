@@ -2,7 +2,7 @@
 const pool = require('../../../config/db');
 const extension = require('./activityExtension');
 const identity = require('../../../core/models/authorizationIdentity');
-const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
+const { createActorAuthorizationSession, createAuthorizationSession } = require('../../../core/services/authorizationSession');
 const { authorizationError } = require('../../../core/services/authorizationError');
 const { formatDateOnly, getSystemDate } = require('../../../utils/dateTime');
 const publicationAssignments = require('../services/publicationAssignments');
@@ -32,9 +32,9 @@ async function list(reference, purpose = '') {
   return pool.withTransaction(async connection => {
     const actor = await identity.loadActor(connection, reference, true);
     if (!actor) throw authorizationError('authorization_forbidden');
-    const session = await createAuthorizationSession(connection, reference, { lock: true });
+    const session = await createActorAuthorizationSession(connection, actor, { lock: true });
     const [rows] = await connection.query('SELECT * FROM score_activities WHERE org_id=? ORDER BY is_current DESC,created_at DESC,id', [reference.organizationId]);
-    const config = await require('../../../core/models/systemConfig').get();
+    const config = await require('../../../core/models/systemConfig').get(connection);
     const today = getSystemDate(Date.now(), config && config.timezone);
     const result = [];
     const tasks = purpose === 'tasks' ? await taskDirectory(connection, reference.organizationId, session) : null;

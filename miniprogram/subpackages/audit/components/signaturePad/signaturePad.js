@@ -14,7 +14,7 @@ function removePanelFrame(path) {
 
 // 连续画布只用于普通布局工作区，禁止放入 Portal 或祖先变换弹窗。
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('closeTools fit onClear onRedo onUndo recolorSelected setColor setHex setMode setPenStyle setWidth toggleCustom toggleEraser toggleTools zoomIn zoomOut'), dialogFocus.dialogFocusBehavior],
   properties: {
     initialImage: { type: String, value: '' },
     fileImage: { type: String, value: '', observer(next, previous) {

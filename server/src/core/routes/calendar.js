@@ -13,6 +13,7 @@ const subscription=require('../models/calendarSubscription');
 const {authorizeRules}=require('../services/calendarRuleAuthorization');
 function authorization(req,actor) {
   return async (connection,action,operation)=>{
+    await model.lockEventOrganization(connection,actor.organizationId);
     let ruleAuthorization=null;
     if (action==='rules') {
       const reference=req.unifiedAuthorization && req.unifiedAuthorization.reference;

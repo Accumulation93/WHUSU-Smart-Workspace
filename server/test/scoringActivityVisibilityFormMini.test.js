@@ -59,6 +59,7 @@ function fixture({session,actionFeedback}={}){
   const notices=[];
   const extension={visibilityGroups:{emptyGroupError:'{index}'},visibilityLoadFailed:'failed'};
   const sandbox={module:{exports:{}},Behavior(value){behavior=value;},require(name){
+    if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
     if (name.endsWith('/appToast')) return sandbox.wx;
     if (name.endsWith('/orgSession') && session) return session;
     if (name.endsWith('/actionFeedback') && actionFeedback) return actionFeedback;

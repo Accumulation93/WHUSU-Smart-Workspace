@@ -10,6 +10,7 @@ const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
 const { createResultError, getErrorText } = require('../../../../../utils/api');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!loadDepartmentList onDepartmentFieldInput retryDepartmentList')],
   methods: {
     async loadDepartmentList(candidateOnly) {
       const management = this.data.authorizationEnforced && this.data.activeTab === 'departments' && candidateOnly !== true;

@@ -21,7 +21,6 @@ module.exports = Object.freeze({
   copy_071cea6fa1: "」已通过全部审核",
   copy_0e544f1c08: "请在待修改时指定审批人",
   copy_126a0e1f4c: "审批通过",
-  copy_16580ff4c7: "审核已提交",
   copy_1a9ab24765: "该审核已经撤回",
   copy_1d9affae0d: '，已流转至下一步',
   copy_1eb23101ee: "只有提交人可以指定第一步审批人",

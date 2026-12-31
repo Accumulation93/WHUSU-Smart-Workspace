@@ -10,6 +10,7 @@ const AUTH_SELECTION_KEY = 'authSelection';
 const COMPACT_SESSION_KEY = 'authSession';
 const APP_SESSION_KEY = '__authSessionSnapshot';
 const messageScope = require('./messageScope');
+const operations = require('./operationEvents');
 
 let runtimeSnapshot = null;
 
@@ -134,7 +135,11 @@ function getAuthenticatedState() {
     : null;
 }
 
-function updateAuthenticatedState(authState) {
+function updateAuthenticatedState(authState, catalogSnapshot) {
+  // 只读目录刷新仅在原会话及完整资料均未改变时复用。其他更新仍立即清空消息。
+  const active = catalogSnapshot && getAppSession();
+  if (active && active.authState && isSameSnapshot(active, catalogSnapshot)
+      && JSON.stringify(active.authState) === JSON.stringify(authState)) return active.authState;
   require('./messageQueries').invalidate();
   const snapshot = getSnapshot();
   const compact = Object.assign({}, snapshot, {
@@ -181,6 +186,7 @@ function writeStorageValue(key, value) {
 }
 
 function commitContext(context) {
+  operations.flush(true);
   require('./messageQueries').invalidate();
   const next = context || {};
   const before = getSnapshot();
@@ -222,6 +228,7 @@ function commitContext(context) {
 }
 
 function commitFastContext(context) {
+  operations.flush(true);
   require('./auditSigningDrafts').reset();
   require('./messageQueries').invalidate();
   const next = context || {};

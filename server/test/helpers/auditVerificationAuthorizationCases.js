@@ -104,6 +104,50 @@ module.exports = async function auditVerificationAuthorizationCases(pool, orgSto
     const standardUnread = await post('getUnreadCounts');
     assert.equal(standardUnread.status, 'success', JSON.stringify(standardUnread));
     assert.equal(standardUnread.mySubmissionsUnread, 1);
+    async function displayedRead() {
+      const result = await post('getSubmissionDetail', { submissionId: 'audit-hidden' });
+      assert.equal(result.status, 'success', JSON.stringify(result));
+      assert.equal(result.userIsSubmitter, true);
+      const { id, status, currentStepIndex } = result.submission;
+      return { submissionId: id, readState: { status, currentStepIndex } };
+    }
+    async function checkReadState(unread, expectedCursor) {
+      const list = await post('listMySubmissions', { limit: 50, offset: 0 });
+      assert.equal(list.submissions.find(row => row.id === 'audit-hidden').isUnread, unread);
+      assert.equal((await post('getUnreadCounts')).mySubmissionsUnread, unread ? 1 : 0);
+      const [rows] = await pool.query(`SELECT last_read_status AS status,last_read_step_index AS currentStepIndex
+        FROM audit_read_cursors WHERE org_id='submit-a' AND hr_id='audit-hr' AND submission_id='audit-hidden'`);
+      assert.deepEqual(rows, expectedCursor ? [expectedCursor] : []);
+    }
+    const firstRead = await displayedRead();
+    assert.deepEqual(firstRead.readState, { status: 'in_progress', currentStepIndex: 1 });
+    for (const readState of [null, {}, [], { status: 'in_progress' }, { currentStepIndex: 1 },
+      { status: 'bad', currentStepIndex: 1 }, { status: 'in_progress', currentStepIndex: '1' },
+      { status: 'in_progress', currentStepIndex: -1 }, { status: 'in_progress', currentStepIndex: 1.5 }]) {
+      assert.equal((await post('markSubmissionRead', { submissionId: firstRead.submissionId, readState })).status, 'invalid_params');
+    }
+    for (const submissionId of ['audit-visible', 'audit-foreign']) {
+      assert.equal((await post('markSubmissionRead', { ...firstRead, submissionId })).status, 'forbidden');
+    }
+    await checkReadState(true, null);
+    // 详情渲染期间同一步骤已办结，旧回执不能首次创建游标；新详情才能清除未读。
+    await pool.query("UPDATE audit_submissions SET status='approved' WHERE id='audit-hidden' AND org_id='submit-a'");
+    assert.equal((await post('markSubmissionRead', firstRead)).status, 'state_changed');
+    await checkReadState(true, null);
+    const approvedRead = await displayedRead();
+    assert.equal((await post('markSubmissionRead', approvedRead)).status, 'success');
+    await checkReadState(false, approvedRead.readState);
+    // 旧请求迟到也不得覆盖更新的游标。步骤单独变化同样重新出现未读。
+    assert.equal((await post('markSubmissionRead', firstRead)).status, 'state_changed');
+    await checkReadState(false, approvedRead.readState);
+    await pool.query("UPDATE audit_submissions SET current_step_index=2 WHERE id='audit-hidden' AND org_id='submit-a'");
+    assert.equal((await post('markSubmissionRead', approvedRead)).status, 'state_changed');
+    await checkReadState(true, approvedRead.readState);
+    const nextRead = await displayedRead();
+    assert.equal((await post('markSubmissionRead', nextRead)).status, 'success');
+    await checkReadState(false, nextRead.readState);
+    await pool.query("UPDATE audit_submissions SET status='in_progress', current_step_index=1 WHERE id='audit-hidden' AND org_id='submit-a'");
+    // 已发布的小程序只发送申请编号，仍按原逻辑标记本人申请。
     assert.equal((await post('markSubmissionRead', { submissionId: 'audit-hidden' })).status, 'success');
     assert.equal((await post('getUnreadCounts')).mySubmissionsUnread, 0);
     await pool.query("DELETE FROM audit_read_cursors WHERE submission_id='audit-hidden' AND org_id='submit-a' AND hr_id='audit-hr'");

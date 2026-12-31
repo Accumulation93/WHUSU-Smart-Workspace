@@ -49,7 +49,7 @@ const options = { host: process.env.DEPLOY_TEST_DB_HOST, port: Number(process.en
       wx: {}, require(name) {
         if (name.endsWith('/appToast')) return { showToast(options) { assert.equal(options.icon, 'success'); } };
         if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
-        if (name.includes('/locales/')) return require(path.resolve(path.dirname(source), name));
+        if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(source), name));
         return {};
       }
     }, { filename: source });

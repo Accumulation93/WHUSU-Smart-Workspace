@@ -50,6 +50,7 @@ function getProfile() {
 }
 
 Component({
+  behaviors: [require('../../utils/operationEvents').use('!refresh')],
   properties: {
     appName: {
       type: String,

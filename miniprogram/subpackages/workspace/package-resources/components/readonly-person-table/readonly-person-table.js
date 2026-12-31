@@ -1,8 +1,8 @@
 'use strict';
-const pickerList=require('../../utils/pickerList');
+const pickerList=require('../../../../../utils/pickerList');
 const home=require('../../../../../locales/zh-CN/home');
 const calendar=require('../../../../../locales/zh-CN/calendar');
-const{groupLabels}=require('../../utils/workGroupLabels');
+const{groupLabels}=require('../../../../../utils/workGroupLabels');
 const picker=require('../../../../../locales/zh-CN/personnelPicker');
 const{roleTags}=require('../personnel-picker/personnelPickerModel');
 const copy={name:home.text.name,workRole:home.text.regularPosition,noWorkRole:calendar.noPosition,empty:''};

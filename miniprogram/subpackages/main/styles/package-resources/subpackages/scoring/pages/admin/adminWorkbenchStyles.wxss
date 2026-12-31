@@ -1667,6 +1667,7 @@ page {
   gap: 8px;
   padding-top: 10px;
 }
+.score-comparison > .score-dash-line { justify-content: flex-start; }
 .score-compare-scroll { max-height: 380px; }
 .score-compare-entry { padding: 9px 12px 9px 2px; }
 .score-compare-entry + .score-compare-entry { border-top: 1px solid var(--ui-line); }
@@ -1674,6 +1675,7 @@ page {
 .score-compare-sample { font-size: var(--ui-type-meta); line-height: 1.4; color: var(--ui-text-muted); margin: 3px 0 6px; }
 .score-compare-entry .progress-track { position: relative; height: var(--dash-meter); box-shadow: none; }
 .score-compare-entry .progress-fill { transition: none; }
+.score-compare-entry .progress-fill.is-negative { transform-origin: right center; }
 .score-compare-zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ui-text-muted); }
 .score-dash .stats-grid-summary, .score-dash-body, .score-dash-counts, .score-dash-chart {
   margin-top: var(--dash-gap);
@@ -1697,10 +1699,19 @@ page {
   background-color: #e0edff;
 }
 .score-dash-ring {
+  position: relative;
   width: var(--dash-ring);
   height: var(--dash-ring);
   padding: var(--dash-meter);
   margin: 0 auto;
+}
+.score-dash-arc {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
 }
 .score-dash-disc, .score-dash-total {
   color: #174cc8;
@@ -1708,6 +1719,7 @@ page {
   font-weight: 800;
 }
 .score-dash-disc {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
@@ -1724,6 +1736,8 @@ page {
   gap: var(--dash-gap);
 }
 .score-dash-number { color: #163e91; font-size: var(--ui-type-value); font-weight: var(--ui-weight-object); }
+.score-dash-warning { color: #c2410c; }
+.score-dash-unknown .score-dash-primary { margin-bottom: var(--dash-gap); }
 .score-dash-line { flex-wrap: wrap; row-gap: 2px; }
 .score-dash-chart {
   border-top: 1px solid var(--ui-line);
@@ -1745,6 +1759,8 @@ page {
   .score-dash-body { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 0 24px; }
   .score-dash-chart { margin-top: 0; padding: 0; border: 0; grid-column: 2; grid-row: 1 / span 2; }
   .score-dash-counts { grid-column: 1; }
+  .score-dash-unknown { grid-template-columns: minmax(0, 1fr); }
+  .score-dash-unknown .score-dash-primary { max-width: 520px; width: 100%; margin-inline: auto; }
 }
 @media (min-width: 900px) {
   .score-dash { --dash-ring: 120px; --dash-gap: 18px; --dash-meter: 10px; }
@@ -5625,6 +5641,11 @@ page {
   .auth-policy-save {
     grid-column: 1 / -1;
   }
+}
+
+.hr-directory-board {
+  display: block;
+  margin-bottom: var(--ui-card-gap);
 }
 
 .hr-directory-results {

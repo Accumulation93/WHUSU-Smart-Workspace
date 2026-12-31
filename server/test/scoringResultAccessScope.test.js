@@ -10,7 +10,7 @@ function fixture(t, { versioned = true } = {}) {
     target_context_snapshot: { organizationId: 'org', assignmentId: 'assignment', departmentId: 'historical' } };
   const connection = { async query(sql, args) {
     state.sql.push({ sql, args });
-    return [[{ ...row, revision_number: state.nextRevision }]];
+    return [(state.records || [row]).map(item => ({ ...item, revision_number: state.nextRevision }))];
   } };
   const accessPath = require.resolve('../src/modules/scoring/models/resultAuthorization');
   const originals = new Map();
@@ -117,4 +117,39 @@ test('全场导出或任务不能借明细条件缩小核验范围，导出前�
   assert.equal(file.task({ assignmentId: 'source' }), true);
   state.denied = ['scoring.tasks.export'];
   await assert.rejects(file.confirm(), { code: 'authorization_forbidden' });
+});
+
+test('个人任务只加载同一任职的计分资料，同时完整复核活动内的所有记录', async t => {
+  const { state, read } = fixture(t);
+  const task = { scorerKey: 'first' };
+  const record = (id, scorer) => ({
+    id, scorer_assignment_id: scorer, scorer_subject_key: 'assignment:' + scorer, scorer_person_id: 'same-person'
+  });
+  state.records = [record('one', 'first'), record('two', 'second'), record('three', 'first')];
+  const access = await read(task);
+  assert.deepEqual(access.scorerRecordIds, ['one', 'three']);
+  assert.deepEqual(access.records(state.records), state.records);
+  assert.match(state.sql[0].sql, /scorer_assignment_id,scorer_subject_key/);
+  assert.deepEqual(state.sql[0].args, ['org', 'activity']);
+  const empty = await read({ scorerKey: 'empty' });
+  assert.deepEqual(empty.scorerRecordIds, ['one']);
+  assert.equal((await read(task, 'export')).scorerRecordIds, null);
+  assert.equal((await read()).scorerRecordIds, null);
+  state.records[1].scorer_subject_key = 'person:same-person';
+  assert.equal((await read(task)).scorerRecordIds, null);
+  state.records[1] = record('two', 'second');
+  state.records[1].scorer_assignment_id = null;
+  assert.equal((await read(task)).scorerRecordIds, null);
+  state.org = '37';
+  assert.equal(await access.confirm(), false);
+});
+
+test('无事务版本保护时个人任务仍核对整场答卷，回复前逐行确认版本', async t => {
+  const { state, read } = fixture(t, { versioned: false });
+  state.records = [{ id: 'only', scorer_assignment_id: 'first', scorer_subject_key: 'assignment:first' }];
+  const access = await read({ scorerKey: 'first' });
+  assert.equal(access.scorerRecordIds, null);
+  state.nextRevision++;
+  assert.equal(await access.confirm(), false);
+  assert.equal(state.sql.length, 2);
 });

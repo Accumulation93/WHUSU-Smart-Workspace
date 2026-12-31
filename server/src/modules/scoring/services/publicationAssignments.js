@@ -1,6 +1,7 @@
 const objectPresentation = require('./objectPresentation');
 const { buildNameMap, safeString } = require('../../../utils/helpers');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
+const { parseContextSnapshot, hasAssignmentSnapshot } = require('../utils/participantSnapshot');
 
 function assignmentIdOf(assignment) {
   if (objectPresentation.isObject(assignment)) return '';
@@ -13,12 +14,6 @@ function personIdOf(assignment) {
 
 function legacyHrIdOf(assignment) {
   return safeString(assignment && (assignment.legacy_hr_id || assignment.legacyHrId));
-}
-
-function parseContextSnapshot(value) {
-  if (!value) return {};
-  if (typeof value === 'object') return value;
-  try { return JSON.parse(value) || {}; } catch (_) { return {}; }
 }
 
 function resolveRequestedAssignments(requestedIds, assignments) {
@@ -210,11 +205,12 @@ function validateDesignationTargets(designationTargetIds, assignments, clauses, 
   return { ok: true, targets: resolved.targets };
 }
 
+function assignmentFromSnapshot(designation, snapshot) {
+  return safeString(designation && designation.target_assignment_id) || safeString(snapshot.assignmentId);
+}
+
 function resolveDesignationAssignmentId(designation) {
-  const snapshot = parseContextSnapshot(designation && designation.target_context_snapshot);
-  const explicit = safeString(designation && designation.target_assignment_id) || safeString(snapshot.assignmentId);
-  if (explicit) return explicit;
-  return '';
+  return assignmentFromSnapshot(designation, parseContextSnapshot(designation && designation.target_context_snapshot));
 }
 
 function buildDesignationPresentation(designation, lookups) {
@@ -224,18 +220,8 @@ function buildDesignationPresentation(designation, lookups) {
     id: safeString(designation.id), targetObjectId: safeString(designation.target_object_id || snapshot.objectId),
     clauseId: safeString(designation.clause_id || designation.permission_id), targetContextSnapshot: snapshot
   };
-  const assignmentId = resolveDesignationAssignmentId(designation);
-  const hasHistoricalAssignment = Boolean(
-    safeString(snapshot.assignmentId)
-    || safeString(snapshot.assignmentNature)
-    || safeString(snapshot.departmentId)
-    || safeString(snapshot.department)
-    || safeString(snapshot.identityCategoryId)
-    || safeString(snapshot.identityCategory)
-    || safeString(snapshot.workGroupId)
-    || safeString(snapshot.workGroup)
-    || safeString(snapshot.assignmentLabel)
-  );
+  const assignmentId = assignmentFromSnapshot(designation, snapshot);
+  const hasHistoricalAssignment = hasAssignmentSnapshot(snapshot);
   const departmentId = hasHistoricalAssignment ? safeString(snapshot.departmentId) : '';
   const identityId = hasHistoricalAssignment ? safeString(snapshot.identityCategoryId) : '';
   const workGroupId = hasHistoricalAssignment ? safeString(snapshot.workGroupId) : '';

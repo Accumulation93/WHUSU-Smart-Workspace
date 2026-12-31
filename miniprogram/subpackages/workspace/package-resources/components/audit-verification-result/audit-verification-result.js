@@ -18,6 +18,7 @@ key,label:copy[key]||key,value:Array.isArray(source[key])?source[key].join(' / '
 }));
 }
 Component({
+behaviors:[require('../../../../../utils/operationEvents').use('!present presentJson')],
 options:{styleIsolation:'apply-shared'},
 properties:{
 result:{type:Object,value:null,observer:'present'},

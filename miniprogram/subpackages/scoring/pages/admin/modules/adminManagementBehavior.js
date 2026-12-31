@@ -12,6 +12,7 @@ const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
 const { filterAdminCandidates } = require('./adminCandidateView');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!closeAdminCandidatePicker confirmAdminCandidatePicker loadAdminList onAdminFieldInput')],
   data: {
     adminCandidatePickerVisible: false,
     adminAccountCandidates: [],

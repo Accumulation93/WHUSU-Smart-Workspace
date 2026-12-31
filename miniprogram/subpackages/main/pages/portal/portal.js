@@ -4,10 +4,12 @@ const navigationCopy = require('../../../../locales/zh-CN/generated/utils/truste
 const { callFunction, formatAuditTime, getErrorText, showShortToast, recordMessageRender } = require('../../../../utils/api');
 const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const eventBus = require('../../../../utils/eventBus');
-const { describeMessage, messageCategory } = require('../../../../utils/messageFactsView');
+const { describeMessage, messageCategory, messageCounts, messageOverview, shouldPollPortalMessages } = require('../../../../utils/messageFactsView');
 const { createMessageRoleLookup } = require('../../../../utils/messageRoleTags');
 const messageFactsCopy = require('../../../../locales/zh-CN/messageFacts');
-const { formatDisplayTime, formatTimeRange, formatDateOnly } = require('../../../../utils/dateTime');
+const { formatDisplayTime, formatTimeRange, formatDateOnly, formatAbsoluteDate } = require('../../../../utils/dateTime');
+const { createManagementInsights } = require('../../../../utils/managementInsights');
+const insightCopy = require('../../../../locales/zh-CN/workspaceInsights');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const adminPermissions = require('../../../../utils/adminPermissions');
@@ -67,15 +69,18 @@ function notificationActionAllowed(page) {
   return false;
 }
 
-async function writeNotification(page, request) {
-  page._notificationWriting = request;
-  // 列表已经在本地改过。离页后即使写入失败，也要允许原列表在返回时回填。
-  page._notificationFingerprint = '';
-  try {
-    return await callFunction(request);
-  } finally {
-    if (page._notificationWriting === request) page._notificationWriting = null;
-  }
+function writeNotification(page, request) {
+  return require('../../../../utils/messagePageRequests').writeNotification(
+    page, orgSession, request, callFunction, refreshAfterNotificationWrite
+  );
+}
+
+// 两栏按各自的请求更新，未确认的通知操作不改写另一栏的待办数字。
+function updateMessageBoard(page, isNotification, result) {
+  const counts = messageCounts(result, isNotification);
+  if (isNotification) page._notificationCounts = counts;
+  else page._todoCounts = counts;
+  return messageOverview(page._todoCounts, page._notificationCounts, messageCenter, copy);
 }
 
 function markOverviewFailed(page, isNotification) {
@@ -83,6 +88,7 @@ function markOverviewFailed(page, isNotification) {
   page['_' + prefix + 'Fingerprint'] = '';
   orgSession.beginRequest(page, isNotification ? 'portalNotificationMore' : 'portalTodoMore');
   const patch = { messagePartial: isNotification ? page.data.todoPartial : page.data.notificationPartial };
+  patch.messageBoard = updateMessageBoard(page, isNotification, null);
   patch[prefix + 'Error'] = true;
   patch[prefix + 'Loading'] = false;
   patch[prefix + 'LoadingMore'] = false;
@@ -101,10 +107,8 @@ function markOverviewFailed(page, isNotification) {
 // 写请求已结束，再从服务端读取当前消息。读取失败不能把已成功的删除恢复成未删除。
 async function refreshAfterNotificationWrite(page) {
   page._notificationFingerprint = '';
-  page._messageOverviewLoading = false;
   try {
-    require('../../../../utils/messageQueries').invalidate();
-    await page.loadMessageOverview(true);
+    await page.loadMessageOverview(true, 0, 'notification');
     return !page.data.notificationError && !page.data.notificationPartial;
   } catch (_) {
     return false;
@@ -177,9 +181,12 @@ function getDisplayWorkContext(user, activeRole) {
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('clearAppSearch closeMessageSwitchDialog confirmMessageOrganizationSwitch deleteNotification goLogin logout markAllNotificationsRead onCardTap onLoad onNotificationTap onPortalAuthButtonTap onRetryPortalAuth onScanQuickTap onTodoTap openMessageCenter refreshOverview retryMessageOverview retryPortalServices switchAppView'), pageKeyboardBehavior],
   data: {
     performanceCopy: require('../../../../locales/zh-CN/messagePerformance'),
+    overviewCopy: { title: insightCopy.admin.title, refresh: insightCopy.admin.refresh,
+      loading: insightCopy.admin.loading, retry: insightCopy.admin.retry },
+    overview: null,
     todoError: false,
     notificationError: false,
     notificationPartial: false,
@@ -210,6 +217,7 @@ Page({
     todoLoadingMore: false,
     notificationLoadingMore: false,
     messagePartial: false,
+    messageBoard: null,
     showMessageSwitchDialog: false,
     switchAcrossOrganizations: false,
     switchRoleTags: [],
@@ -234,8 +242,6 @@ Page({
 
   _pollTimer: null,
   _isPageVisible: true,
-  _messageOverviewLoading: false,
-  _messageOverviewQueued: false,
 
   onLoad(options) {
     // 门户使用统一自绘顶栏（ui-navbar），标题由页面提供文案。
@@ -363,6 +369,7 @@ Page({
   },
 
   resetPortalServices() {
+    this.clearOverview();
     this._portalServicesReady = false;
     this._portalServicesError = '';
     this._cardRoutes = null;
@@ -376,15 +383,16 @@ Page({
     if (organizationState.changed) {
       this.resetPortalServices();
       this._todoFingerprint = ''; this._notificationFingerprint = '';
-      this._messageOverviewLoading = false;
+      this._todoCounts = null;
+      this._notificationCounts = null;
       this._notificationWriting = null;
       this._notificationTouch = null;
-      this._messageOverviewQueued = false;
-      this._messageRefreshQueued = false;
+      this._refreshNotificationOnShow = false;
       orgSession.invalidateRequests(this);
       this._messageRevision = (this._messageRevision || 0) + 1;
       this.setData({
         organizationName: activeSession.orgName || '',
+        messageBoard: null,
         todoCount: 0,
         todos: [],
         notificationCount: 0,
@@ -408,11 +416,18 @@ Page({
       if (savedView === 'list') this.setData({ appViewMode: savedView });
     }
     const currentUserState = this.refreshCurrentUser();
-    this.refreshAuthorizationEntry();
+    const entry = orgSession.beginRequest(this, 'portalAuthorization');
+    const access = this.refreshAuthorizationEntry(entry);
     if (!currentUserState.hasUser || currentUserState.isAdminRole && currentUserState.user.identityModel !== 'unified') {
       this.restoreCurrentUser(activeSession);
     }
-    if (currentUserState.isAdminRole) this.refreshAdminPermissionState();
+    if (currentUserState.isAdminRole) {
+      // 只合并本次显示同时启动的两项读取。旧版资料恢复后须独立复核。
+      const firstRead = currentUserState.user.identityModel === 'unified' ? {
+        access, current: () => this._isPageVisible && orgSession.isRequestCurrent(this, entry)
+      } : null;
+      this.refreshAdminPermissionState(firstRead);
+    }
     this.loadOrganizationName();
     if (currentUserState.hasUser) {
       this.retryPendingNotificationReads();
@@ -452,14 +467,16 @@ Page({
   },
 
   onHide() {
+    this.clearOverview();
     this._cardRoutes = null;
     deviceMetadataReport.cancel(this);
     this._isPageVisible = false;
     orgSession.invalidateRequests(this);
-    this._messageOverviewLoading = false;
-    this._messageOverviewQueued = false;
-    this._messageRefreshQueued = false;
-    this._notificationWriting = null;
+    this._todoRead = this._notificationRead = null;
+    if (this._notificationWriting) {
+      this._notificationWriting.interrupted = true;
+      this._messageRevision = (this._messageRevision || 0) + 1;
+    }
     this._notificationTouch = null;
     passwordBindingOffer.cancel(this);
     if (this._timeConfigRefreshTimer) {
@@ -482,6 +499,7 @@ Page({
   },
 
   onUnload() {
+    this.clearOverview();
     this._cardRoutes = null;
     deviceMetadataReport.cancel(this);
     this._isPageVisible = false;
@@ -545,7 +563,7 @@ Page({
   async restoreCurrentUser(expectedSession) {
     try {
       const catalog = await authContext.refreshCatalog();
-      if (!orgSession.isCurrent(expectedSession)) return;
+      if (!this._isPageVisible || !orgSession.isCurrent(expectedSession)) return;
       if (catalog.needsContextSelection) {
         orgSession.invalidateRequests(this);
         this.resetPortalServices();
@@ -556,7 +574,8 @@ Page({
       }
       const restored = this.refreshCurrentUser();
       if (restored.isAdminRole) await this.refreshAdminPermissionState();
-      if (restored.hasUser) {
+      if (restored.hasUser && this._isPageVisible && orgSession.isCurrent(expectedSession)) {
+        this.syncOverview();
         this.retryPendingNotificationReads();
         this.loadMessageOverview();
       }
@@ -565,13 +584,53 @@ Page({
     }
   },
 
-  async refreshAdminPermissionState() {
+  clearOverview() {
+    this._overviewProfile = null;
+    if (this._overview) this._overview.clear();
+  },
+
+  syncOverview() {
+    if (!this._modernAccess || this._portalServicesError || !this.data.hasUser) {
+      if (this._overview) this._overview.clear();
+      return;
+    }
+    if (!this._overview) {
+      this._overview = createManagementInsights({
+        copy: insightCopy, dateOf: formatAbsoluteDate,
+        read: (name, data) => callFunction({ name, data }),
+        publish: overview => this.setData({ overview })
+      });
+    }
+    this._overview.setScope(this._modernAccess, this._overviewProfile);
+  },
+
+  onOverviewChange(event) {
+    if (this._overview && this._isPageVisible && orgSession.isCurrent(this._activeOrgSnapshot)) {
+      return this._overview.change(event.detail.value);
+    }
+  },
+
+  refreshOverview() {
+    if (this._overview && this._isPageVisible && orgSession.isCurrent(this._activeOrgSnapshot)) {
+      return this._overview.refresh();
+    }
+  },
+
+  async refreshAdminPermissionState(firstRead) {
     const request = orgSession.beginRequest(this, 'portalAdminPermissions');
     try {
-      await adminPermissions.refreshMyPermissions();
-      if (orgSession.isRequestCurrent(this, request)) this.refreshCurrentUser();
+      const profile = await adminPermissions.refreshMyPermissions(firstRead);
+      if (orgSession.isRequestCurrent(this, request)) {
+        this._overviewProfile = profile;
+        this.refreshCurrentUser();
+        this.syncOverview();
+      }
     } catch (error) {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this.refreshCurrentUser();
+      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) {
+        this._overviewProfile = null;
+        this.refreshCurrentUser();
+        this.syncOverview();
+      }
     }
   },
 
@@ -580,8 +639,7 @@ Page({
     return this.refreshAuthorizationEntry();
   },
 
-  async refreshAuthorizationEntry() {
-    const request = orgSession.beginRequest(this, 'portalAuthorization');
+  async refreshAuthorizationEntry(request = orgSession.beginRequest(this, 'portalAuthorization')) {
     if (this.data.portalServicesError) this.setData({ portalServicesRetrying: true });
     let access;
     let denied = false;
@@ -605,6 +663,8 @@ Page({
     }
     this._portalServicesReady = true;
     this.refreshCurrentUser({ portalServicesRetrying: false });
+    this.syncOverview();
+    return access;
   },
 
   loadOrganizationName() {
@@ -779,79 +839,47 @@ Page({
     if (patch.todos || patch.notifications) this.setData(patch);
   },
 
-  async loadMessageOverview(refresh, remainingUnread) {
-    if (this._notificationWriting) return;
-    const notificationsOnly = remainingUnread > 0;
-    if (this._messageOverviewLoading && !notificationsOnly) {
-      if (refresh === true) { this._messageRefreshQueued = true; this._messageOverviewQueued = true; }
-      if (this._messageOverviewRevision !== (this._messageRevision || 0)) this._messageOverviewQueued = true;
-      return;
-    }
-    // 允许通知先返回后立即操作，补读不能等待或作废仍在读取的待办。
-    const alongsideTodos = this._messageOverviewLoading;
-    this._messageOverviewLoading = true;
-    const request = orgSession.beginRequest(this, alongsideTodos ? 'portalRemainingUnread' : 'portalMessages');
-    const revision = this._messageRevision || 0;
-    this._messageOverviewRevision = revision;
-    const current = isNotification => this._isPageVisible && orgSession.isRequestCurrent(this, request)
-      && (!isNotification || revision === (this._messageRevision || 0));
-    this.setData(notificationsOnly
-      ? { notificationCount: remainingUnread, notificationRefreshing: true }
-      : { todoLoading: !this.data.todos.length, notificationLoading: !this.data.notifications.length, notificationRefreshing: true });
-    try {
-      await Promise.all((notificationsOnly ? [true] : [false, true]).map(async (isNotification) => {
-        const prefix = isNotification ? 'notification' : 'todo';
-        try {
-          const res = await require('../../../../utils/messageQueries').load(isNotification ? 'listNotifications' : 'listTodos', { limit: 6, refresh: refresh === true });
-          if (!current(isNotification)) return;
-          if (res.status !== 'success') throw new Error('message_list_unavailable');
-          const fingerprint = JSON.stringify([res.items, res.total, res.unreadCount]);
-          const patch = {};
-          patch[prefix + 'Loading'] = false;
-          patch[prefix + 'Error'] = false;
-          patch[prefix + 'Count'] = isNotification ? res.unreadCount || 0 : res.total || 0;
-          if (!isNotification) patch.todoCountText = copy.view.todoCount(res.total > 99 ? '99+' : res.total || 0);
-          const partial = isPartialBulkResult(res);
-          if (partial || this['_' + prefix + 'Fingerprint'] !== fingerprint) {
-            orgSession.beginRequest(this, isNotification ? 'portalNotificationMore' : 'portalTodoMore');
-            patch[prefix + 'LoadingMore'] = false;
-            patch[isNotification ? 'notifications' : 'todos'] = this.formatMessageItems(res.items, isNotification);
-            patch[prefix + 'NextCursor'] = res.nextCursor || '';
-            this['_' + prefix + 'Fingerprint'] = partial ? '' : fingerprint;
-          }
-          if (isNotification) {
-            patch.notificationRefreshing = false;
-            if (partial) this._notificationTouch = null;
-          }
-          patch[prefix + 'Partial'] = partial;
-          patch.messagePartial = partial || (isNotification ? this.data.todoPartial : this.data.notificationPartial);
-          const renderStarted = Date.now();
-          this.setData(patch, function() {
-            if (typeof recordMessageRender === 'function') recordMessageRender('portal.' + prefix, renderStarted, Object.keys(patch).length, null);
-          });
-        } catch (error) {
-          if (current(isNotification)) markOverviewFailed(this, isNotification);
+  loadMessageOverview(refresh, remainingUnread, only) {
+    const counts = remainingUnread > 0 ? { notificationCount: remainingUnread } : null;
+    return require('../../../../utils/messagePageRequests').readPanels(this, orgSession, only, counts, async (isNotification, current, resume) => {
+      const prefix = isNotification ? 'notification' : 'todo';
+      try {
+        const res = await require('../../../../utils/messageQueries').load(isNotification ? 'listNotifications' : 'listTodos',
+          { limit: 6, refresh: refresh === true || !!resume });
+        if (!current()) return;
+        if (res.status !== 'success') throw new Error('message_list_unavailable');
+        const fingerprint = JSON.stringify([res.items, res.total, res.unreadCount]);
+        const patch = {};
+        patch[prefix + 'Loading'] = false;
+        patch[prefix + 'Error'] = false;
+        patch[prefix + 'Count'] = isNotification ? res.unreadCount || 0 : res.total || 0;
+        const partial = isPartialBulkResult(res);
+        patch.messageBoard = updateMessageBoard(this, isNotification, res);
+        if (partial || this['_' + prefix + 'Fingerprint'] !== fingerprint) {
+          orgSession.beginRequest(this, isNotification ? 'portalNotificationMore' : 'portalTodoMore');
+          patch[prefix + 'LoadingMore'] = false;
+          patch[isNotification ? 'notifications' : 'todos'] = this.formatMessageItems(res.items, isNotification);
+          patch[prefix + 'NextCursor'] = res.nextCursor || '';
+          this['_' + prefix + 'Fingerprint'] = partial ? '' : fingerprint;
         }
-      }));
-    } catch (error) {
-    } finally {
-      const ownsQueue = !alongsideTodos && orgSession.isRequestCurrent(this, request);
-      const shouldReload = ownsQueue && this._messageOverviewQueued;
-      if (ownsQueue) {
-        this._messageOverviewLoading = false;
-        this._messageOverviewQueued = false;
-        if (current(true)) this.setData({ todoLoading: false, notificationLoading: false, notificationRefreshing: false });
+        if (isNotification) {
+          patch.notificationRefreshing = false;
+          if (partial) this._notificationTouch = null;
+        }
+        patch[prefix + 'Partial'] = partial;
+        patch.messagePartial = partial || (isNotification ? this.data.todoPartial : this.data.notificationPartial);
+        const renderStarted = Date.now();
+        this.setData(patch, function() {
+          if (typeof recordMessageRender === 'function') recordMessageRender('portal.' + prefix, renderStarted, Object.keys(patch).length, null);
+        });
+      } catch (error) {
+        if (current()) markOverviewFailed(this, isNotification);
       }
-      if (shouldReload && this._isPageVisible && this.data.hasUser) {
-        const forceRefresh = this._messageRefreshQueued === true;
-        this._messageRefreshQueued = false;
-        this.loadMessageOverview(forceRefresh);
-      }
-    }
+    });
   },
 
   async loadMoreTodos() {
-    if (this._messageOverviewLoading || this.data.todoPartial || this.data.todoError || !this.data.todoNextCursor || this.data.todoLoadingMore) return;
+    if (this._todoRead || this.data.todoPartial || this.data.todoError || !this.data.todoNextCursor || this.data.todoLoadingMore) return;
     const request = orgSession.beginRequest(this, 'portalTodoMore');
     const revision = this._messageRevision || 0;
     this.setData({ todoLoadingMore: true });
@@ -859,7 +887,7 @@ Page({
       const res = await callFunction({ name: 'listTodos', data: { limit: 20, cursor: this.data.todoNextCursor } });
       if (res.status === 'cursor_expired' && orgSession.isRequestCurrent(this, request)) {
         this._todoFingerprint = '';
-        this.retryMessageOverview();
+        this.loadMessageOverview(true, 0, 'todo');
         return;
       }
       if (!orgSession.isRequestCurrent(this, request)
@@ -868,7 +896,7 @@ Page({
       this.setData({
         todos: this.data.todos.concat(this.formatMessageItems(res.items, false)),
         todoCount: res.total || 0,
-        todoCountText: copy.view.todoCount(res.total > 99 ? '99+' : res.total || 0),
+        messageBoard: updateMessageBoard(this, false, res),
         todoNextCursor: res.nextCursor || '',
         todoPartial: isPartialBulkResult(res),
         messagePartial: this.data.notificationPartial || isPartialBulkResult(res)
@@ -879,7 +907,7 @@ Page({
   },
 
   async loadMoreNotifications() {
-    if (this._messageOverviewLoading || this._notificationWriting || this.data.notificationPartial || this.data.notificationError
+    if (this._notificationRead || this._notificationWriting || this.data.notificationPartial || this.data.notificationError
         || !this.data.notificationNextCursor || this.data.notificationLoadingMore) return;
     const request = orgSession.beginRequest(this, 'portalNotificationMore');
     const revision = this._messageRevision || 0;
@@ -893,6 +921,7 @@ Page({
       this.setData({
         notifications: this.data.notifications.concat(this.formatMessageItems(res.items, true)),
         notificationCount: res.unreadCount || 0,
+        messageBoard: updateMessageBoard(this, true, res),
         notificationNextCursor: res.nextCursor || '',
         notificationPartial: partial,
         messagePartial: this.data.todoPartial || partial
@@ -911,16 +940,23 @@ Page({
     navigateToTrustedRoute('/subpackages/message/pages/messageCenter/messageCenter?tab=' + tab);
   },
 
+  openMessageBoardItem(e) {
+    const board = this.data.messageBoard;
+    const tab = e.detail.key;
+    if ((tab !== 'todos' && tab !== 'notifications') || !board || !board[tab] || !board[tab].items[0].action) return;
+    navigateToTrustedRoute('/subpackages/message/pages/messageCenter/messageCenter?tab=' + tab + '&scope=all');
+  },
+
   async retryPendingNotificationReads() {
     if (await notificationReceipt.retryPendingReads(orgSession, callFunction) && this._isPageVisible) {
       this._messageRevision = (this._messageRevision || 0) + 1;
-      this.loadMessageOverview(true);
+      this.loadMessageOverview(true, 0, 'notification');
     }
   },
 
   retryMessageOverview() {
-    require('../../../../utils/messageQueries').invalidate();
-    return this.loadMessageOverview(true);
+    const only = require('../../../../utils/messagePageRequests').retryPanel(this.data);
+    return this.loadMessageOverview(true, 0, only);
   },
 
   async confirmNotificationOpened(item) {
@@ -932,15 +968,17 @@ Page({
     const current = (this.data.notifications || []).find(function(row) {
       return row.id === item.id && row.organizationId === item.organizationId;
     });
-    if (this._messageOverviewLoading || !current) this.loadMessageOverview(true);
+    if (this._notificationRead || !current) this.loadMessageOverview(true, 0, 'notification');
     if (current && !current.isRead) {
+      const unreadCount = Math.max(0, this.data.notificationCount - 1);
       this.setData({
         notifications: this.data.notifications.map(function(row) {
           return row.id === item.id
             ? Object.assign({}, row, { isRead: true, _showDelete: false })
             : row;
         }),
-        notificationCount: Math.max(0, this.data.notificationCount - 1)
+        notificationCount: unreadCount,
+        messageBoard: updateMessageBoard(this, true, this._notificationCounts && { total: this._notificationCounts.total, unreadCount })
       });
     }
   },
@@ -1164,6 +1202,7 @@ Page({
     const notifications = previous.filter(function(item) { return item.id !== id; });
     this.setData({
       notifications: notifications,
+      messageBoard: updateMessageBoard(this, true, null),
       notificationCount: deleted && !deleted.isRead ? Math.max(0, this.data.notificationCount - 1) : this.data.notificationCount
     });
     try {
@@ -1194,7 +1233,9 @@ Page({
       notifications: this.data.notifications,
       notificationCount: this.data.notificationCount
     };
+    const counts = this._notificationCounts;
     this.setData({
+      messageBoard: updateMessageBoard(this, true, null),
       notifications: previous.notifications.map(function(item) { return Object.assign({}, item, { isRead: true }); }),
       notificationCount: 0
     });
@@ -1212,16 +1253,18 @@ Page({
       if (current() && (this.data.notificationError || this.data.notificationPartial)) {
         appToast.showModal({ title: home.text.completed, content: feedback.readFailed, showCancel: false });
       }
+    } else if (counts && current() && result.unreadCount === 0) {
+      this.setData({ messageBoard: updateMessageBoard(this, true, { total: counts.total, unreadCount: 0 }) });
     }
   },
 
-  // ── 每 30 秒轮询刷新消息概览 ──
+  // 每次重新显示从首档开始，审批事件、主动刷新和重试仍直接读取。
   startPolling() {
     this.stopPolling();
-    const that = this;
-    this._pollTimer = setInterval(function() {
-      if (that._isPageVisible && that.data.hasUser) {
-        that.loadMessageOverview();
+    let tick = 0;
+    this._pollTimer = setInterval(() => {
+      if (this._isPageVisible && this.data.hasUser && shouldPollPortalMessages(++tick)) {
+        this.loadMessageOverview();
       }
     }, 30000);
   },

@@ -1,5 +1,5 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/audit/routes/auditFile');
-const retiredCopy = require('../../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../../middleware/retiredEndpoint');
 const express = require('express');
 const router = express.Router();
 const path = require('path');
@@ -394,11 +394,6 @@ router.post('/getAuditFilePreview', async (req, res) => {
   }
 });
 
-router.post('/mergeSignaturesIntoFile', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/mergeSignaturesIntoFile', retiredEndpoint);
 
 module.exports = router;

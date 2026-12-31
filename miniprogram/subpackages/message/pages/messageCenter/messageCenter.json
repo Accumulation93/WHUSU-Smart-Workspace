@@ -3,6 +3,7 @@
   "navigationStyle": "custom",
   "onReachBottomDistance": 100,
   "usingComponents": {
+    "metric-board": "/components/metric-board/metric-board",
     "ui-icon": "/components/ui-icon/ui-icon",
     "ui-navbar": "/components/ui-navbar/ui-navbar"
   }

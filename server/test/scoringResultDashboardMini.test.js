@@ -39,7 +39,7 @@ function fixture(responses, initial = {}) {
     setData(patch, done) {
       this.patches.push(Object.keys(patch));
       for (const [key, value] of Object.entries(patch)) {
-        const parts = key.split('.');
+        const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.');
         const field = parts.pop();
         parts.reduce((item, part) => item[part], this.data)[field] = value;
       }
@@ -139,14 +139,15 @@ test('名次取筛选后的全部成绩，切换排序和追加显示不改名�
   const subset = [row('X', 0, { department: 'E' }), row('Xn', -3, { department: 'E' }), row('Xm', null, { department: 'E' })];
   const rows = [row('Z', 98), row('Y1', 90), row('Y2', 90),
     ...Array.from({ length: 50 }, (_, i) => row('A' + i, 55)), ...subset];
-  const page = fixture([...Array.from({ length: 5 }, () => overview(rows)), overview(subset)]);
-  const list = () => page.data.scoreResultsView.overviewRows;
+  const page = fixture([overview(rows), overview(rows), overview(subset)]);
+  const list = () => page._overview.rows;
   const find = id => list().find(person => person.id === id);
   await page.loadScoreResults();
   const ranks = () => ['Z', 'Y1', 'Y2', 'X', 'Xn', 'Xm'].map(id => [find(id).rankTone, find(id).displayRank]);
   const expected = [['gold', 1], ['silver', 2], ['bronze', 3], ['normal', 54], ['normal', 55], ['normal', 0]];
   assert.deepEqual(ranks(), expected);
   await page.filter('sortMode', 1);
+  assert.equal(page.calls.length, 1);
   assert.match(list()[0].id, /^A/);
   assert.equal(page.data.scoreResultsView.overviewVisibleRows.some(item => item.rankTone === 'gold'), false);
   assert.deepEqual(ranks(), expected);
@@ -171,27 +172,163 @@ test('名次取筛选后的全部成绩，切换排序和追加显示不改名�
   assert.equal(find('X').rankTone, 'gold');
   assert.equal(find('Xn').rankTone, 'silver');
   assert.equal(find('Xm').rankDisplay, '—');
-  assert.equal(page.calls.length, 6);
+  assert.equal(page.calls.length, 3);
   assert.ok(rows.every(item => item.displayRank === undefined));
+});
+
+test('773 人只传首批和每次新增的下标，末位详情仍含原始客观分', async () => {
+  const original = Array.from({ length: 773 }, (_, i) => row('P' + i, 773 - i));
+  original[772].objectiveItems = [{ itemId: 'objective', score: 0 }];
+  const page = fixture([overview(original), { status: 'success', targetRecordRows: [] }, completion]);
+  const updates = [];
+  const setData = page.setData.bind(page);
+  page.setData = (values, done) => {
+    updates.push(structuredClone(values));
+    setData(values, done);
+  };
+  await page.loadScoreResults();
+  const visible = () => page.data.scoreResultsView.overviewVisibleRows;
+  assert.equal(visible().length, 50);
+  assert.equal(page.data.resultOverviewTotal, 773);
+  assert.equal(JSON.stringify(updates).includes('P772'), false);
+  for (const index of [1, 2, 3, 0]) {
+    updates.length = 0;
+    await page.filter('sortMode', index);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].scoreResultsView.overviewVisibleRows.length, 50);
+    assert.equal(updates[0].scoreResultsView.overviewRows, undefined);
+    assert.equal(updates[0].scoreResultsRaw, undefined);
+    assert.equal(updates[0].resultDashboard, undefined);
+  }
+  updates.length = 0;
+  for (let start = 50; start < 773; start += 50) {
+    page.loadMoreOverviewRows();
+    const end = Math.min(773, start + 50);
+    assert.equal(visible().length, end);
+    const keys = Object.keys(updates.at(-1)).filter(key => key !== 'resultOverviewRenderedCount');
+    assert.deepEqual(keys, Array.from({ length: end - start }, (_, i) =>
+      'scoreResultsView.overviewVisibleRows[' + (start + i) + ']'));
+  }
+  page.loadMoreOverviewRows();
+  assert.equal(updates.length, 15);
+  assert.equal(page.calls.length, 1);
+  assert.deepEqual(visible().map(item => item.id), original.map(item => item.id));
+  assert.equal(visible().at(-1).displayRank, 773);
+  assert.equal(visible().at(-1).objectiveItems, undefined);
+  await page.openTargetScoreRecords(event({ targetId: 'P772' }));
+  assert.deepEqual(page.data.selectedResultTarget.objectiveItems, original.at(-1).objectiveItems);
+  updates.length = 0;
+  await page.filter('viewMode', 1);
+  assert.equal(page._overview, null);
+  assert.deepEqual(visible(), []);
+  assert.equal(JSON.stringify(updates).includes('P772'), false);
+  assert.equal(page.data.scoreResultsView.completionBoards.departments.length, 2);
+});
+
+test('排序只使用 5 秒内的完整数据，刷新时复用进行中的读取，失效后重查', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  let resolve;
+  const delayed = new Promise(done => { resolve = done; });
+  const result = score => overview([row('Z', score), row('A', 10)]);
+  const page = fixture([result(30), result(40), delayed, result(60), result(70), result(80)]);
+  const score = () => page.data.scoreResultsView.overviewVisibleRows.find(item => item.id === 'Z').finalScoreDisplay;
+  await page.loadScoreResults();
+  now += 4999;
+  await page.filter('sortMode', 1);
+  assert.equal(page.calls.length, 1);
+  now++;
+  await page.filter('sortMode', 0);
+  assert.equal(score(), '40.000');
+  page.reloadScoreResults();
+  assert.ok(page.calls.at(-1).nocache);
+  const pending = page.filter('sortMode', 1);
+  assert.equal(page.calls.length, 3);
+  assert.equal(page.data.loadingMap.results, true);
+  resolve(result(50));
+  await pending;
+  assert.equal(page.data.scoreResultsView.overviewVisibleRows[0].id, 'A');
+  assert.equal(score(), '50.000');
+  page.invalidateScoreResultsCache();
+  await page.filter('sortMode', 0);
+  assert.equal(score(), '60.000');
+  page._authorizationReadGeneration = 2;
+  await page.filter('sortMode', 1);
+  assert.equal(score(), '70.000');
+  page.data.systemConfig.timezone = 0;
+  await page.filter('sortMode', 0);
+  assert.equal(score(), '80.000');
+  assert.equal(page.calls.length, 6);
+});
+
+test('请求期间权限更新或已收到数据变更通知，不回写旧分数或复用旧名单', async () => {
+  let resolve;
+  const delayed = new Promise(done => { resolve = done; });
+  const page = fixture([delayed, overview([row('new', 90)]), { status: 'results_changed', statusCode: 409 },
+    overview([row('newest', 99)])]);
+  const loading = page.loadScoreResults();
+  page.invalidateScoreResultsCache();
+  resolve(overview([row('old', 1)]));
+  await loading;
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows, []);
+  await page.loadScoreResults();
+  await page.openTargetScoreRecords(event({ targetId: 'new' }));
+  assert.equal(page.data.targetRecordError, copy.resultChanged());
+  await page.filter('sortMode', 1);
+  assert.equal(page.calls.length, 4);
+  assert.equal(page.data.selectedResultTarget, null);
+  assert.equal(page.data.scoreResultsView.overviewVisibleRows[0].id, 'newest');
+  page.data.canReadScoreResults = false;
+  await page.filter('sortMode', 0);
+  assert.equal(page.calls.length, 4);
+  assert.equal(page._overview, null);
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows, []);
+});
+
+test('旧名单后台刷新时切换排序，失败后不把旧名单标成新顺序，重试仍按新选择展示', async t => {
+  let resolve;
+  const notices = [];
+  t.mock.method(appToast, 'showToast', options => notices.push(options.title));
+  const first = overview([row('Z', 90), row('A', 70)]);
+  const page = fixture([first, new Promise(done => { resolve = done; }), first]);
+  await page.loadScoreResults();
+  page._scoreResultsLoadedAt = 0;
+  const reading = page.loadScoreResults({ reuseExisting: true });
+  assert.equal(page.data.loadingMap.results, false);
+  page.filter('sortMode', 1);
+  assert.equal(page.calls.length, 2);
+  assert.equal(page.data.loadingMap.results, true);
+  resolve({ status: 'unavailable' });
+  await reading;
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows, []);
+  assert.equal(page.data.loadingMap.results, false);
+  assert.equal(notices.length, 1);
+  page.reloadScoreResults();
+  await page.pending;
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows.map(item => item.id), ['A', 'Z']);
 });
 
 test('结果仅返回一页时仍能查看成绩，但不能用一页的顺序冒充总名次', async () => {
   const result = overview([row('Z', 98)]);
+  result.stats.unknownRatio.templates = [{ templateId: 't', unknownCount: 1, unknownEligibleCount: 4 }];
   const page = fixture([{ ...result, pagination: { total: 2, hasMore: true, offset: 0 } },
     { ...result, pagination: { total: 2, hasMore: false, offset: 1 } }]);
   for (let i = 0; i < 2; i++) {
-    await page.loadScoreResults();
-    const current = page.data.scoreResultsView.overviewRows[0];
+    if (i === 0) await page.loadScoreResults();
+    else await page.filter('sortMode', 1);
+    assert.equal(page.calls.length, i + 1);
+    const current = page.data.scoreResultsView.overviewVisibleRows[0];
     assert.equal(current.finalScoreDisplay, '98.000');
     assert.equal(current.rankDisplay, '—');
     assert.equal(current.rankTone, 'normal');
+    assert.equal(page.data.resultDashboard, null, '不从一页的结果推算全体明细和不了解比例');
   }
 });
 
 test('同名职能组按所属部门筛选，看板、排序和原导出沿用同一批结果及条件', async t => {
   t.mock.method(appToast, 'showToast', () => {});
   const other = row('A', 0, { department: 'E' });
-  const page = fixture([overview([row('B', 60), other]), overview([other]), overview([other]), { status: 'unavailable' }],
+  const page = fixture([overview([row('B', 60), other]), overview([other]), { status: 'unavailable' }],
     { canExportScoreResults: true });
   await page.loadScoreResults();
   assert.equal(select(page, 'scores').value, '30');
@@ -201,7 +338,7 @@ test('同名职能组按所属部门筛选，看板、排序和原导出沿用�
   assert.equal(page.data.resultDashboard.scope, copy.scope);
   assert.equal(page.data.resultDashboard.panel.key, 'scores');
   assert.equal(page.data.resultDashboard.panel.value, '0');
-  assert.deepEqual(page.data.scoreResultsView.overviewRows.map(item => item.id), ['A']);
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows.map(item => item.id), ['A']);
   assert.equal(select(page, 'scores').value, '0');
   await page.filter('sortMode', 1);
   assert.equal(page.data.resultDashboard.panel.key, 'scores');
@@ -209,15 +346,14 @@ test('同名职能组按所属部门筛选，看板、排序和原导出沿用�
   select(page, 'progress');
   await page._doExportScoreResults('overview', 'csv');
   assert.deepEqual(page.calls.map(call => call.name), [
-    'getScoreResults', 'getScoreResults', 'getScoreResults', 'exportScoreResults'
+    'getScoreResults', 'getScoreResults', 'exportScoreResults'
   ]);
   const filters = page.calls[1].filters;
   assert.equal(filters.workGroup, 'G');
   assert.equal(filters.department, 'E');
   assert.deepEqual(page.calls[2].filters, filters);
-  assert.deepEqual(page.calls[3].filters, filters);
-  assert.equal(page.calls[3].reportType, 'overview');
-  assert.equal(page.calls[3].exportEncoding, 'csv-utf8-bom');
+  assert.equal(page.calls[2].reportType, 'overview');
+  assert.equal(page.calls[2].exportEncoding, 'csv-utf8-bom');
 });
 
 test('两处评分导出按返回扩展名保存，CSV 只编码一次，旧服务的 Excel 保留原字节', async t => {
@@ -293,8 +429,12 @@ test('切换活动与视图时回到概览，客观录入、评分岗位、评�
   assert.equal(page.data.resultDashboard, null);
   await switching;
   summary(page, ['scorers', 'tasks', 'comparison']);
-  assert.equal(select(page, 'scorers').percent, 50);
-  assert.equal(select(page, 'tasks').percent, 62.5);
+  for (const [key, percent] of [['scorers', 50], ['tasks', 62.5]]) {
+    const panel = select(page, key);
+    assert.equal(panel.percent, percent);
+    assert.match(panel.bars[0].fill, /linear-gradient\(90deg, hsl\(216,/);
+    assert.doesNotMatch(panel.colors.end, /hsl\(216,/);
+  }
   await page.filter('viewMode', 0);
   summary(page, ['scores', 'objective']);
   assert.deepEqual(page.calls.map(call => [call.activityId, call.dataType]), [
@@ -337,6 +477,7 @@ test('切换姓名排序后暂离页签，返回重读有效数据，迟到的�
   const list = { status: 'success', list: [people], currentActivityId: people.id };
   const page = fixture([rows, delayed, list, list, rows, list, list]);
   await page.loadScoreResults();
+  page.invalidateScoreResultsCache();
   const pending = page.filter('sortMode', 1);
   const switchAwayAndReturn = async () => {
     page.switchTab(event({ tab: 'activities' }));
@@ -421,7 +562,7 @@ test('无独立目录时重新读取授权范围，保留有效职能组，被�
   assert.deepEqual(data.resultFilterOptions.departments, [all, 'D', 'E']);
   assert.equal(data.resultFilters.department, 'E');
   assert.equal(data.resultFilters.workGroup, 'G');
-  assert.deepEqual(data.scoreResultsView.overviewRows.map(item => item.id), ['e']);
+  assert.deepEqual(data.scoreResultsView.overviewVisibleRows.map(item => item.id), ['e']);
   await page._doExportScoreResults('overview', 'csv');
   assert.equal(page.calls.at(-1).name, 'exportScoreResults');
   assert.deepEqual(page.calls.at(-1).filters, page.calls[1].filters);
@@ -430,7 +571,7 @@ test('无独立目录时重新读取授权范围，保留有效职能组，被�
   assert.equal(data.resultFilters.department, all);
   assert.equal(data.resultFilters.workGroup, all);
   assert.deepEqual(data.resultFilterOptions.departments, [all, 'D']);
-  assert.deepEqual(data.scoreResultsView.overviewRows.map(item => item.id), ['d']);
+  assert.deepEqual(data.scoreResultsView.overviewVisibleRows.map(item => item.id), ['d']);
 });
 
 test('后台返回补读候选时再次离开，迟到的目录不能发起第二次读取或写回内容', async () => {
@@ -576,11 +717,42 @@ test('清空结果后迟到的请求不能恢复看板，空目录不沿用前�
   resolve(overview([row('old', 99)]));
   await request;
   assert.equal(page.data.resultDashboard, null);
-  assert.deepEqual(page.data.scoreResultsView.overviewRows, []);
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows, []);
+  assert.equal(page._overview, null);
   await page.loadScoreResults();
   assert.equal(page.data.resultDashboard, null);
   assert.equal(page.data.resultOverviewTotal, 0);
   assert.equal(page.calls.length, 3);
+});
+
+test('不了解按题次合并，切换不额外读取或重发名单，筛选后保留有效页签，缺少数据时回概览', async () => {
+  const first = row('A', 82, { objectiveItems: [{ score: 1 }] });
+  const second = row('B', 63, { department: 'E' });
+  const all = overview([first, second]);
+  const group = { templateId: 't', templateName: 'T', unknownCount: 1, unknownEligibleCount: 4 };
+  all.stats.unknownRatio.templates = [group, { ...group, unknownCount: 2, unknownEligibleCount: 6 }];
+  const next = overview([second]);
+  next.stats.unknownRatio.templates = [group];
+  const page = fixture([all, next, overview([second]), next]);
+  await page.loadScoreResults();
+  summary(page, ['progress', 'scores', 'records', 'objective', 'unknown', 'comparison']);
+  assert.equal(page.data.scoreResultsRaw.stats.unknownRatio, undefined);
+  const panel = select(page, 'unknown');
+  assert.equal(panel.value, '30%');
+  assert.equal(panel.templateCount, 1);
+  assert.equal(panel.headline, 'T');
+  assert.deepEqual(panel.metrics.map(item => item.value), ['3', '10']);
+  assert.deepEqual(panel.details, []);
+  assert.equal(page.calls.length, 1);
+  await page.filter('department', page.data.resultFilterOptions.departments.indexOf('E'));
+  assert.equal(page.data.resultDashboard.scope, copy.scope);
+  assert.equal(page.data.resultDashboard.panel.key, 'unknown');
+  assert.equal(page.data.resultDashboard.panel.value, '25%');
+  await page.loadScoreResults({ nocache: true });
+  summary(page, ['progress', 'scores', 'records']);
+  await page.loadScoreResults({ nocache: true });
+  summary(page, ['progress', 'scores', 'records', 'unknown']);
+  assert.equal(page.calls.length, 4);
 });
 
 test('同一活动刷新期间忽略点击，刷新后按看板内容匹配新位置，已消失的选项回到概览', async () => {
@@ -628,6 +800,6 @@ test('旧管理入口只转交原页签，汇总与名单数量不一致时仍�
   await page.loadScoreResults();
   assert.equal(page.data.resultDashboard, null);
   assert.equal(page.data.scoreResultsRaw.stats.totalMembers, 2);
-  assert.equal(page.data.scoreResultsView.overviewRows[0].finalScoreDisplay, '70.000');
+  assert.equal(page.data.scoreResultsView.overviewVisibleRows[0].finalScoreDisplay, '70.000');
   assert.equal(page.calls.length, 1);
 });

@@ -1,19 +1,19 @@
 const appToast=require('../../../../../../../../utils/appToast');
-const _0=require('../../../../../utils/actionFeedback');
-const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior');
+const i=require('../../../../../utils/actionFeedback');
+const a=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior');
 
 
-const utils=require('./adminUtils');
-const _2=require('../../../../../../../../utils/orgSession');
-const _3=require('../../../../../../../../utils/dateTime');
+const c=require('../../../../../../../../utils/orgSession');
+const t=require('../../../../../../../../utils/dateTime');
 const{createResultError,getErrorText}=require('../../../../../../../../utils/api');
 
-function canRenameOrganization(_4,id){
-return _4.data.isSuperAdmin||Boolean(id&&id===_4.data.currentOrganizationId&&_4.data.canRenameOwnOrganization);
+function canRenameOrganization(k,id){
+return k.data.isSuperAdmin||Boolean(id&&id===k.data.currentOrganizationId&&k.data.canRenameOwnOrganization);
 }
 
 module.exports=Behavior({
-data:{settingsCopy:_1},
+behaviors:[require('../../../../../../../../utils/operationEvents').use('!applySystemDefaultOrganization loadOrganizations loadSystemConfig onOrgFieldInput resolveCurrentOrganizationName')],
+data:{settingsCopy:a},
 methods:{
 applySystemDefaultOrganization(organizationId,organizationName){
 this.setData({
@@ -24,104 +24,104 @@ systemDefaultOrganizationName:organizationName
 
 async loadSystemConfig(){
 if(this.data.authorizationEnforced&& !this.data.isSuperAdmin
-&&(_2.getSnapshot().role!=='admin'|| !this.data.actionCapabilities['system.settings.read']))return;
-const _5=_2.beginRequest(this,'systemConfig');
+&&(c.getSnapshot().role!=='admin'|| !this.data.actionCapabilities['system.settings.read']))return;
+const d=c.beginRequest(this,'systemConfig');
 this.setLoading('settings',true);
 try{
-const _6=await this.callCloud('getSystemConfig');
-if(!_2.isRequestCurrent(this,_5))return;
-if(_6.status==='success'&&_6.config){
-const _7=_6.config.timezone;
-const _8=this.data.timezoneOptions.findIndex(function(_9){
-return _9.value===_7;
+const b=await this.callCloud('getSystemConfig');
+if(!c.isRequestCurrent(this,d))return;
+if(b.status==='success'&&b.config){
+const j=b.config.timezone;
+const n=this.data.timezoneOptions.findIndex(function(l){
+return l.value===j;
 });
 this.setData({
-systemConfig:{timezone:_7},
-canReadSystemTimezone:Number.isInteger(_7),
-canEditSystemTimezone:Number.isInteger(_7)&&(this.data.authorizationEnforced
-?_6.config.canUpdateTimezone===true:true),
-timezoneIndex:_8>=0?_8:20,
-systemDefaultOrganizationId:_6.config.currentOrganization||null
+systemConfig:{timezone:j},
+canReadSystemTimezone:Number.isInteger(j),
+canEditSystemTimezone:Number.isInteger(j)&&(this.data.authorizationEnforced
+?b.config.canUpdateTimezone===true:true),
+timezoneIndex:n>=0?n:20,
+systemDefaultOrganizationId:b.config.currentOrganization||null
 });
 this.resolveCurrentOrganizationName();
 }
 }catch(e){
-if(!_2.isRequestCurrent(this,_5)||(e&&e.silent))return;
+if(!c.isRequestCurrent(this,d)||(e&&e.silent))return;
 }finally{
-if(_2.isRequestCurrent(this,_5))this.setLoading('settings',false);
+if(c.isRequestCurrent(this,d))this.setLoading('settings',false);
 }
 },
 
 onTimezoneChange(e){
-if(!this.data.canEditSystemTimezone)return _0('forbidden');
+if(!this.data.canEditSystemTimezone)return i('forbidden');
 const idx=Number(e.detail.value);
-const _a=this.data.timezoneOptions[idx];
-if(_a){
+const p=this.data.timezoneOptions[idx];
+if(p){
 this.setData({
 timezoneIndex:idx,
-systemConfig:{timezone:_a.value}
+systemConfig:{timezone:p.value}
 });
 }
 },
 
 async saveSystemConfig(){
-if(!this.data.canEditSystemTimezone)return _0('forbidden');
-const _5=_2.beginRequest(this,'saveSystemConfig');
+if(!this.data.canEditSystemTimezone)return i('forbidden');
+const d=c.beginRequest(this,'saveSystemConfig');
 this.setLoading('saveSystemConfig',true);
 try{
-const _6=await this.callCloud('saveSystemConfig',{
+const b=await this.callCloud('saveSystemConfig',{
 timezone:this.data.systemConfig.timezone
 });
-if(!_2.isRequestCurrent(this,_5))return;
-if(_6.status==='success'){
-_3.setSystemTimezoneConfig(_6.systemTimezoneOffset,_6.timezoneConfigVersion);
-appToast.showToast({title:_1.copy_c1add6c36e,icon:'success'});
+if(!c.isRequestCurrent(this,d))return;
+if(b.status==='success'){
+t.setSystemTimezoneConfig(b.systemTimezoneOffset,b.timezoneConfigVersion);
+appToast.showToast({title:a.copy_c1add6c36e,icon:'success'});
 }else{
-appToast.showToast({title:_6.message||_1.copy_215e3c57da,icon:'none'});
+appToast.showToast({title:b.message||a.copy_215e3c57da,icon:'none'});
 }
 }catch(e){
-if(!_2.isRequestCurrent(this,_5))return;
-appToast.showToast({title:_1.copy_215e3c57da,icon:'none'});
+if(!c.isRequestCurrent(this,d))return;
+appToast.showToast({title:a.copy_215e3c57da,icon:'none'});
 }finally{
-if(_2.isRequestCurrent(this,_5))this.setLoading('saveSystemConfig',false);
+if(c.isRequestCurrent(this,d))this.setLoading('saveSystemConfig',false);
 }
 },
 
 async loadOrganizations(){
 if(!this.data.canReadOrganizations){
 const id=this.data.currentOrganizationId;
-const own=this.data.organizationList.find(_b=>_b.id===id);
+const own=this.data.organizationList.find(u=>u.id===id);
 this.setData({organizationList:this.data.canRenameOwnOrganization&&id
 ?[own||{id,name:this.data.currentOrganizationName}]:[]});
 return;
 }
-const _5=_2.beginRequest(this,'organizationList');
+const d=c.beginRequest(this,'organizationList');
 try{
-const _6=await this.callCloud('listOrganizations');
-if(!_2.isRequestCurrent(this,_5))return;
-if(_6.status==='success'&&this.data.canReadOrganizations){
-const _c=_6.list||[];
-this.setData({organizationList:this.data.isSuperAdmin?_c:_c.filter(_9=>_9.id===this.data.currentOrganizationId)});
+const b=await this.callCloud('listOrganizations');
+if(!c.isRequestCurrent(this,d))return;
+if(b.status==='success'&&this.data.canReadOrganizations){
+const q=b.list||[];
+this.setData({organizationList:this.data.isSuperAdmin?q:q.filter(l=>l.id===this.data.currentOrganizationId)});
 this.resolveCurrentOrganizationName();
 }
 }catch(e){
-if(!_2.isRequestCurrent(this,_5)||(e&&e.silent))return;
+if(!c.isRequestCurrent(this,d)||(e&&e.silent))return;
 }
 },
 
 resolveCurrentOrganizationName(){
-const _d=this.data.systemDefaultOrganizationId;
-if(!_d){
+const r=this.data.systemDefaultOrganizationId;
+if(!r){
 this.setData({systemDefaultOrganizationName:''});
 return;
 }
-const org=this.data.organizationList.find(function(o){return o.id===_d;});
+const org=this.data.organizationList.find(function(o){return o.id===r;});
 this.setData({systemDefaultOrganizationName:org?org.name:''});
 },
 
 openOrgForm(e){
 const id=e&&e.currentTarget&&e.currentTarget.dataset.id;
-if(!canRenameOrganization(this,id))return _0('forbidden');
+if(!canRenameOrganization(this,id))return i('forbidden');
 if(id){
 const org=this.data.organizationList.find(function(o){return o.id===id;});
 if(!org)return;
@@ -143,31 +143,31 @@ orgFormData:{...this.data.orgFormData,name:e.detail.value.trim()}
 
 async saveOrganization(){
 if(this.data.loadingMap.saveOrganization)return;
-if(!canRenameOrganization(this,this.data.orgFormData.id))return _0('forbidden');
+if(!canRenameOrganization(this,this.data.orgFormData.id))return i('forbidden');
 if(!this.data.orgFormData.name){
-appToast.showToast({title:_1.copy_a032183564,icon:'none'});
+appToast.showToast({title:a.copy_a032183564,icon:'none'});
 return;
 }
-const _5=_2.beginRequest(this,'saveOrganization');
-const _e=this.data.orgFormData;
+const d=c.beginRequest(this,'saveOrganization');
+const s=this.data.orgFormData;
 this.setLoading('saveOrganization',true);
 try{
-const _6=await this.callCloud('saveOrganization',_e);
-if(!_2.isRequestCurrent(this,_5))return;
-if(_6.status==='success'){
-if(!this.data.canReadOrganizations&&_6.organization&&_6.organization.id===_e.id&&typeof _6.organization.name==='string'){
-this.setData({organizationList:[_6.organization]});
+const b=await this.callCloud('saveOrganization',s);
+if(!c.isRequestCurrent(this,d))return;
+if(b.status==='success'){
+if(!this.data.canReadOrganizations&&b.organization&&b.organization.id===s.id&&typeof b.organization.name==='string'){
+this.setData({organizationList:[b.organization]});
 }
-appToast.showToast({title:_1.copy_d41345ef29,icon:'success'});
+appToast.showToast({title:a.copy_d41345ef29,icon:'success'});
 this.closeOrgForm();
 await this.loadOrganizations();
 }else{
-appToast.showToast({title:_6.message||_1.copy_215e3c57da,icon:'none'});
+appToast.showToast({title:b.message||a.copy_215e3c57da,icon:'none'});
 }
 }catch(e){
-if(_2.isRequestCurrent(this,_5))appToast.showToast({title:_1.copy_215e3c57da,icon:'none'});
+if(c.isRequestCurrent(this,d))appToast.showToast({title:a.copy_215e3c57da,icon:'none'});
 }finally{
-if(_2.isRequestCurrent(this,_5))this.setLoading('saveOrganization',false);
+if(c.isRequestCurrent(this,d))this.setLoading('saveOrganization',false);
 }
 },
 
@@ -175,28 +175,28 @@ async deleteOrganization(e){
 if(!this.data.isSuperAdmin)return;
 const organizationId=e.currentTarget.dataset.id;
 if(!organizationId)return;
-const _f=await new Promise(function(_g){
+const f=await new Promise(function(g){
 appToast.showModal({
-title:_1.copy_96a69f21ff,
-content:_1.copy_c1360f875d,
-confirmText:_1.copy_292043f789,
-cancelText:_1.copy_4b213fd88a,
-success:function(res){_g(res.confirm);}
+title:a.copy_96a69f21ff,
+content:a.copy_c1360f875d,
+confirmText:a.copy_292043f789,
+cancelText:a.copy_4b213fd88a,
+success:function(res){g(res.confirm);}
 });
 });
-if(!_f)return;
+if(!f)return;
 this.setLoading('deleteOrganization',true);
-appToast.showLoading({title:_1.copy_7946938ca9,mask:true});
+appToast.showLoading({title:a.copy_7946938ca9,mask:true});
 try{
-const _6=await this.callCloud('deleteOrganization',{organizationId});
-if(_6.status==='success'){
-appToast.showToast({title:_1.copy_770ca6e54d,icon:'success'});
+const b=await this.callCloud('deleteOrganization',{organizationId});
+if(b.status==='success'){
+appToast.showToast({title:a.copy_770ca6e54d,icon:'success'});
 await this.loadOrganizations();
 }else{
-appToast.showToast({title:_6.message||_1.copy_076bb5d383,icon:'none'});
+appToast.showToast({title:b.message||a.copy_076bb5d383,icon:'none'});
 }
 }catch(e){
-appToast.showToast({title:_1.copy_076bb5d383,icon:'none'});
+appToast.showToast({title:a.copy_076bb5d383,icon:'none'});
 }
 appToast.hideLoading();
 this.setLoading('deleteOrganization',false);
@@ -206,33 +206,33 @@ async switchOrganization(e){
 if(!this.data.isSuperAdmin)return;
 const{id,name}=e.currentTarget.dataset;
 if(!id|| !name)return;
-const _f=await new Promise(function(_g){
+const f=await new Promise(function(g){
 appToast.showModal({
-title:_1.setSystemDefaultOrganization,
-content:_1.systemDefaultOrganizationHelp+'\n'+name,
-confirmText:_1.copy_6616a4de3c,
-cancelText:_1.copy_4b213fd88a,
-success:function(res){_g(res.confirm);}
+title:a.setSystemDefaultOrganization,
+content:a.systemDefaultOrganizationHelp+'\n'+name,
+confirmText:a.copy_6616a4de3c,
+cancelText:a.copy_4b213fd88a,
+success:function(res){g(res.confirm);}
 });
 });
-if(!_f)return;
+if(!f)return;
 
 this.setLoading('switchOrganization',true);
-appToast.showLoading({title:_1.settingDefaultOrganization,mask:true});
+appToast.showLoading({title:a.settingDefaultOrganization,mask:true});
 
 try{
-const _6=await this.callCloud('switchOrganization',{
+const b=await this.callCloud('switchOrganization',{
 organizationId:id,
 organizationName:name
 });
-if(_6.status==='success'){
-appToast.showToast({title:_1.defaultOrganizationSaved(name),icon:'success'});
+if(b.status==='success'){
+appToast.showToast({title:a.defaultOrganizationSaved(name),icon:'success'});
 this.applySystemDefaultOrganization(id,name);
 }else{
-appToast.showToast({title:getErrorText(createResultError(_6,_1.defaultOrganizationRejected)),icon:'none'});
+appToast.showToast({title:getErrorText(createResultError(b,a.defaultOrganizationRejected)),icon:'none'});
 }
 }catch(e){
-appToast.showToast({title:_1.defaultOrganizationUnknown,icon:'none'});
+appToast.showToast({title:a.defaultOrganizationUnknown,icon:'none'});
 }
 appToast.hideLoading();
 this.setLoading('switchOrganization',false);
@@ -241,52 +241,52 @@ this.setLoading('switchOrganization',false);
 async createAndSwitchOrganization(){
 if(!this.data.isSuperAdmin)return;
 if(!this.data.orgFormData.name){
-appToast.showToast({title:_1.copy_a032183564,icon:'none'});
+appToast.showToast({title:a.copy_a032183564,icon:'none'});
 return;
 }
 const organizationName=this.data.orgFormData.name;
-const _f=await new Promise(function(_g){
+const f=await new Promise(function(g){
 appToast.showModal({
-title:_1.setSystemDefaultOrganization,
-content:_1.systemDefaultOrganizationHelp+'\n'+organizationName,
-confirmText:_1.copy_d5f0842283,
-cancelText:_1.copy_4b213fd88a,
-success:function(res){_g(res.confirm);}
+title:a.setSystemDefaultOrganization,
+content:a.systemDefaultOrganizationHelp+'\n'+organizationName,
+confirmText:a.copy_d5f0842283,
+cancelText:a.copy_4b213fd88a,
+success:function(res){g(res.confirm);}
 });
 }.bind(this));
-if(!_f)return;
+if(!f)return;
 
 this.setLoading('switchOrganization',true);
-appToast.showLoading({title:_1.copy_4706701186,mask:true});
+appToast.showLoading({title:a.copy_4706701186,mask:true});
 
-let _h=null;
+let m=null;
 try{
 
-const _i=await this.callCloud('saveOrganization',{name:organizationName});
-if(_i.status!=='success'){
+const h=await this.callCloud('saveOrganization',{name:organizationName});
+if(h.status!=='success'){
 appToast.hideLoading();
-appToast.showToast({title:getErrorText(createResultError(_i)),icon:'none'});
+appToast.showToast({title:getErrorText(createResultError(h)),icon:'none'});
 this.setLoading('switchOrganization',false);
 return;
 }
 
-_h=_i.organization;
-this.setData({orgFormData:{id:_h.id,name:organizationName}});
+m=h.organization;
+this.setData({orgFormData:{id:m.id,name:organizationName}});
 await this.loadOrganizations();
 
-const _6=await this.callCloud('switchOrganization',{
-organizationId:_i.organization.id,
+const b=await this.callCloud('switchOrganization',{
+organizationId:h.organization.id,
 organizationName
 });
-if(_6.status==='success'){
-appToast.showToast({title:_1.defaultOrganizationSaved(organizationName),icon:'success'});
+if(b.status==='success'){
+appToast.showToast({title:a.defaultOrganizationSaved(organizationName),icon:'success'});
 this.closeOrgForm();
-this.applySystemDefaultOrganization(_i.organization.id,organizationName);
+this.applySystemDefaultOrganization(h.organization.id,organizationName);
 }else{
-appToast.showToast({title:_1.organizationCreatedDefaultRejected(organizationName),icon:'none'});
+appToast.showToast({title:a.organizationCreatedDefaultRejected(organizationName),icon:'none'});
 }
 }catch(e){
-appToast.showToast({title:_h?_1.organizationCreatedDefaultUnknown(organizationName):getErrorText(e),icon:'none'});
+appToast.showToast({title:m?a.organizationCreatedDefaultUnknown(organizationName):getErrorText(e),icon:'none'});
 }
 appToast.hideLoading();
 this.setLoading('switchOrganization',false);

@@ -35,6 +35,12 @@ const MANIFEST = [
     { path: 'server/src/modules/scoring/utils/scoringPublicationStats.js' }
   ] },
   { source: 'shared/scoreDashboard.js', targets: [{ path: 'miniprogram/utils/scoreDashboard.js' }, { path: 'web/src/shared/scoreDashboard.js', format: 'esm' }] },
+  { source: 'shared/workflowBoard.js', targets: [{ path: 'miniprogram/utils/workflowBoard.js' }, { path: 'web/src/shared/workflowBoard.js', format: 'esm' }] },
+  { source: 'shared/workspaceInsights.js', targets: [{ path: 'miniprogram/utils/workspaceInsights.js' }, { path: 'web/src/shared/workspaceInsights.js', format: 'esm' }] },
+  { source: 'shared/directoryInsights.js', targets: [{ path: 'miniprogram/utils/directoryInsights.js' }, { path: 'web/src/shared/directoryInsights.js', format: 'esm' }] },
+  { source: 'shared/managementInsights.js', targets: [{ path: 'miniprogram/utils/managementInsights.js' }, { path: 'web/src/shared/managementInsights.js', format: 'esm' }] },
+  { source: 'shared/organizationPeople.js', targets: [{ path: 'miniprogram/utils/organizationPeople.js' }, { path: 'web/src/shared/organizationPeople.js', format: 'esm' }] },
+  { source: 'shared/organizationScoring.js', targets: [{ path: 'miniprogram/utils/organizationScoring.js' }, { path: 'web/src/shared/organizationScoring.js', format: 'esm' }] },
   { source: 'shared/scoringObjectChoices.js', targets: [{ path: 'miniprogram/utils/scoringObjectChoices.js' }, { path: 'web/src/shared/scoringObjectChoices.js', format: 'esm' }] },
   { source: 'shared/locales/zh-CN/objectiveScoring.js', targets: [{ path: 'server/src/locales/zh-CN/objectiveScoring.js' }] },
   { source: 'shared/objectiveScoreTable.js', targets: [

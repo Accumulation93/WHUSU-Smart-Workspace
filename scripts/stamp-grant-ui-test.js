@@ -9,6 +9,7 @@ let revision = 0;
 const requests = [];
 const source = fs.readFileSync(path.join(__dirname, '../miniprogram/subpackages/scoring/pages/admin/modules/stampGrantBehavior.js'), 'utf8');
 vm.runInNewContext(source, { module: {}, Behavior(value) { behavior = value; return value; }, require(name) {
+  if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
   if (name.endsWith('stampAuthorization')) return copy;
   if (name.endsWith('orgSession')) return { beginRequest() { return ++revision; }, isRequestCurrent(page, request) { return request === revision; } };
   return { showShortToast() {}, getErrorText(error) { return error.message; } };

@@ -11,7 +11,7 @@ function setup() {
     if (name.endsWith('/appToast')) return context.wx;
     if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => snapshot };
-    if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(file), name));
+    if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(file), name));
     if (name === './editorNavigation' || name === './adminUtils') return require(path.resolve(path.dirname(file), name));
     return {};
   } };

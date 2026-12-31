@@ -13,7 +13,7 @@ assert.match(publicationWxss, /\.publication-relations \.selection-options-grid\
 assert.match(publicationWxss, /\.publication-relations \.selection-options-grid \.selection-option-card\s*\{[^}]*min-height:\s*var\(--ui-field-control-height\)[^}]*border-radius:\s*var\(--ui-field-radius\)/);
 
 const page = fs.readFileSync(path.resolve(__dirname, '../../../../workspace/pages/admin/admin.js'), 'utf8');
-assert.match(page, /behaviors: \[adminWorkbenchBehavior\]/);
+assert.match(page, /behaviors: \[require\('(?:\.\.\/){4}utils\/operationEvents'\)\.use\('[^']+'\), adminWorkbenchBehavior\]/);
 const source = fs.readFileSync(path.resolve(__dirname, '../adminWorkbenchBehavior.js'), 'utf8');
 const organizationReset = source.slice(
   source.indexOf('if (organizationChanged) {'),
@@ -48,7 +48,7 @@ const context = {
       beginRequest: () => ({}), isRequestCurrent: page => page.requestCurrent,
       getSnapshot: () => ({ active:true }), isCurrent: snapshot => !!(snapshot && snapshot.active)
     };
-    if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) {
+    if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) {
       return require(path.resolve(path.dirname(behaviorFile), name));
     }
     return {};

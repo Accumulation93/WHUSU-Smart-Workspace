@@ -9,27 +9,10 @@ const { getCurrentOrgId } = require('../../../utils/orgContext');
 const { memo, getState } = require('../../../utils/requestWork');
 const { getSystemDate, parseSystemDateTime } = require('../../../utils/dateTime');
 const systemConfig = require('../../../core/models/systemConfig');
-const natureCondition = require('../utils/natureCondition');
+const scope = require('../utils/participantScope');
+const { createTaskDirectory } = require('../utils/taskDirectory');
 const activityExtension = require('../models/activityExtension');
 const scoringTargets = require('../models/scoringTargets');
-
-function scopeKey(scope) {
-  return JSON.stringify([scope.scopeType, scope.departmentId || '', scope.workGroupId || '', scope.identityId || '']);
-}
-
-function buildTargetIndex(targets) {
-  const index = new Map();
-  for (const target of targets) {
-    for (const scopeType of ['all_people', 'same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'identity_only']) {
-      const scope = buildClauseScope({ scope_type: scopeType, target_identity_id: target.identity_id }, target);
-      if (!scope) continue;
-      const key = scopeKey(scope);
-      if (!index.has(key)) index.set(key, []);
-      index.get(key).push(target);
-    }
-  }
-  return index;
-}
 
 function buildDueAt(endDate, timezoneOffset = 8) {
   const text = endDate instanceof Date ? endDate.toISOString().slice(0, 10) : String(endDate || '').slice(0, 10);
@@ -49,37 +32,48 @@ function isActivityActionable(activity, now, timezoneOffset = 8) {
   return true;
 }
 
-function buildClauseScope(clause, scorer) {
-  const scopeType = safeString(clause.scope_type);
-  if (scopeType === 'criteria' || scopeType === 'assignments') return { scopeType: 'all_people' };
-  if ((scopeType === 'same_work_group_identity' || scopeType === 'same_work_group_all') && !scorer.work_group_id) {
-    return null;
+function buildClauseScope(clause) {
+  try {
+    const fields = scope.targetFields(clause);
+    if (!fields.targetCriteria && !fields.targetAssignmentIds) return null;
+    // 旧范围已转换成四维条件，不能再按旧列名解析一次。
+    return { scopeType: fields.targetAssignmentIds ? 'assignments' : 'criteria', ...fields };
+  } catch (error) {
+    // 旧性质条件损坏时仍不匹配，不把缺失的条件当成全员。
+    if (error.code === 'identity_natures_required') return null;
+    throw error;
   }
-  if (scopeType === 'all_people') return { scopeType };
-  if (scopeType === 'same_department_identity') {
-    return { scopeType, departmentId: scorer.department_id, identityId: clause.target_identity_id };
-  }
-  if (scopeType === 'same_department_all') {
-    return { scopeType, departmentId: scorer.department_id };
-  }
-  if (scopeType === 'same_work_group_identity') {
-    return {
-      scopeType,
-      departmentId: scorer.department_id,
-      workGroupId: scorer.work_group_id,
-      identityId: clause.target_identity_id
-    };
-  }
-  if (scopeType === 'same_work_group_all') {
-    return { scopeType, departmentId: scorer.department_id, workGroupId: scorer.work_group_id };
-  }
-  if (scopeType === 'identity_only') {
-    return { scopeType, identityId: clause.target_identity_id };
-  }
-  return null;
 }
 
-async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actorOverride, canCreateTarget) {
+function loadTaskScopes(orgId, activity, rule) {
+  const key = JSON.stringify([orgId, activity.id, rule.id, activity.target_kind]);
+  return memo('scoreTodoScopes:' + key, async () => {
+    const clauses = await rateRuleClauseModel.getByRuleId(rule.id);
+    if (!clauses.length) return [];
+    const configs = await clauseTemplateConfigModel.getByClauseIds(clauses.map(item => item.id));
+    const configuredIds = new Set(configs.map(item => item.clause_id));
+    const configured = clauses.filter(clause => configuredIds.has(clause.id));
+    if (activity.target_kind === 'object') {
+      const parseList = value => typeof value === 'string' ? JSON.parse(value) : value || [];
+      return configured.map(clause => ({
+        scopeType: clause.scope_type, objectIds: parseList(clause.object_ids), groupNames: parseList(clause.group_names)
+      }));
+    }
+    const all = configured.find(clause => clause.scope_type === 'all_people' && clause.nature_ids == null);
+    return all ? [buildClauseScope(all)] : configured.map(buildClauseScope).filter(Boolean);
+  });
+}
+
+async function completionTargets(scorer, activityId, batch) {
+  if (!batch) return scoreRecordModel.getCompletionTargets(scorer, activityId);
+  // 只在这一组收件人中共享，整组均无适用规则时不读分数记录。
+  if (!batch.completions) {
+    batch.completions = scoreRecordModel.getBatchCompletionTargets(activityId, batch.assignmentIds);
+  }
+  return (await batch.completions).get(scorer.assignment_id) || [];
+}
+
+async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actorOverride, canCreateTarget, batch) {
   if (!hrRecord || !hrRecord.id || !actorOverride || !safeString(actorOverride.assignmentId)) return null;
   const now = nowOverride || new Date();
   const orgId = await getCurrentOrgId();
@@ -93,69 +87,58 @@ async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actor
   if (!isActivityActionable(activity, now, timezoneOffset)) return null;
   const granularity = participantService.normalizeGranularity();
   const actor = actorOverride;
-  const scorer = await participantService.resolveActorParticipant(orgId, actor, granularity);
+  const recipients = batch ? await participantService.notificationParticipants(orgId) : null;
+  const scorer = recipients
+    ? await participantService.resolveActorParticipant(orgId, actor, granularity, recipients)
+    : await memo('scoreTodoActor:' + JSON.stringify([orgId, actor.personId, actor.membershipId, actor.assignmentId, granularity]),
+      () => participantService.resolveActorParticipant(orgId, actor, granularity));
   if (!scorer) return null;
   const assignmentFacts = participantService.buildAssignmentFacts(scorer);
   if (!activityExtension.visible(activity, { active: true, assignment: { ...assignmentFacts, id: actor.assignmentId, natureId: assignmentFacts.assignmentNature } })) return null;
 
-  const rule = await memo('scoreRule:' + orgId + ':' + activity.id + ':' + actor.assignmentId, () => rateRuleModel.getForScorer(activity.id, scorer));
+  const resolveRule = () => rateRuleModel.getForScorer(activity.id, scorer);
+  // 群发已按任职去重，复用规则目录即可，不再为每个收件人保留一份结果。
+  const rule = batch ? await resolveRule()
+    : await memo('scoreRule:' + orgId + ':' + activity.id + ':' + actor.assignmentId, resolveRule);
   if (!rule || !rule.is_active) return null;
 
-  const clauses = await memo('scoreClauses:' + orgId + ':' + rule.id, () => rateRuleClauseModel.getByRuleId(rule.id));
-  if (!clauses.length) return null;
-  const configs = await memo('scoreConfigs:' + orgId + ':' + rule.id, () => clauseTemplateConfigModel.getByClauseIds(clauses.map((item) => item.id)));
-  const configuredClauseIds = new Set(configs.map((item) => item.clause_id));
-  if (activity.target_kind === 'object') {
-    const [targets, records] = await Promise.all([
-      scoringTargets.listTargets(orgId, activity), scoreRecordModel.getCompletionTargets(scorer, activity.id)
-    ]);
-    const parseList = value => typeof value === 'string' ? JSON.parse(value) : value || [];
-    const objectClauses = clauses.filter(clause => configuredClauseIds.has(clause.id)).map(clause => ({
-      scopeType: clause.scope_type, objectIds: parseList(clause.object_ids), groupNames: parseList(clause.group_names)
-    }));
-    const expected = targets.filter(target => target.isAvailable !== false
-      && objectClauses.some(clause => scoringTargets.matchesObjectClause(clause, target))
-      && (!canCreateTarget || canCreateTarget(target)));
-    const scored = new Set(records.map(record => record.target_subject_key));
-    const pendingCount = expected.filter(target => !scored.has('object:' + target.id)).length;
-    return pendingCount ? { activity, pendingCount, expectedCount: expected.length, dueAt: buildDueAt(activity.end_date, timezoneOffset) } : null;
-  }
-  const scopedClauses = new Map();
-  for (const clause of clauses) {
-    if (!configuredClauseIds.has(clause.id)) continue;
-    const scope = buildClauseScope(clause, scorer);
-    if (!scope) continue;
-    const key = scopeKey(scope);
-    if (!scopedClauses.has(key)) scopedClauses.set(key, []);
-    scopedClauses.get(key).push(clause);
-  }
-  if (!scopedClauses.size) return null;
-
+  const scopedClauses = await loadTaskScopes(orgId, activity, rule);
+  if (!scopedClauses.length) return null;
+  // 同一批通知只共用活动目录。各任职的已交记录和逐项授权仍分别读取和判断。
+  const objects = activity.target_kind === 'object';
   const [targets, records] = await Promise.all([
-    participantService.listParticipants(orgId, granularity),
-    scoreRecordModel.getCompletionTargets(scorer, activity.id)
+    objects
+      ? memo('scoreTodoObjects:' + JSON.stringify([orgId, activity.id]), () => scoringTargets.listTargets(orgId, activity))
+      : recipients ? recipients.rows : participantService.listParticipants(orgId, granularity),
+    completionTargets(scorer, activity.id, batch)
   ]);
+  if (objects) {
+    const scored = new Set(records.map(record => record.target_subject_key));
+    let expectedCount = 0, pendingCount = 0;
+    for (const target of targets) {
+      if (target.isAvailable === false) continue;
+      if (!scopedClauses.some(clause => scoringTargets.matchesObjectClause(clause, target))) continue;
+      if (canCreateTarget && !canCreateTarget(target)) continue;
+      expectedCount++;
+      if (!scored.has('object:' + target.id)) pendingCount++;
+    }
+    return pendingCount ? { activity, pendingCount, expectedCount, dueAt: buildDueAt(activity.end_date, timezoneOffset) } : null;
+  }
   const resolveRecordParticipantId = participantService.createRecordParticipantResolver();
   const scoredIds = new Set(
     records.map((item) => resolveRecordParticipantId(item, 'target')).filter(Boolean)
   );
+  const directory = await memo('scoreTargetIndex:' + orgId, () => createTaskDirectory(targets));
   const expectedIds = new Set();
-  const targetIndex = await memo('scoreTargetIndex:' + orgId, () => buildTargetIndex(targets));
-  // 全员范围已覆盖其他范围，避免反复遍历重叠的大集合。
-  const allKey = scopeKey({ scopeType: 'all_people' });
-  const unrestrictedAll = (scopedClauses.get(allKey) || []).some(clause => clause.scope_type === 'all_people' && clause.nature_ids == null);
-  const keys = unrestrictedAll ? [allKey] : Array.from(scopedClauses.keys());
-  for (const key of keys) {
-    for (const target of targetIndex.get(key) || []) {
-      if (!scopedClauses.get(key).some(clause => clause.scope_type === 'criteria' || clause.scope_type === 'assignments'
-        ? require('../utils/participantScope').matchesTarget(clause, scorer, target)
-        : natureCondition.matches(clause.nature_ids, target))) continue;
-      if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(target, scorer)) continue;
-      if (canCreateTarget && !canCreateTarget(target)) continue;
-      expectedIds.add(target.id);
-    }
+  let pendingCount = 0;
+  for (const target of directory.forClauses(scorer, scopedClauses)) {
+    if (!scopedClauses.some(clause => scope.matchesTarget(clause, scorer, target))) continue;
+    if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(target, scorer)) continue;
+    if (canCreateTarget && !canCreateTarget(target)) continue;
+    if (expectedIds.has(target.id)) continue;
+    expectedIds.add(target.id);
+    if (!scoredIds.has(target.id)) pendingCount++;
   }
-  const pendingCount = Array.from(expectedIds).filter((id) => !scoredIds.has(id)).length;
   if (!pendingCount) return null;
   const dueAt = buildDueAt(activity.end_date, timezoneOffset);
   return {

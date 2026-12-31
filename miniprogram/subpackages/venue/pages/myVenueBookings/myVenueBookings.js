@@ -6,13 +6,15 @@ const { callFunction, createResultError, getErrorText, showShortToast } = requir
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
 const feedback = require('../../../../locales/zh-CN/requestFeedback');
-const { prepareMyBooking, nextBookingStatusDelay, validBookingRows } = require('../../utils/venueBookingDetail');
+const { prepareMyBooking, myBookingBoard, myBookingInsights, myBookingStatusPatch, nextBookingStatusDelay, validBookingRows, trackBookingWrite } = require('../../utils/venueBookingDetail');
+const insightCopy = require('../../../../locales/zh-CN/workspaceInsights');
 
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('cancelBooking closeBookingDetail endBooking goVenueBooking loadBookings onLoad openBookingDetail')],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -37,6 +39,9 @@ Page({
     errorText: '',
     bookingsLoaded: false,
     bookings: [],
+    bookingBoard: null,
+    insightTitle: insightCopy.venue.title,
+    insights: null,
     loading: false,
     actionPending: false,
     bookingDetailVisible: false,
@@ -48,8 +53,9 @@ Page({
     const organizationState = orgSession.consume(this);
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
+      this._bookingWrite = null;
       this._clearStatusRefreshTimer();
-      this.setData({ bookings: [], loading: false, errorText: '', bookingsLoaded: false, bookingDetailVisible: false, bookingDetail: null });
+      this.setData({ bookings: [], bookingBoard: null, insights: null, loading: false, errorText: '', bookingsLoaded: false, bookingDetailVisible: false, bookingDetail: null });
     }
     this.loadBookings();
     if (!this._boundVenueChanged) {
@@ -62,7 +68,10 @@ Page({
     this._isPageVisible = false;
     this._bookingAction = null;
     orgSession.invalidateRequests(this);
-    if (this.data.loading || this.data.actionPending) this.setData({ loading: false, actionPending: false });
+    if (this.data.loading || this.data.actionPending) this.setData({
+      loading: false, actionPending: false,
+      ...(this._bookingWrite ? { bookings: [], bookingsLoaded: false, bookingBoard: null, insights: null } : {})
+    });
     this._clearStatusRefreshTimer();
     if (this._boundVenueChanged) {
       eventBus.off('venue:changed', this._boundVenueChanged);
@@ -81,10 +90,20 @@ Page({
     }
   },
 
+  onInsightChange(e) {
+    if (!this.data.bookingsLoaded || this.data.loading || this.data.errorText) return;
+    this.setData({ insights: myBookingInsights(this.data.bookings, e.detail.value) });
+  },
+
   async loadBookings() {
+    this._clearStatusRefreshTimer();
     const request = orgSession.beginRequest(this, 'myVenueBookings');
     this.setData({ loading: true, errorText: '' });
     try {
+      if (this._bookingWrite) {
+        await this._bookingWrite;
+        if (!orgSession.isRequestCurrent(this, request)) return;
+      }
       const res = await callFunction({ name: 'listMyVenueBookings', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res && res.status === 'success' && validBookingRows(res.bookings)) {
@@ -97,7 +116,10 @@ Page({
           : null;
         this.setData({
           bookings,
+          bookingBoard: myBookingBoard(bookings),
+          insights: myBookingInsights(bookings, this.data.insights && this.data.insights.selection),
           bookingsLoaded: true,
+          loading: false,
           bookingDetail: openedDetailId ? refreshedDetail : this.data.bookingDetail,
           bookingDetailVisible: openedDetailId ? Boolean(refreshedDetail) : this.data.bookingDetailVisible
         }, () => {
@@ -110,8 +132,6 @@ Page({
       }
     } catch (e) {
       if (orgSession.isRequestCurrent(this, request)) this.showBookingsError(e);
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
   },
 
@@ -121,7 +141,10 @@ Page({
     this.setData({
       errorText: errorText || localeCopy.copy_e52119b17e,
       bookingsLoaded: false,
+      loading: false,
       bookings: [],
+      bookingBoard: null,
+      insights: null,
       bookingDetailVisible: false,
       bookingDetail: null
     });
@@ -141,12 +164,10 @@ Page({
     if (delay === null) return;
     this._statusRefreshTimer = setTimeout(() => {
       this._statusRefreshTimer = null;
-      const bookings = this.data.bookings.map(prepareMyBooking);
-      const detailId = this.data.bookingDetail && this.data.bookingDetail.id;
-      const bookingDetail = detailId
-        ? bookings.find(function(item) { return item.id === detailId; }) || this.data.bookingDetail
-        : this.data.bookingDetail;
-      this.setData({ bookings, bookingDetail }, this._scheduleStatusRefresh.bind(this));
+      if (this._activeOrgSnapshot && !orgSession.isCurrent(this._activeOrgSnapshot)) return;
+      const patch = myBookingStatusPatch(this.data.bookings, 'bookings', this.data.bookingDetailVisible && this.data.bookingDetail, this.data.insights);
+      if (patch) this.setData(patch);
+      this._scheduleStatusRefresh();
     }, delay);
   },
 
@@ -226,7 +247,7 @@ Page({
   },
 
   async _changeBooking(booking, reason) {
-    if (!this._isPageVisible || this._bookingAction) return;
+    if (!this._isPageVisible || this._bookingAction || this._bookingWrite || this.data.loading) return;
     const id = booking.id;
     const cancel = reason === 'cancel';
     const failure = cancel ? localeCopy.copy_301f0250ef : localeCopy.operationFailed;
@@ -246,9 +267,9 @@ Page({
         return showShortToast(feedback.referenceChanged);
       }
       this.setData({ actionPending: true });
-      const result = cancel
-        ? await callFunction({ name: 'cancelVenueBooking', data: { id } })
-        : await callFunction({ name: 'endVenueBooking', data: { id } });
+      const result = await trackBookingWrite(this, cancel
+        ? callFunction({ name: 'cancelVenueBooking', data: { id } })
+        : callFunction({ name: 'endVenueBooking', data: { id } }));
       if (!current()) return;
       if (!result || result.status !== 'success') {
         if (!result || !result.silent) showShortToast(getErrorText(createResultError(result, failure)));

@@ -2,13 +2,14 @@ const pool = require('../../../config/db');
 const { assignmentPredicate } = require('../../../core/models/identityNatureEligibility');
 const { safeString } = require('../../../utils/helpers');
 const { memo } = require('../../../utils/requestWork');
+const { parseContextSnapshot, hasAssignmentSnapshot } = require('../utils/participantSnapshot');
 
 function normalizeGranularity(value) {
   // 评分事实始终按岗位落库；前端是否按自然人聚合只是展示策略。
   return 'assignment';
 }
 
-async function queryParticipants(orgId, selection, connection = pool, scope) {
+async function queryParticipants(orgId, selection, connection = pool, { clause, scorer, taskOnly } = {}) {
   const params = [safeString(orgId)];
   let predicate = '';
   if (selection && selection.assignmentId) { predicate = ' AND ma.id = ?'; params.push(selection.assignmentId); }
@@ -17,8 +18,7 @@ async function queryParticipants(orgId, selection, connection = pool, scope) {
     params.push(selection.legacyId, selection.legacyId);
   }
   // 只用必要条件缩小候选集。完整条件和同一自然人判断仍由提交路径复核。
-  if (scope) {
-    const { clause, scorer } = scope;
+  if (clause) {
     const criteria = clause.targetCriteria || {};
     function narrow(column, values, same) {
       const ids = values === 'same' ? [same] : values;
@@ -32,7 +32,7 @@ async function queryParticipants(orgId, selection, connection = pool, scope) {
     narrow('ma.identity_id', criteria.identityIds, scorer.identityId);
     narrow('ma.assignment_kind', criteria.natureIds, scorer.assignmentNature);
   }
-  const details = scope ? '' : `,
+  const details = clause ? '' : taskOnly ? ', ma.membership_id' : `,
             ma.membership_id, p.name, p.student_id, ma.status,
             ma.org_id AS organization_id, org.name AS organization_name,
             d.name AS department, i.name AS identity, wg.name AS work_group`;
@@ -62,6 +62,14 @@ function listSubmissionCandidates(orgId, clause, scorer, connection = pool) {
 function listParticipants(orgId, granularity, connection) {
   if (connection) return queryParticipants(orgId, null, connection);
   return memo('participants:' + safeString(orgId), () => queryParticipants(orgId));
+}
+
+// 评分提醒只使用任职条件与归属，不把姓名、学号和展示资料装进批量目录。
+function notificationParticipants(orgId) {
+  return memo('notificationParticipants:' + orgId, async () => {
+    const rows = await queryParticipants(orgId, null, pool, { taskOnly: true });
+    return { rows, byAssignment: new Map(rows.map(row => [row.assignment_id, row])) };
+  });
 }
 
 function participantRecordId(record, side, granularity) {
@@ -113,10 +121,11 @@ async function resolveParticipant(orgId, participantId, granularity) {
   return compatible.length === 1 ? compatible[0] : null;
 }
 
-async function resolveActorParticipant(orgId, actor, granularity) {
+async function resolveActorParticipant(orgId, actor, granularity, directory) {
   const assignmentId = safeString(actor && actor.assignmentId);
   if (!assignmentId) return null;
-  const matched = (await queryParticipants(orgId, { assignmentId })).find(item => safeString(item.assignment_id || item.id) === assignmentId) || null;
+  const matched = directory ? directory.byAssignment.get(assignmentId)
+    : (await queryParticipants(orgId, { assignmentId })).find(item => safeString(item.assignment_id || item.id) === assignmentId);
   if (!matched) return null;
   const actorPersonId = safeString(actor && actor.personId);
   if (actorPersonId && safeString(matched.person_id) !== actorPersonId) return null;
@@ -174,29 +183,13 @@ function buildAssignmentSnapshot(participant, options = {}) {
   };
 }
 
-function parseContextSnapshot(value) {
-  if (!value) return {};
-  if (typeof value === 'object') return value;
-  try { return JSON.parse(value) || {}; } catch (_) { return {}; }
-}
-
 function resolveHistoricalParticipant(record, side, participants) {
   const snapshot = parseContextSnapshot(record && record[side + '_context_snapshot']);
   if (side === 'target' && snapshot.targetKind === 'object') return {...snapshot,id:snapshot.objectId,assignmentId:'',personId:'',historicalAssignmentUnavailable:false,contextSnapshot:snapshot};
   const assignmentId = safeString(snapshot.assignmentId)
     || safeString(record && record[side + '_assignment_id'])
     || safeString(record && record[side + 'AssignmentId']);
-  const hasHistoricalAssignment = Boolean(
-    safeString(snapshot.assignmentId)
-    || safeString(snapshot.assignmentNature)
-    || safeString(snapshot.departmentId)
-    || safeString(snapshot.department)
-    || safeString(snapshot.identityCategoryId)
-    || safeString(snapshot.identityCategory)
-    || safeString(snapshot.workGroupId)
-    || safeString(snapshot.workGroup)
-    || safeString(snapshot.assignmentLabel)
-  );
+  const hasHistoricalAssignment = hasAssignmentSnapshot(snapshot);
   const facts = hasHistoricalAssignment ? buildAssignmentFacts(snapshot) : buildAssignmentFacts({});
   return {
     id: assignmentId,
@@ -218,18 +211,21 @@ function resolveHistoricalParticipant(record, side, participants) {
   };
 }
 
-function decorateAssignmentDisambiguation(participants) {
+// 分页只装饰本页行。是否需要标出任职仍取决于筛选前的完整可见范围。
+function decorateAssignmentDisambiguation(participants, scope = participants) {
   const rows = Array.isArray(participants) ? participants : [];
+  const personKey = item => safeString(item.personId || item.person_id || item.legacyHrId || item.legacy_hr_id);
   const counts = new Map();
-  rows.forEach((item) => {
-    const personKey = safeString(item.personId || item.person_id || item.legacyHrId || item.legacy_hr_id);
-    if (personKey) counts.set(personKey, (counts.get(personKey) || 0) + 1);
-  });
   let needsAssignmentDisambiguation = false;
-  const decorated = rows.map((item) => {
-    const personKey = safeString(item.personId || item.person_id || item.legacyHrId || item.legacy_hr_id);
-    if (!personKey || (counts.get(personKey) || 0) < 2) return item;
-    needsAssignmentDisambiguation = true;
+  for (const item of Array.isArray(scope) ? scope : []) {
+    const key = personKey(item);
+    if (!key) continue;
+    const count = (counts.get(key) || 0) + 1;
+    counts.set(key, count);
+    if (count > 1) needsAssignmentDisambiguation = true;
+  }
+  const decorated = rows.map(item => {
+    if (!(counts.get(personKey(item)) > 1)) return item;
     return Object.assign({}, item, {
       needsAssignmentDisambiguation: true,
       assignmentLabel: buildAssignmentLabel(item)
@@ -241,6 +237,7 @@ function decorateAssignmentDisambiguation(participants) {
 module.exports = {
   normalizeGranularity,
   listParticipants,
+  notificationParticipants,
   listSubmissionCandidates,
   participantRecordId,
   createRecordParticipantResolver,

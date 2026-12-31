@@ -14,7 +14,7 @@ function home({ role = 'user', profile = { name: '成员甲' } } = {}) {
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     Page(value) { definition = value; },
     require(name) {
-      if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/authorizationAccess')) return { readCurrentAuthorizationAccess: () => new Promise(resolve => { finish = resolve; }) };
       if (name.endsWith('/authorizationAccessView')) return require('../../shared/authorizationAccessView');
       if (name.endsWith('/deviceMetadataReport')) return { cancel() {} };

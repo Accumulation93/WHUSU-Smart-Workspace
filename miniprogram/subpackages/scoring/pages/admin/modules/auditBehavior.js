@@ -292,6 +292,7 @@ function editorNature(page, form, starter) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!_auditAssignmentOptions _auditAssignmentRows _auditConditionDisplay _auditConditionSummary _auditDeptName _auditHrName _auditIdentityName _auditResolveCondition _auditStarterSummary _auditWgName _confirmAuditNature _openAuditConditionPicker _refreshAuditDirectoryViews _scopeLabel closeAuditAssignmentPicker closeAuditMultiPicker closeAuditPersonnelPicker confirmAuditAssignmentPicker confirmAuditMultiPicker confirmAuditPersonnelPicker confirmSharedAuditPersonnelPicker convertStampImage loadAuditSubmissions loadVerificationPermissions onAuditSubmissionStatusFilter onAuditTemplateFieldInput onAuditTemplateStepField onStampFieldInput onStarterTypeChange onVerificationGrantHrInput onVerificationInputId onVerificationInputNumber presentAuditFlowTemplates readStampImage selectVerificationMatch showStampImageError')],
   data: {
     auditSigningCopy,
     auditFeedbackCopy: feedbackCopy,

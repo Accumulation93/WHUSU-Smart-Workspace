@@ -23,7 +23,8 @@ const venueBookingPolicyModel = require('../models/venueBookingPolicy');
 const venueBookingModel = require('../models/venueBooking');
 const venueApprovalFlowModel = require('../models/venueApprovalFlow');
 const venueApprovalFlowStepModel = require('../models/venueApprovalFlowStep');
-const { createVenueApprovalNotifications } = require('../utils/venueNotificationHelper');
+const { clearPendingAfterCommit } = require('../utils/venueNotificationHelper');
+const { readDesignationAssignmentIds } = require('../utils/approvalFlowValidation');
 const notificationModel = require('../../audit/models/notification');
 const requestDeduplication = require('../../../utils/requestDeduplication');
 const venueApprovalMultiFlow = require('../services/venueApprovalMultiFlow');
@@ -39,7 +40,7 @@ const {
 } = require('../services/venueAssignmentContext');
 const { fromRow, validateBookingWindow } = require('../services/venueBookingWindow');
 const { findMyVenueApproval, matchesApprovalContext } = require('../services/venueApprovalHistory');
-const { getActivitySlots: buildActivitySlots } = require('../services/venueActivitySchedule');
+const { getActivitySlots: buildActivitySlots, fmtLocalDate, fmtLocalTime } = require('../services/venueActivitySchedule');
 const { evaluateBookingRuleWorkContexts } = require('../services/venueBookingRuleAuthorization');
 const { matchesAnyRule } = require('../utils/venueApprovalRuleMatcher');
 const directApprovalActor = require('../../audit/services/directApprovalActor');
@@ -61,18 +62,6 @@ async function resolveBookingUser(req, organizationId) {
   const assignment = await resolveCurrentActorAssignment(result.actor, organizationId);
   return assignment ? { ...result, ok: true, actor: { ...result.actor, assignment } }
     : { ok: false, status: 'forbidden' };
-}
-
-function readDesignationAssignmentIds(body, listKey, legacyKey) {
-  const source = body || {};
-  const hasList = Object.prototype.hasOwnProperty.call(source, listKey);
-  if (hasList && !Array.isArray(source[listKey])) return { valid: false, ids: [] };
-  const raw = hasList ? source[listKey] : [source[legacyKey]];
-  return {
-    valid: true,
-    hasList,
-    ids: [...new Set(raw.map(function(value) { return safeString(value); }).filter(Boolean))]
-  };
 }
 
 function applicantMatchesAllFlowSteps(flow, applicantHrInfo) {
@@ -135,16 +124,6 @@ function buildApplicantAutoApproval(flow, flowId, applicantAssignment, approvedA
 
 function assignmentDisplay(assignment, booking) {
   return bookingApplicantDisplay(booking, assignment);
-}
-
-/** Format a Date to "YYYY-MM-DD" in local time */
-function fmtLocalDate(d) {
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-
-/** Format a Date to "HH:MM" in local time */
-function fmtLocalTime(d) {
-  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
 function getVenueDisplayStatus(booking) {
@@ -332,16 +311,23 @@ router.post('/listVenuesForBooking', async (req, res) => {
   try {
     if (!getAuthenticatedContext(req)) return res.json({ status: 'forbidden', message: localeCopy.copy_20ca49e5e7 });
     const venues = await venueModel.getAll();
-    const publicPermission = await require('../models/venuePublicAuthorization').prepare(await getCurrentOrgId(),
+    const orgId = await getCurrentOrgId();
+    const publicPermission = await require('../models/venuePublicAuthorization').prepare(orgId,
       require('../../../core/services/authorizationReference').referenceFromRequest(req));
+    const venueIds = venues.map(v => v.id);
+    const rules = await venueBookingRuleModel.getByVenueIdsForOrg(venueIds, orgId);
+    const policies = await venueBookingPolicyModel.getByVenueIdsForOrg(venueIds, orgId);
+    const approvalTypes = new Map();
+    for (const rule of rules) {
+      // 任一直接通过规则优先。没有有效规则时才使用默认管理员审批。
+      if (rule.rule_type === 'direct') approvalTypes.set(rule.venue_id, 'direct');
+      else if (!approvalTypes.has(rule.venue_id)) approvalTypes.set(rule.venue_id, 'approval');
+    }
+    const windows = new Map(policies.map(row => [row.venue_id, fromRow(row)]));
     const venueList = [];
     for (const v of venues) {
-      const rules = await venueBookingRuleModel.getByVenueId(v.id);
-      const bookingWindow = fromRow(await venueBookingPolicyModel.getByVenueId(v.id));
-      let approvalType = 'unknown';
-      if (!rules.length) approvalType = 'admin';
-      else if (rules.some(r => r.rule_type === 'direct')) approvalType = 'direct';
-      else approvalType = 'approval';
+      const approvalType = approvalTypes.get(v.id) || 'admin';
+      const bookingWindow = windows.get(v.id) || null;
       const visibleVenue = publicPermission.venue({
         id: v.id, name: v.name, location: v.location,
         description: v.description, imageUrl: v.image_url, approvalType, bookingWindow
@@ -392,103 +378,45 @@ router.post('/getVenueSchedule', async (req, res) => {
       statuses: ['approved', 'pending'], ...range
     });
     const viewerScope = await resolveVenueViewerScope(req);
-    const canViewDetails = (booking) => canViewBookingDetails(booking, viewerScope) && publicPermission.booking(booking);
-    const detailBookings = activeBookings.filter(canViewDetails);
-    const applicantAssignments = await resolveBookingApplicantAssignments(detailBookings);
+    const detailBookings = [];
+    const periods = [];
+    // 本次请求按同一查看范围和授权会话逐条判断，跨日只改变当天显示的起止时间。
+    for (const booking of activeBookings) {
+      const showDetails = canViewBookingDetails(booking, viewerScope) && publicPermission.booking(booking);
+      if (showDetails) detailBookings.push(booking);
+      const start = parseAbsoluteTime(booking.time_start);
+      const end = parseAbsoluteTime(booking.time_end);
+      if (start === null || end === null) continue;
+      periods.push({
+        booking, showDetails, start, end,
+        fullTimeStart: formatListTime(start, timezoneOffset),
+        fullTimeEnd: formatListTime(end, timezoneOffset),
+        occupiedUntil: Math.ceil(end / MINUTE_MS) * MINUTE_MS,
+        timeStartInstant: showDetails ? new Date(start).toISOString() : null,
+        timeEndInstant: showDetails ? new Date(end).toISOString() : null
+      });
+    }
+    const creators = await venueBookingModel.getBookingCreators(detailBookings);
     const orgNameMap = await resolveVenueOrgNames(
       detailBookings.map(b => safeString(b.creator_org_id) || safeString(b.approval_org_id))
     );
 
-    // 与借用记录列表一致：为可见借用补充审批进度（流程步骤、快照）与审批人姓名
-    const flowStepsMap = {};
-    const approvalBookings = detailBookings.filter(b => b.approval_flow_id && b.approval_total_steps > 0);
-    approvalBookings.forEach(function(booking) {
-      flowStepsMap[booking.id] = venueApprovalMultiFlow.getSnapshotFlowSteps(
-        booking,
-        booking.approval_org_id,
-        booking.approval_flow_id
-      );
-    });
-    const snapshotHrIds = new Set();
-    approvalBookings.forEach(b => {
-      try {
-        const snaps = b.approval_snapshots_json ? JSON.parse(b.approval_snapshots_json) : [];
-        snaps.forEach(s => { if (s.approverHrId) snapshotHrIds.add(s.approverHrId); });
-      } catch (_) {}
-    });
-    const approverNameMap = {};
-    if (snapshotHrIds.size) {
-      const snapIds = [...snapshotHrIds];
-      const snapPlaceholders = snapIds.map(() => '?').join(',');
-      const [approverRows] = await pool.query(
-        `SELECT id, name FROM hr_info WHERE id IN (${snapPlaceholders})`,
-        snapIds
-      );
-      (approverRows || []).forEach(r => { approverNameMap[r.id] = r.name || ''; });
+    // 同一借用跨天时只解析一次审批进度。已有审批人姓名的快照不再查当前人事资料。
+    const progressByBooking = new Map();
+    const missingNames = [];
+    for (const booking of detailBookings) {
+      const progress = venueApprovalMultiFlow.bookingListProgress(booking);
+      if (!progress) continue;
+      progressByBooking.set(booking, progress);
+      // 日程对缺失或无效的旧快照始终返回空列表。
+      if (!Array.isArray(progress.snapshots) || progress.snapshots.includes(null)) progress.snapshots = [];
+      const snapshots = progress.snapshots.filter(snap => !snap.approverName);
+      for (const snap of snapshots) snap.approverName = '';
+      if (snapshots.length) missingNames.push({ approvalOrgId: booking.approval_org_id, snapshots });
     }
-
-    // Resolve user names + department / identity / workGroup
-    const hrIds = [...new Set(detailBookings.map(b => b.user_hr_id).filter(Boolean))];
-    const userMap = {};
-    const adminIds = [...new Set(detailBookings.filter(b => b.creator_type === 'admin').map(b => b.creator_admin_id).filter(Boolean))];
-    const adminMap = {};
-    if (adminIds.length) {
-      const [adminRows] = await pool.query('SELECT id, name FROM admin_info WHERE id IN (?)', [adminIds]);
-      adminRows.forEach(item => { adminMap[item.id] = safeString(item.name); });
-    }
-    if (hrIds.length) {
-      try {
-        // 跨组织借用记录的人事信息按各 hr 自身所属组织解析
-        const placeholders = hrIds.map(() => '?').join(',');
-        const [hrList] = await pool.query(
-          `SELECT * FROM hr_info WHERE id IN (${placeholders})`,
-          hrIds
-        );
-        const deptIdsByOrg = {};
-        const identIdsByOrg = {};
-        const wgIdsByOrg = {};
-        (hrList || []).forEach(h => {
-          const org = safeString(h.org_id);
-          if (!deptIdsByOrg[org]) deptIdsByOrg[org] = new Set();
-          if (!identIdsByOrg[org]) identIdsByOrg[org] = new Set();
-          if (!wgIdsByOrg[org]) wgIdsByOrg[org] = new Set();
-          if (h.department_id) deptIdsByOrg[org].add(h.department_id);
-          if (h.identity_id) identIdsByOrg[org].add(h.identity_id);
-          if (h.work_group_id) wgIdsByOrg[org].add(h.work_group_id);
-        });
-        const deptMap = {};
-        const identMap = {};
-        const wgMap = {};
-        for (const org of Object.keys(deptIdsByOrg)) {
-          const deptIds = [...deptIdsByOrg[org]];
-          const identIds = [...identIdsByOrg[org]];
-          const wgIds = [...wgIdsByOrg[org]];
-          const [deptRows, identRows, wgRows] = await Promise.all([
-            deptIds.length ? pool.query('SELECT id, name FROM departments WHERE id IN (?) AND org_id = ?', [deptIds, org]) : Promise.resolve([[]]),
-            identIds.length ? pool.query('SELECT id, name FROM identities WHERE id IN (?) AND org_id = ?', [identIds, org]) : Promise.resolve([[]]),
-            wgIds.length ? pool.query('SELECT id, name FROM work_groups WHERE id IN (?) AND org_id = ?', [wgIds, org]) : Promise.resolve([[]])
-          ]);
-          (deptRows[0] || []).forEach(r => { deptMap[org + '|' + r.id] = r.name; });
-          (identRows[0] || []).forEach(r => { identMap[org + '|' + r.id] = r.name; });
-          (wgRows[0] || []).forEach(r => { wgMap[org + '|' + r.id] = r.name; });
-        }
-        (hrList || []).forEach(h => {
-          const org = safeString(h.org_id);
-          userMap[h.id] = {
-            rawName: safeString(h.name),
-            name: h.name || localeCopy.copy_de00c3e48a,
-            department: deptMap[org + '|' + h.department_id] || '',
-            identity: identMap[org + '|' + h.identity_id] || '',
-            workGroup: wgMap[org + '|' + h.work_group_id] || ''
-          };
-        });
-      } catch (_) {}
-    }
+    await venueBookingModel.fillBookingApproverNames(missingNames);
 
     const dailySchedules = [];
-    const periods = activeBookings.map(booking => ({
-      booking, start: parseAbsoluteTime(booking.time_start), end: parseAbsoluteTime(booking.time_end)
-    }));
     // 系统使用固定时差。按实际时刻判断是否相交，按分钟显示，不让服务器本地时区影响日期。
     for (let dayStart = rangeStart; dayStart < rangeEnd; dayStart += DAY_MS) {
       const dayEnd = dayStart + DAY_MS;
@@ -496,16 +424,14 @@ router.post('/getVenueSchedule', async (req, res) => {
       const openSlots = getOpenSlots(dateStr, openRules);
       const activitySlots = buildActivitySlots(dateStr, activityRules, timezoneOffset);
 
-      const dayBookings = periods.filter(item => item.start !== null && item.end !== null
-        && item.start < dayEnd && item.end > dayStart);
-      const bookedSlots = dayBookings.map(({ booking: b, start, end }) => {
-        const ts = formatListTime(start, timezoneOffset);
-        const te = formatListTime(end, timezoneOffset);
-        const displayStart = start < dayStart ? '00:00' : ts.substring(11, 16);
+      const dayBookings = periods.filter(item => item.start < dayEnd && item.end > dayStart);
+      const bookedSlots = dayBookings.map(period => {
+        const { booking: b, start, end, occupiedUntil, fullTimeStart, fullTimeEnd } = period;
+        const displayStart = start < dayStart ? '00:00' : fullTimeStart.substring(11, 16);
         // 选择器按整分钟判断可用性，末分钟只占一秒也不能再选。详情仍使用原始起止时刻。
-        const occupiedUntil = Math.ceil(end / MINUTE_MS) * MINUTE_MS;
-        const displayEnd = occupiedUntil >= dayEnd ? '24:00' : formatListTime(occupiedUntil, timezoneOffset).substring(11, 16);
-        if (!canViewDetails(b)) {
+        const displayEnd = occupiedUntil >= dayEnd ? '24:00'
+          : (occupiedUntil === end ? fullTimeEnd : formatListTime(occupiedUntil, timezoneOffset)).substring(11, 16);
+        if (!period.showDetails) {
           return {
             id: b.id,
             visibility: 'occupancy_only',
@@ -514,8 +440,8 @@ router.post('/getVenueSchedule', async (req, res) => {
             status: 'occupied',
             timeStart: displayStart,
             timeEnd: displayEnd,
-            fullTimeStart: ts,
-            fullTimeEnd: te,
+            fullTimeStart,
+            fullTimeEnd,
             type: 'booked',
             creatorType: 'anonymous',
             creatorName: '其他组织借用',
@@ -523,7 +449,7 @@ router.post('/getVenueSchedule', async (req, res) => {
             userName: '其他组织借用'
           };
         }
-        const applicant = assignmentDisplay(applicantAssignments.get(safeString(b.id)), b);
+        const { applicant, rawName, name } = creators.get(b.id);
         return {
           id: b.id,
           visibility: 'details',
@@ -535,21 +461,21 @@ router.post('/getVenueSchedule', async (req, res) => {
           status: b.status,
           timeStart: displayStart,
           timeEnd: displayEnd,
-          fullTimeStart: ts,
-          fullTimeEnd: te,
+          fullTimeStart,
+          fullTimeEnd,
           type: 'booked',
           // 旧客户端依赖上方的当地分钟值，详情判断开始和结束时保留原始精度。
-          timeStartInstant: new Date(start).toISOString(),
-          timeEndInstant: new Date(end).toISOString(),
+          timeStartInstant: period.timeStartInstant,
+          timeEndInstant: period.timeEndInstant,
           userId: b.user_hr_id,
           userHrId: b.user_hr_id,
           creatorType: b.creator_type || 'user',
           displayFacts: { creatorType: b.creator_type || 'user',
-            creatorName: b.creator_type === 'admin' ? safeString(adminMap[b.creator_admin_id]) : safeString(applicant.name || userMap[b.user_hr_id] && userMap[b.user_hr_id].rawName),
+            creatorName: rawName,
             assignmentLabel: safeString(applicant.assignmentLabel), venueName: safeString(visibleVenue.name) },
-          creatorName: b.creator_type === 'admin' ? (adminMap[b.creator_admin_id] || localeCopy.copy_c01a9aef59) : (applicant.name || (userMap[b.user_hr_id] && userMap[b.user_hr_id].name) || localeCopy.copy_e075eae47d),
+          creatorName: name,
           creatorLabel: b.creator_type === 'admin' ? '管理员创建' : '用户申请',
-          userName: b.creator_type === 'admin' ? (adminMap[b.creator_admin_id] || localeCopy.copy_c01a9aef59) : (applicant.name || (userMap[b.user_hr_id] && userMap[b.user_hr_id].name) || localeCopy.copy_e075eae47d),
+          userName: name,
           userDept: applicant.department,
           userIdentity: applicant.identity,
           userWorkGroup: applicant.workGroup,
@@ -560,23 +486,7 @@ router.post('/getVenueSchedule', async (req, res) => {
           approverHrId: b.approver_hr_id,
           approvalComment: b.approval_comment,
           createdAt: b.created_at,
-          approvalProgress: (b.approval_flow_id && b.approval_total_steps > 0) ? {
-            flowId: b.approval_flow_id,
-            currentStep: b.approval_current_step,
-            totalSteps: b.approval_total_steps,
-            isApproved: b.approval_current_step >= b.approval_total_steps,
-            isRejected: b.approval_current_step < 0,
-            rejectStep: b.approval_reject_step,
-            snapshots: (() => {
-              try {
-                const snaps = b.approval_snapshots_json ? JSON.parse(b.approval_snapshots_json) : [];
-                snaps.forEach(s => { s.approverName = s.approverName || approverNameMap[s.approverHrId] || ''; });
-                return snaps;
-              } catch (_) { return []; }
-            })(),
-            flowSteps: flowStepsMap[b.id] || [],
-            flowSnapshotAvailable: Boolean(flowStepsMap[b.id] && flowStepsMap[b.id].length)
-          } : null
+          approvalProgress: progressByBooking.get(b) || null
         };
       });
 
@@ -694,7 +604,7 @@ router.post('/listVenueApproverCandidates', async (req, res) => {
 // ═══════════════════════════════════════════════════
 
 router.post('/createVenueBooking', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const orgId = await getCurrentOrgId();
     const actorResult = await resolveBookingUser(req, orgId);
@@ -785,6 +695,8 @@ router.post('/createVenueBooking', async (req, res) => {
       }
     }
 
+    // 前置查询使用连接池，待其完成后再借出事务连接，避免并发申请互等空闲连接。
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     const ownerPermission = await require('../models/venueOwnerAuthorization').prepare(conn, orgId,
       require('../../../core/services/authorizationReference').referenceFromRequest(req));
@@ -1096,15 +1008,13 @@ router.post('/createVenueBooking', async (req, res) => {
     }, response);
     await conn.commit();
 
-    // Fire-and-forget: notify step 1 approvers
     if (approvalFlowId && approvalTotalSteps > 0 && !autoApprove) {
-      createVenueApprovalNotifications(id, 0).catch(e =>
-        console.error('[venueUser] notification creation failed:', e.message));
+      void clearPendingAfterCommit(id, 'venueUser');
     }
 
     res.json(response);
   } catch (e) {
-    await conn.rollback();
+    await conn?.rollback();
     if (e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT') return res.status(409).json({ status: 'conflict', message: authorizationCopy.bookingRequestChanged });
     if (e && e.code === 'INVALID_CLIENT_REQUEST_ID') {
       return res.json({ status: 'invalid_params', message: localeCopy.copy_6fb89690d9 });
@@ -1112,7 +1022,7 @@ router.post('/createVenueBooking', async (req, res) => {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_bba7f8b8ba });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
@@ -1164,62 +1074,10 @@ router.post('/listMyVenueBookings', async (req, res) => {
       status: b.status,
       approvalComment: b.approval_comment,
       createdAt: b.created_at,
-      approvalProgress: (b.approval_flow_id && b.approval_total_steps > 0) ? {
-        flowId: b.approval_flow_id,
-        currentStep: b.approval_current_step,
-        totalSteps: b.approval_total_steps,
-        isApproved: b.approval_current_step >= b.approval_total_steps,
-        isRejected: b.approval_current_step < 0,
-        rejectStep: b.approval_reject_step,
-        snapshots: (() => {
-          try { return b.approval_snapshots_json ? JSON.parse(b.approval_snapshots_json) : []; }
-          catch (_) { return []; }
-        })()
-      } : null
+      approvalProgress: venueApprovalMultiFlow.bookingListProgress(b)
     };
     });
-    // ── Batch-resolve approver names from snapshots ──
-    const approverHrIdSet = new Set();
-    for (const item of list) {
-      if (item.approvalProgress && item.approvalProgress.snapshots) {
-        for (const snap of item.approvalProgress.snapshots) {
-          if (snap.approverHrId) approverHrIdSet.add(snap.approverHrId);
-        }
-      }
-    }
-    if (approverHrIdSet.size) {
-      try {
-        const snapshotHrIds = [...approverHrIdSet];
-        const approverPlaceholders = snapshotHrIds.map(() => '?').join(',');
-        const [approverHrList] = await pool.query(
-          `SELECT id, name FROM hr_info WHERE id IN (${approverPlaceholders})`,
-          snapshotHrIds
-        );
-        const nameMap = {};
-        (approverHrList || []).forEach(h => { nameMap[h.id] = h.name || ''; });
-        for (const item of list) {
-          if (item.approvalProgress && item.approvalProgress.snapshots) {
-            for (const snap of item.approvalProgress.snapshots) {
-              snap.approverName = snap.approverName || nameMap[snap.approverHrId] || '';
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 历史与在途进度只展示借用创建时固化的流程，不读取当前规则。
-    for (const item of list) {
-      if (!item.approvalProgress || !item.approvalProgress.flowId) continue;
-      const sourceBooking = bookings.find(function(booking) { return booking.id === item.id; });
-      item.approvalProgress.flowSteps = sourceBooking
-        ? venueApprovalMultiFlow.getSnapshotFlowSteps(
-          sourceBooking,
-          sourceBooking.approval_org_id,
-          item.approvalProgress.flowId
-        )
-        : [];
-      item.approvalProgress.flowSnapshotAvailable = item.approvalProgress.flowSteps.length > 0;
-    }
+    await venueBookingModel.fillBookingApproverNames(list);
 
     res.json({ status: 'success', bookings: list });
   } catch (e) {
@@ -1308,12 +1166,15 @@ router.post('/listPendingVenueApprovals', async (req, res) => {
       let candidateMissing = false;
       let currentFlowId = '';
       let flowSteps = [];
+      let snapshots;
       if (isFlowBooking) {
+        const flowReads = new WeakMap();
         const contextEligibility = await venueApprovalMultiFlow.evaluateWorkContextEligibility(
           booking,
           authorizedActors,
           actor.contextId,
-          orgId
+          orgId,
+          flowReads
         );
         if (!contextEligibility.visible) continue;
         canProcessInCurrentContext = contextEligibility.canProcessInCurrentContext;
@@ -1326,7 +1187,8 @@ router.post('/listPendingVenueApprovals', async (req, res) => {
           summary.selectedFlowId
         );
         currentFlowId = safeString(selectedMatch && selectedMatch.flowId);
-        flowSteps = venueApprovalMultiFlow.getSnapshotFlowSteps(booking, targetOrgId, currentFlowId);
+        flowSteps = venueApprovalMultiFlow.getSnapshotFlowSteps(booking, targetOrgId, currentFlowId, flowReads);
+        snapshots = venueApprovalMultiFlow.listApprovalHistory(booking, targetOrgId, flowReads);
       } else {
         const applicantAssignment = await resolveBookingApplicantAssignment(booking);
         if (!applicantAssignment) continue;
@@ -1342,8 +1204,8 @@ router.post('/listPendingVenueApprovals', async (req, res) => {
         canProcessInCurrentContext = ruleEligibility.canProcessInCurrentContext;
         eligibleActors = ruleEligibility.eligible;
         applicantHrInfo = applicantAssignment ? toRuleProfile(applicantAssignment) : null;
+        snapshots = venueApprovalMultiFlow.parseSnapshots(booking.approval_snapshots_json);
       }
-      const snapshots = venueApprovalMultiFlow.parseSnapshots(booking.approval_snapshots_json);
       const firstActive = summary.flowSummary.find(function(item) {
         return item.flowId === currentFlowId;
       }) || summary.flowSummary.find(function(item) { return item.active && !item.completed; });
@@ -1393,46 +1255,7 @@ router.post('/listPendingVenueApprovals', async (req, res) => {
       });
     }
 
-    // ── Batch-resolve approver names from snapshots ──
-    const pendingSnapshotHrIds = new Set();
-    for (const item of pending) {
-      if (item.snapshots) {
-        for (const snap of item.snapshots) {
-          if (snap.approverHrId) pendingSnapshotHrIds.add(snap.approverHrId);
-        }
-      }
-    }
-    if (pendingSnapshotHrIds.size) {
-      try {
-        const snapshotHrIds = [...pendingSnapshotHrIds];
-        const approverPlaceholders = snapshotHrIds.map(() => '?').join(',');
-        const [approverHrList] = await pool.query(
-          `SELECT id, name FROM hr_info WHERE id IN (${approverPlaceholders})`,
-          snapshotHrIds
-        );
-        const nameMap = {};
-        (approverHrList || []).forEach(h => { nameMap[h.id] = h.name || ''; });
-        for (const item of pending) {
-          if (item.snapshots) {
-            for (const snap of item.snapshots) {
-              snap.approverName = snap.approverName || nameMap[snap.approverHrId] || '';
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // Self-healing: ensure notifications exist for found pending bookings (fire-and-forget)
-    const notificationRecipientId = actor.type === 'user' ? actor.id : '';
-    for (const p of pending) {
-      if (!notificationRecipientId || !p.canProcessInCurrentContext) continue;
-      notificationModel.hasPendingApprovalNotification('booking', p.id, notificationRecipientId).then(has => {
-        if (!has) {
-          createVenueApprovalNotifications(p.id, p.currentStepIndex).catch(e =>
-            console.error('[venueUser:reconcile] notification creation failed:', e.message));
-        }
-      }).catch(() => {});
-    }
+    await venueBookingModel.fillBookingApproverNames(pending);
 
     res.json({ status: 'success', pending });
   } catch (e) {
@@ -1529,22 +1352,7 @@ router.post('/getVenueApprovalHistoryDetail', async (req, res) => {
     const bookingId = safeString(req.body.id);
     if (!bookingId) return res.json({ status: 'invalid_params', message: localeCopy.copy_754113ad21 });
 
-    const [rows] = await pool.query(
-      `SELECT b.*, v.name AS venue_name, v.location AS venue_location,
-              h.name AS applicant_name, h.department_id AS applicant_department_id,
-              d.name AS applicant_department_name, i.name AS applicant_identity_name,
-              wg.name AS applicant_work_group_name
-         FROM venue_bookings b
-         LEFT JOIN venues v ON v.id = b.venue_id
-         LEFT JOIN hr_info h ON h.id = b.user_hr_id AND h.org_id = b.creator_org_id
-         LEFT JOIN departments d ON d.id = h.department_id AND d.org_id = h.org_id
-         LEFT JOIN identities i ON i.id = h.identity_id AND i.org_id = h.org_id
-         LEFT JOIN work_groups wg ON wg.id = h.work_group_id AND wg.org_id = h.org_id
-        WHERE b.id = ? AND b.approval_org_id = ?
-        LIMIT 1`,
-      [bookingId, orgId]
-    );
-    const booking = rows[0];
+    const booking = await venueBookingModel.getApprovalHistoryDetail(bookingId, orgId);
     if (!booking) return res.json({ status: 'not_found', message: localeCopy.copy_80886b8642 });
     const applicantAssignment = await resolveBookingApplicantAssignment(booking);
     const applicant = assignmentDisplay(applicantAssignment, booking);
@@ -1556,7 +1364,8 @@ router.post('/getVenueApprovalHistoryDetail', async (req, res) => {
       booking.approval_snapshots_json,
       booking.approval_flow_id
     );
-    const snapshotHrIds = [...new Set(snapshots.map(item => safeString(item.approverHrId)).filter(Boolean))];
+    const snapshotHrIds = [...new Set(snapshots.filter(item => !safeString(item.approverName))
+      .map(item => safeString(item.approverHrId)).filter(Boolean))];
     const approverNameMap = {};
     if (snapshotHrIds.length) {
       const [approverRows] = await pool.query(

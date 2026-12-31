@@ -11,6 +11,7 @@ const { getCurrentOrgId } = require('../../../utils/orgContext');
 const pubCache = require('../utils/pubCache');
 const sharedCache = require('../utils/sharedCache');
 const activityAuthorization = require('../models/scoreActivityAuthorization');
+const scoreAudit = require('../models/scoreAuditHistory');
 
 router.post('/getScoreObjectCandidates', async (req, res) => {
   try {
@@ -40,6 +41,17 @@ router.post('/getScoreActivityCandidates', async (req, res) => {
   } catch (error) { return res.status(error.code === 'authorization_forbidden' ? 403 : 500).json({ status: error.code === 'authorization_forbidden' ? 'forbidden' : 'error' }); }
 });
 
+// 旧版读取按本地日历显示数据库 Date，已有日期字符串保留原始日期部分。
+function formatActivityDate(value) {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return value.getFullYear() + '-' + month + '-' + day;
+  }
+  return String(value).slice(0, 10);
+}
+
 // listScoreActivities
 router.post('/listScoreActivities', async (req, res) => {
   try {
@@ -52,18 +64,6 @@ router.post('/listScoreActivities', async (req, res) => {
     const admin = await ensureAdmin(req);
     if (!admin) return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
 
-    function fmtDate(v) {
-      if (!v) return '';
-      const s = String(v);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-      if (v instanceof Date && !isNaN(v)) {
-        const y = v.getFullYear();
-        const m = String(v.getMonth() + 1).padStart(2, '0');
-        const d = String(v.getDate()).padStart(2, '0');
-        return y + '-' + m + '-' + d;
-      }
-      return s.slice(0, 10);
-    }
     const orgId = await getCurrentOrgId();
     const data = await pool.withTransaction(async connection => {
       await require('../../../core/models/authorizationBusinessRoute').requireLegacyWrite(connection, orgId);
@@ -73,8 +73,8 @@ router.post('/listScoreActivities', async (req, res) => {
       id: item.id,
       name: item.name || '',
       description: item.description || '',
-      startDate: fmtDate(item.start_date),
-      endDate: fmtDate(item.end_date),
+      startDate: formatActivityDate(item.start_date),
+      endDate: formatActivityDate(item.end_date),
       isCurrent: !!item.is_current,
       participantGranularity: 'assignment',
       isPaused: !!item.is_paused,
@@ -167,6 +167,8 @@ router.post('/deleteScoreActivity', async (req, res) => {
         return { status: 'conflict' };
       }
 
+      // 客观项及其录入值会随活动级联删除。
+      await scoreAudit.captureObjectives(conn, orgId, { activityId: activityRows[0].id });
       await conn.query(
         `DELETE FROM clause_template_configs
           WHERE org_id = ? AND clause_id IN (
@@ -238,26 +240,14 @@ router.post('/getCurrentScoreActivity', async (req, res) => {
     const item = await activityAuthorization.legacySelected(await getCurrentOrgId());
     if (!item) return res.json({ status: 'success', activity: null });
 
-    function fmtDate(v) {
-      if (!v) return '';
-      const s = String(v);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-      if (v instanceof Date && !isNaN(v)) {
-        const y = v.getFullYear();
-        const m = String(v.getMonth() + 1).padStart(2, '0');
-        const d = String(v.getDate()).padStart(2, '0');
-        return y + '-' + m + '-' + d;
-      }
-      return s.slice(0, 10);
-    }
     res.json({
       status: 'success',
       activity: {
         id: item.id,
         name: item.name || '',
         description: item.description || '',
-        startDate: fmtDate(item.start_date),
-        endDate: fmtDate(item.end_date),
+        startDate: formatActivityDate(item.start_date),
+        endDate: formatActivityDate(item.end_date),
         isPaused: !!item.is_paused,
         participantGranularity: 'assignment'
       }

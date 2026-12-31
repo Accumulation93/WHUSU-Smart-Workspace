@@ -1,6 +1,7 @@
 const { randomUUID } = require('crypto');
 const { logger } = require('../utils/logger');
 const requestWork = require('../utils/requestWork');
+const { isRestricted } = require('../utils/operationContext');
 
 function requestContext(req, res, next) {
   const providedRequestId = String(req.get('X-Request-Id') || '').trim();
@@ -9,10 +10,17 @@ function requestContext(req, res, next) {
 
   res.setHeader('X-Request-Id', req.requestId);
 
+  function write(level, msg, meta) {
+    // finish/close 回调不保证保留发起请求的异步上下文。
+    if (isRestricted(req.operation)) return logger[level]('restricted', {
+      path: req.operation, traceId: res.getHeader('X-Trace-Id')
+    });
+    return logger[level](msg, { requestId: req.requestId, ...meta });
+  }
   req.logger = {
-    info: (msg, meta) => logger.info(msg, { requestId: req.requestId, ...meta }),
-    warn: (msg, meta) => logger.warn(msg, { requestId: req.requestId, ...meta }),
-    error: (msg, meta) => logger.error(msg, { requestId: req.requestId, ...meta })
+    info: (msg, meta) => write('info', msg, meta),
+    warn: (msg, meta) => write('warn', msg, meta),
+    error: (msg, meta) => write('error', msg, meta)
   };
 
   requestWork.run(() => {
@@ -31,10 +39,11 @@ function requestContext(req, res, next) {
       try { return sendJson(value); } finally { state.stages.responseSerialization = performance.now() - started; }
     };
     res.once('finish', () => {
+      if (isRestricted(req.operation)) return;
       const elapsedMs = Date.now() - req.startTime;
       if (elapsedMs < 500 && !/\/(getMessageOverview|listTodos|listNotifications)$/.test(req.path)) return;
       req.logger.info('Request performance', {
-        event: 'request.performance', path: req.path, elapsedMs,
+        event: 'request.performance', path: req.operation || req.path, traceId: res.getHeader('X-Trace-Id'), elapsedMs,
         sqlCount: state.sqlCount, sqlMs: Math.round(state.sqlMs),
         poolWaitMs: Math.round(state.poolWaitMs), rows: state.rows,
         requestBytes: Number(req.get('content-length') || 0),

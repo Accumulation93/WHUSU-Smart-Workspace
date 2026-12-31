@@ -98,6 +98,7 @@ function beginActivityPicker(page, source) {
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('!activityPickerReset closeActivitySourcePicker closeActivityVisibility confirmActivitySourcePicker confirmActivityVisibility finishActivitySave loadActivityList onActivityFieldInput onActivityObjectInput onActivityPanelAction resetActivityForm resumeActivitySave selectManagedActivity')],
   data: { activityObjectExpandedIndex:-1, scoringExtension:extension, activityKindOptions:[extension.person,extension.object],activityVisibilityOptions:[extension.visibilityAll,extension.visibilityRestricted], activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false, activityVisibilityPicker:false, activityVisibilityValue:[], activitySourcePicker:false, activitySourceLoading:false, activitySourceTypes:[],activitySourceTypeIndex:0,activitySourceObjects:[],activitySourceFilters:null,activitySourceValue:[], activityCandidates:[], activityVisiblePeople:[] },
   methods: {
     onActivityPanelAction(e) {

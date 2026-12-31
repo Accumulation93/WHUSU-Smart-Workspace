@@ -1,6 +1,6 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/venue/routes/venueApprovalAdmin');
 const authorizationCopy = require('../../../locales/zh-CN/authorization');
-const retiredCopy = require('../../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../../middleware/retiredEndpoint');
 const express = require('express');
 const router = express.Router();
 const { safeString, generateId } = require('../../../utils/helpers');
@@ -19,9 +19,8 @@ const venueConfigurationAuthorization = require('../models/venueConfigurationAut
 const { normalizeBookingWindow } = require('../services/venueBookingWindow');
 const venueBookingModel = require('../models/venueBooking');
 const venueBookingRuleModel = require('../models/venueBookingRule');
-const { createVenueApprovalNotifications, createVenueBookingStatusNotification } = require('../utils/venueNotificationHelper');
-const notificationModel = require('../../audit/models/notification');
-const { normalizeRule, normalizeFlowSteps } = require('../utils/approvalFlowValidation');
+const { createVenueBookingStatusNotification, clearPendingAfterCommit } = require('../utils/venueNotificationHelper');
+const { normalizeRule, normalizeFlowSteps, readDesignationAssignmentIds } = require('../utils/approvalFlowValidation');
 const {
   authorizeCurrentVenueApproval
 } = require('../services/venueApprovalAuthorization');
@@ -32,18 +31,6 @@ const dictionaryUsage = require('../../../core/services/dictionaryUsage');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
 const directApprovalActor = require('../../audit/services/directApprovalActor');
 const directVenueAvailability = require('../services/directVenueAvailability');
-
-function readDesignationAssignmentIds(body, listKey, legacyKey) {
-  const source = body || {};
-  const hasList = Object.prototype.hasOwnProperty.call(source, listKey);
-  if (hasList && !Array.isArray(source[listKey])) return { valid: false, ids: [] };
-  const raw = hasList ? source[listKey] : [source[legacyKey]];
-  return {
-    valid: true,
-    hasList,
-    ids: [...new Set(raw.map(function(value) { return safeString(value); }).filter(Boolean))]
-  };
-}
 
 function collectRuleDictionaryReferences(rule) {
   const item = rule || {};
@@ -59,12 +46,7 @@ function collectRuleDictionaryReferences(rule) {
 // ═══════════════════════════════════════════════════
 
 // 单流程读取已被多流程目录替代。
-router.post('/getVenueApprovalFlow', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/getVenueApprovalFlow', retiredEndpoint);
 
 // listVenueApprovalFlows — 返回场地全部审批流（含步骤与规则）
 router.post('/listVenueApprovalFlows', async (req, res) => {
@@ -85,7 +67,7 @@ router.post('/listVenueApprovalFlows', async (req, res) => {
 
 // saveVenueApprovalFlowMeta — 仅按显式 flowId 更新审批流元信息（名称与三个开关）
 router.post('/saveVenueApprovalFlowMeta', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   let transactionStarted = false;
   try {
     const reference = req.unifiedAuthorization?.reference;
@@ -99,9 +81,10 @@ router.post('/saveVenueApprovalFlowMeta', async (req, res) => {
     const allowDesignateNext = req.body.allowDesignateNext === true || req.body.allowDesignateNext === 'true' || req.body.allowDesignateNext === 1;
     if (!venueId) return res.json({ status: 'invalid_params', message: localeCopy.copy_3458928c55 });
 
+    const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     transactionStarted = true;
-    const orgId = await getCurrentOrgId();
     const authorization = await venueConfigurationAuthorization.begin(conn, reference, orgId);
     if (authorization) venueConfigurationAuthorization.requireDecision(authorization, orgId, 'venue.approvals', flowId, 'update',
       ['name', 'allowUserSelect', 'allowDesignateFirst', 'allowDesignateNext']);
@@ -138,21 +121,16 @@ router.post('/saveVenueApprovalFlowMeta', async (req, res) => {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
 // saveVenueApprovalFlow — 已退役；流程配置只允许通过原子保存接口修改。
-router.post('/saveVenueApprovalFlow', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/saveVenueApprovalFlow', retiredEndpoint);
 
 // deleteVenueApprovalFlow
 router.post('/deleteVenueApprovalFlow', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   let transactionStarted = false;
   try {
     const reference = req.unifiedAuthorization?.reference;
@@ -162,9 +140,10 @@ router.post('/deleteVenueApprovalFlow', async (req, res) => {
     const flowId = safeString(req.body.flowId);
     if (!venueId || !flowId) return res.json({ status: 'invalid_params', message: localeCopy.copy_3458928c55 });
     const resolvedVenueId = venueId;
+    const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     transactionStarted = true;
-    const orgId = await getCurrentOrgId();
     const authorization = await venueConfigurationAuthorization.begin(conn, reference, orgId);
     if (authorization) venueConfigurationAuthorization.requireDecision(authorization, orgId, 'venue.approvals', flowId, 'delete');
     const venue = await venueModel.getByIdForUpdate(resolvedVenueId, conn);
@@ -195,7 +174,7 @@ router.post('/deleteVenueApprovalFlow', async (req, res) => {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
@@ -204,16 +183,11 @@ router.post('/deleteVenueApprovalFlow', async (req, res) => {
 // ═══════════════════════════════════════════════════
 
 // saveVenueApprovalStep — 已退役；流程配置只允许通过原子保存接口修改。
-router.post('/saveVenueApprovalStep', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/saveVenueApprovalStep', retiredEndpoint);
 
 // saveVenueApprovalWholeFlow — save the entire flow with steps and rules atomically
 router.post('/saveVenueApprovalWholeFlow', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const reference = req.unifiedAuthorization?.reference;
     const admin = reference ? null : await ensureAdmin(req);
@@ -229,8 +203,9 @@ router.post('/saveVenueApprovalWholeFlow', async (req, res) => {
 
     if (!venueId) return res.json({ status: 'invalid_params', message: localeCopy.copy_3458928c55 });
 
-    await conn.beginTransaction();
     const orgId = await getCurrentOrgId();
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
     const authorization = await venueConfigurationAuthorization.begin(conn, reference, orgId);
     const newFlowId = flowIdParam || generateId();
     if (authorization) venueConfigurationAuthorization.requireDecision(authorization, orgId, 'venue.approvals', newFlowId,
@@ -344,41 +319,26 @@ router.post('/saveVenueApprovalWholeFlow', async (req, res) => {
     await conn.commit();
     res.json({ status: 'success', flowId: flow.id, message: localeCopy.copy_d185bef128 });
   } catch (e) {
-    await conn.rollback();
+    await conn?.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 
 // deleteVenueApprovalStep — 已退役；流程配置只允许通过原子保存接口修改。
-router.post('/deleteVenueApprovalStep', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/deleteVenueApprovalStep', retiredEndpoint);
 
 // ═══════════════════════════════════════════════════
 // Approval Flow Step Rules CRUD
 // ═══════════════════════════════════════════════════
 
 // saveVenueApprovalStepRule — 已退役；流程配置只允许通过原子保存接口修改。
-router.post('/saveVenueApprovalStepRule', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/saveVenueApprovalStepRule', retiredEndpoint);
 
 // deleteVenueApprovalStepRule — 已退役；流程配置只允许通过原子保存接口修改。
-router.post('/deleteVenueApprovalStepRule', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/deleteVenueApprovalStepRule', retiredEndpoint);
 
 // ═══════════════════════════════════════════════════
 // Flow-based Approval / Rejection
@@ -428,7 +388,7 @@ function changedResponse(booking) {
 }
 
 async function approveVenueBookingStep(req, res, direct) {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const id = safeString(req.body.id);
     if (!id || !validExpectedStep(req.body)) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
@@ -449,6 +409,7 @@ async function approveVenueBookingStep(req, res, direct) {
     }
     const nextApproverAssignmentIds = nextDesignationRequest.ids;
 
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     const actor = direct ? await directApprovalActor.resolve(req, conn, orgId) : actorResult.actor;
     const permission = direct ? null : await require('../models/venueApprovalPermission').prepare(conn, orgId,
@@ -618,18 +579,11 @@ async function approveVenueBookingStep(req, res, direct) {
     }
 
     await conn.commit();
+    conn.release();
+    conn = null;
 
-    // 事务已经提交；通知清理失败只能记录并重试，不能把已成功审批响应成失败。
-    await notificationModel.deleteByTarget('booking', id).catch(function(error) {
-      console.error('[venueApprovalAdmin] pending notification cleanup failed:', error.message);
-    });
-
-    // 下一步骤待办由业务状态实时计算。
-    if (!completed) {
-      await createVenueApprovalNotifications(id).catch(function(error) {
-        console.error('[venueApprovalAdmin] notification cleanup failed:', error.message);
-      });
-    }
+    // 转入下一步时只在清理失败后重试，下一步的待办按流程状态实时生成。
+    await clearPendingAfterCommit(id, 'venueApprovalAdmin', { retryOnce: !completed });
 
     res.json({
       status: 'success',
@@ -650,7 +604,7 @@ async function approveVenueBookingStep(req, res, direct) {
       ...(direct ? { directApproval: true } : {})
     });
   } catch (e) {
-    await conn.rollback();
+    await conn?.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: authorizationCopy.forbidden });
     if (direct) {
       console.error('[venueApprovalAdmin] direct approval:', e.code || e.name);
@@ -658,7 +612,7 @@ async function approveVenueBookingStep(req, res, direct) {
     }
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -667,7 +621,7 @@ router.post('/directApproveVenueBooking', (req, res) => approveVenueBookingStep(
 
 // rejectVenueBookingStep — reject at the current step
 router.post('/rejectVenueBookingStep', async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn;
   try {
     const id = safeString(req.body.id);
     if (!id || !validExpectedStep(req.body)) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
@@ -680,6 +634,7 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
     const actor = actorResult.actor;
     const orgId = await getCurrentOrgId();
 
+    conn = await pool.getConnection();
     await conn.beginTransaction();
     const permission = await require('../models/venueApprovalPermission').prepare(conn, orgId,
       require('../../../core/services/authorizationReference').referenceFromRequest(req));
@@ -700,7 +655,7 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
       return res.json(changedResponse(booking));
     }
 
-    const eligibility = await venueApprovalMultiFlow.evaluateActorEligibility(booking, actor, orgId);
+    const eligibility = await venueApprovalMultiFlow.evaluateActorEligibility(booking, actor, orgId, false, undefined, conn);
     if (!eligibility.ok) {
       await conn.rollback();
       return res.json({ status: 'forbidden', message: eligibility.reason });
@@ -773,19 +728,18 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
     );
 
     await conn.commit();
+    conn.release();
+    conn = null;
 
-    // 事务已经提交；通知清理失败不能反向改变业务结果。
-    await notificationModel.deleteByTarget('booking', id).catch(function(error) {
-      console.error('[venueApprovalAdmin] pending notification cleanup failed:', error.message);
-    });
+    await clearPendingAfterCommit(id, 'venueApprovalAdmin');
 
     res.json({ status: 'success', bookingStatus: 'rejected', message: localeCopy.copy_c7b826b0c0 });
   } catch (e) {
-    await conn.rollback();
+    await conn?.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: authorizationCopy.forbidden });
     res.json({ status: 'error', message: safeString(e.message) });
   } finally {
-    conn.release();
+    conn?.release();
   }
 });
 

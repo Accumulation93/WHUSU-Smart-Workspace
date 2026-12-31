@@ -31,7 +31,12 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
       answers: form.templateBundle.questions.map((_, i) => unknown && i === 0
         ? { questionIndex: 1, unknown: true } : { questionIndex: i + 1, score: value }) });
   }
-  await submit(0, 'job1', 8, true);
+  const initial = await submit(0, 'job1', 8, true);
+  // 同一必评组混用旧 0 起点和当前 1 起点。首题不了解的计分和统计必须一致。
+  const [shifted] = await pool.query(
+    'UPDATE score_answers SET question_index=question_index-1 WHERE org_id=? AND record_id=? ORDER BY question_index',
+    [org, initial.recordId]);
+  assert.equal(shifted.affectedRows, 10);
   const first = await check();
   assert.equal(first.recalculated, 0);
   assert.equal(first.result.diagnostics.skippedRecords, 1);
@@ -43,6 +48,7 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal(all.readCount, 1);
   assert.equal(all.recalculated, 3);
   assert.deepEqual([...all.result.finalScoreMap.values()].map(r => r.finalScore).sort(), [60, 70, 72]);
+  assert.equal(all.result.finalScoreMap.get('job1').unknownCount, 1);
   assert.equal((await check()).reused, 3);
   const old = (await model.read(pool, org, activityId)).saved;
   await submit(0, 'job2', 9);
@@ -134,6 +140,27 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal((await storedResults.listMissing(1, true)).length, 0);
   assert.equal((await model.publicStatus(org, activityId)).checksum, warm.inputChecksum);
   assert.ok(warm.historicalTargets.length);
+  // 还原同版本但旧版遗漏过题号 0 的公示，保留自洽的旧摘要，验证不能仅凭版本或内容校验直接命中。
+  const stale = structuredClone(warm);
+  delete stale.answerIndexVersion;
+  stale.scores = stale.scores.filter(([key]) => key !== 'job1');
+  stale.diagnostics.reasons.answer_count_mismatch = 1;
+  stale.scoreDigest = crypto.createHash('sha256').update(JSON.stringify(
+    [stale.scores, stale.historicalTargets, stale.diagnostics], (_, value) =>
+      !value || typeof value !== 'object' || Array.isArray(value) ? value
+        : Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+  )).digest('hex');
+  const revision = await storedResults.getRevision(pool, org);
+  assert.equal(await storedResults.save(activityId, org, revision, stale), true);
+  assert.equal((await storedResults.listMissing(1, true)).length, 1);
+  assert.equal((await storedResults.listMissing(1)).length, 0);
+  assert.equal(await publicResults.readPrepared(activityId, org), null);
+  const review = await publicResults.currentSummary(activityId, org, stale, true);
+  assert.equal(review.finalScoreMap.get('job1').finalScore, new Map(warm.scores).get('job1').finalScore);
+  assert.equal((await storedResults.get(activityId, org)).answerIndexVersion, undefined);
+  await published();
+  assert.equal((await storedResults.get(activityId, org)).answerIndexVersion, 2);
+  assert.equal((await storedResults.listMissing(1, true)).length, 0);
   await pool.query("UPDATE scoring_publication_materializations SET payload=JSON_SET(payload,'$.historicalTargets',JSON_ARRAY()) WHERE org_id=? AND activity_id=?", [org, activityId]);
   assert.equal((await published()).historicalTargets.length, warm.historicalTargets.length);
   assert.equal((await storedResults.get(activityId, org)).historicalTargets.length, warm.historicalTargets.length);

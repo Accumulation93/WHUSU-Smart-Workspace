@@ -58,7 +58,10 @@ function parseDateOnly(dateText) {
 }
 
 function dateMatchesCycle(dateText, cycleType, values) {
-  const meta = cycleMeta(values);
+  return matchesCycleMeta(dateText, cycleType, cycleMeta(values));
+}
+
+function matchesCycleMeta(dateText, cycleType, meta) {
   if (meta.periodStartDate && dateText < meta.periodStartDate) return false;
   if (meta.periodEndDate && dateText > meta.periodEndDate) return false;
   if (cycleType === 'daily') return true;
@@ -78,14 +81,7 @@ function dateMatchesCycle(dateText, cycleType, values) {
   return false;
 }
 
-function addDays(date, amount) {
-  const next = new Date(date.getTime());
-  next.setDate(next.getDate() + amount);
-  return next;
-}
-
-function countOccurrencesThrough(dateText, cycleType, values) {
-  const meta = cycleMeta(values);
+function countOccurrencesThrough(dateText, cycleType, meta) {
   const startDate = parseDateOnly(meta.periodStartDate);
   const targetDate = parseDateOnly(dateText);
   if (!startDate || !targetDate || targetDate < startDate || !meta.repeatCount) return 0;
@@ -134,23 +130,30 @@ function absoluteOccurrence(value, timezoneOffset) {
   return parsed ? toIsoUtc(parsed) : null;
 }
 
-function buildDetail(rule, occurrenceStart, occurrenceEnd, timezoneOffset) {
-  return {
-    id: rule.id,
-    venueId: rule.venue_id,
-    name: rule.activity_name || localeCopy.copy_acd4c5c171,
-    cycleType: rule.cycle_type || 'weekly',
-    cycleValues: parseCycleValues(rule.cycle_values),
-    occurrenceStart: absoluteOccurrence(occurrenceStart, timezoneOffset),
-    occurrenceEnd: absoluteOccurrence(occurrenceEnd, timezoneOffset)
-  };
-}
-
 function getActivitySlots(dateText, activityRules, timezoneOffset) {
   const dayStart = parseLocalDateTime(dateText, '00:00');
   if (!dayStart) return [];
   const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60000);
   const slots = [];
+  // 时间轴只显示当天占用，详情保留整次活动的起止时刻。
+  function addSlot(rule, values, start, end) {
+    if (!start || !end || !(start < end && start < dayEnd && end > dayStart)) return;
+    const name = rule.activity_name || localeCopy.copy_acd4c5c171;
+    const fullTimeStart = absoluteOccurrence(start, timezoneOffset);
+    const fullTimeEnd = absoluteOccurrence(end, timezoneOffset);
+    slots.push({
+      ruleId: rule.id, ruleName: name,
+      timeStart: formatTime(start < dayStart ? dayStart : start),
+      timeEnd: end >= dayEnd ? '24:00' : formatTime(end),
+      fullTimeStart, fullTimeEnd,
+      activity: {
+        id: rule.id, venueId: rule.venue_id, name,
+        cycleType: rule.cycle_type || 'weekly', cycleValues: values,
+        occurrenceStart: fullTimeStart, occurrenceEnd: fullTimeEnd
+      }
+    });
+  }
+
   for (const rule of activityRules || []) {
     if (!rule.is_active) continue;
     const cycleType = rule.cycle_type || 'weekly';
@@ -161,9 +164,8 @@ function getActivitySlots(dateText, activityRules, timezoneOffset) {
       const firstStart = parseLocalDateTime(values.startDate, values.startTime);
       const firstEnd = parseLocalDateTime(values.endDate, values.endTime);
       if (!firstStart || !firstEnd || firstEnd <= firstStart) continue;
-      const ranges = [];
       if (cycleType === 'datetime_range') {
-        ranges.push({ start: firstStart, end: firstEnd });
+        addSlot(rule, values, firstStart, firstEnd);
       } else {
         const intervalDays = values.intervalUnit === 'week' ? (Number(values.intervalValue) || 1) * 7 : (Number(values.intervalValue) || 1);
         const repeatCount = Math.min(1000, Math.max(0, Number(values.repeatCount) || 0));
@@ -172,32 +174,17 @@ function getActivitySlots(dateText, activityRules, timezoneOffset) {
         const firstIndex = Math.max(0, Math.floor((dayStart.getTime() - duration - firstStart.getTime()) / intervalMs) + 1);
         for (let index = firstIndex; index < repeatCount; index += 1) {
           const start = new Date(firstStart.getTime() + index * intervalDays * 86400000);
-          const end = new Date(start.getTime() + duration);
-          if (end > dayStart && start < dayEnd) ranges.push({ start, end });
           if (start >= dayEnd) break;
+          addSlot(rule, values, start, new Date(start.getTime() + duration));
         }
-      }
-      for (const range of ranges) {
-        const start = range.start > dayStart ? range.start : dayStart;
-        const end = range.end < dayEnd ? range.end : dayEnd;
-        if (end <= start) continue;
-        slots.push({
-          ruleId: rule.id,
-          ruleName: rule.activity_name || localeCopy.copy_acd4c5c171,
-          timeStart: formatTime(start),
-          timeEnd: end.getTime() >= dayEnd.getTime() ? '24:00' : formatTime(end),
-          fullTimeStart: absoluteOccurrence(range.start, timezoneOffset),
-          fullTimeEnd: absoluteOccurrence(range.end, timezoneOffset),
-          activity: buildDetail(rule, range.start, range.end, timezoneOffset)
-        });
       }
       continue;
     }
-    if (!dateMatchesCycle(dateText, cycleType, values)) continue;
+    const meta = cycleMeta(values);
+    if (!matchesCycleMeta(dateText, cycleType, meta)) continue;
     const timeRange = legacyTimeRange(rule);
     if (!timeRange) continue;
-    const meta = cycleMeta(values);
-    if (meta.repeatCount > 0 && countOccurrencesThrough(dateText, cycleType, values) > meta.repeatCount) continue;
+    if (meta.repeatCount > 0 && countOccurrencesThrough(dateText, cycleType, meta) > meta.repeatCount) continue;
 
     let start = parseLocalDateTime(dateText, timeRange.timeStart);
     let end = parseLocalDateTime(dateText, timeRange.timeEnd);
@@ -205,19 +192,12 @@ function getActivitySlots(dateText, activityRules, timezoneOffset) {
     const periodEnd = meta.periodEndDate ? parseLocalDateTime(meta.periodEndDate, meta.periodEndTime || '23:59') : null;
     if (periodStart && start < periodStart) start = periodStart;
     if (periodEnd && end > periodEnd) end = periodEnd;
-    if (!start || !end || end <= start || end <= dayStart || start >= dayEnd) continue;
-
-    slots.push({
-      ruleId: rule.id,
-      ruleName: rule.activity_name || localeCopy.copy_acd4c5c171,
-      timeStart: formatTime(start),
-      timeEnd: end.getTime() >= dayEnd.getTime() ? '24:00' : formatTime(end),
-      fullTimeStart: absoluteOccurrence(start, timezoneOffset),
-      fullTimeEnd: absoluteOccurrence(end, timezoneOffset),
-      activity: buildDetail(rule, start, end, timezoneOffset)
-    });
+    addSlot(rule, values, start, end);
   }
   return slots;
 }
 
-module.exports = { getActivitySlots, ruleValidationError, parseCycleValues, cycleMeta, dateMatchesCycle };
+module.exports = {
+  getActivitySlots, ruleValidationError, parseCycleValues, cycleMeta, dateMatchesCycle,
+  fmtLocalDate: formatDate, fmtLocalTime: formatTime
+};

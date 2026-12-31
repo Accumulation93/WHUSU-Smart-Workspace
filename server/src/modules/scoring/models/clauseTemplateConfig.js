@@ -21,16 +21,18 @@ async function getByClauseIds(clauseIds, connection = pool, organizationId) {
   return rows;
 }
 
-async function getActiveWeightMapByActivity(activityId, orgId, connection = pool, includeObjectives = true) {
+async function getActiveWeightMapByActivity(activityId, orgId, connection = pool, includeObjectives = true, { weightsOnly = false } = {}) {
   if (!activityId || !orgId) return new Map();
-  const [rows] = await connection.query(
-    `SELECT rule_row.id AS rule_id, rule_row.scorer_department_id,
+  // 单张答卷已按提交时的范围核验，只需现行权重。汇总和计分仍需完整的应评计划。
+  const planColumns = weightsOnly ? '' : `rule_row.scorer_department_id,
             rule_row.scorer_identity_id, rule_row.scorer_selection,
             rule_row.scorer_assignment_ids, rule_row.scorer_criteria, rule_row.nature_ids AS rule_nature_ids,
             rule_row.allow_self_assessment,
             clause_row.id AS clause_id, clause_row.scope_type,
             clause_row.target_identity_id, clause_row.nature_ids AS clause_nature_ids,
-            clause_row.target_criteria, clause_row.target_assignment_ids, clause_row.object_ids, clause_row.group_names,
+            clause_row.target_criteria, clause_row.target_assignment_ids, clause_row.object_ids, clause_row.group_names,`;
+  const [rows] = await connection.query(
+    `SELECT rule_row.id AS rule_id, ${planColumns}
             config_row.template_id, config_row.weight
        FROM rate_target_rules rule_row
        JOIN rate_rule_clauses clause_row
@@ -47,6 +49,7 @@ async function getActiveWeightMapByActivity(activityId, orgId, connection = pool
       Number(row.weight)
     );
   });
+  if (weightsOnly) return weights;
   // Map 本身只供计分使用；附带的完整规则范围用于判断一份最终成绩是否缺少评价部分。
   // 旧调用方和旧测试只读取 Map，不会受到额外字段影响。
   Object.defineProperty(weights, 'planRows', {

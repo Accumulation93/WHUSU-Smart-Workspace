@@ -9,12 +9,14 @@ async function getByTemplateId(templateId, connection = pool) {
   return rows;
 }
 
-async function getByTemplateIds(templateIds, connection = pool) {
+async function getByTemplateIds(orgId, templateIds, connection = pool) {
   if (!templateIds.length) return [];
-  const placeholders = templateIds.map(() => '?').join(',');
   const [rows] = await connection.query(
-    `SELECT * FROM score_questions WHERE template_id IN (${placeholders}) ORDER BY template_id, sort_order`,
-    templateIds
+    `SELECT q.* FROM score_questions q
+       JOIN score_question_templates t ON t.id = q.template_id
+      WHERE t.org_id = ? AND t.id IN (?)
+      ORDER BY q.template_id, q.sort_order`,
+    [orgId, templateIds]
   );
   return rows;
 }

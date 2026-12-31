@@ -1,5 +1,6 @@
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail');
 Component({
+  behaviors: [require('../../../../utils/operationEvents').use('!')],
   properties: {
     booking: {
       type: Object,

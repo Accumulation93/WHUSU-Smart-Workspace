@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const Module = require('module');
+process.env.AUTH_IDENTITY_SECRET = require('node:crypto').randomBytes(32).toString('hex');
 const { buildCalculationPolicySignature } = require('../src/modules/scoring/utils/calculationSnapshotSignature');
 
 process.env.DB_USER = process.env.DB_USER || 'test-only';
@@ -55,6 +56,7 @@ const record = {
 };
 const oldAnswers = [{ question_index: 1, score: 80 }];
 const operations = [];
+const history = [];
 const insertedAnswers = [];
 let cacheInvalidated = false;
 let lockedVersion = record.revision_number;
@@ -73,6 +75,16 @@ const connection = {
     }
     if (/^INSERT INTO score_record_revisions/i.test(normalized)) {
       throw new Error('重新评分不得保存旧评分副本');
+    }
+    if (/^SELECT record_id, question_index, score, is_unknown FROM score_answers/i.test(normalized)) {
+      assert.match(normalized, /FOR UPDATE$/);
+      assert.deepStrictEqual(params, ['org-1', ['record-1']]);
+      return [[{ record_id: 'record-1', question_index: 1, score: 80, is_unknown: 0 }]];
+    }
+    if (/^INSERT INTO scoring_audit_history/i.test(normalized)) {
+      const keys = normalized.match(/\(([^)]+)\)/)[1].split(/,\s*/);
+      for (const row of params[0]) history.push(Object.fromEntries(keys.map((key, i) => [key, row[i]])));
+      return [{ affectedRows: params[0].length }];
     }
     if (/^UPDATE score_records SET revision_number/i.test(normalized)) {
       operations.push('advance');
@@ -123,20 +135,16 @@ const mocks = {
       return null;
     }
   },
-  '../models/scoreTemplate': { async getById() { throw new Error('覆盖不得读取当前模板'); } },
+  '../models/scoreTemplate': { async getForScoring() { throw new Error('覆盖不得读取当前模板'); } },
   '../models/scoringLocation': { async requireSubmissionActivity(actualConnection) {
     assert.strictEqual(actualConnection, connection);
-    return { id: 'activity-1', is_paused: 1 };
+    return { activity: { id: 'activity-1', is_paused: 1 }, actor: { active: true } };
   } },
-  '../models/scoreQuestion': { async getByTemplateId() { throw new Error('覆盖不得读取当前题目'); } },
+  '../models/scoreQuestion': { async getByTemplateIds() { throw new Error('覆盖不得读取当前题目'); } },
   '../models/rateRule': { async getByKey() { throw new Error('覆盖不得套用当前规则'); } },
   '../models/rateRuleClause': emptyModel,
   '../models/clauseTemplateConfig': emptyModel,
   '../models/scoreRecord': {
-    // 前置查询与事务内判定现在统一按岗位键查找，测试桩必须跟着改，
-    // 否则桩缺方法会让覆盖链路直接落到 error 分支。
-    async getBySubjects() { return [record]; },
-    async getBySubjectsOrPersons() { return [record]; },
     async getByParticipantPair() { return [record]; }
   },
   '../models/scoreAnswer': {
@@ -200,6 +208,8 @@ assert(layer, '缺少 submitScoreRecord 路由');
   assert.strictEqual(operations.includes('archive'), false);
   assert(operations.indexOf('advance') < operations.indexOf('delete-current-answers'));
   assert.strictEqual(cacheInvalidated, true);
+  assert.deepStrictEqual(JSON.parse(history[0].before_answers), [[1, 80, false]]);
+  assert.deepStrictEqual(JSON.parse(history[0].after_answers), [[1, 90, false]]);
 
   // 页面与前置读取均为第 3 版，但事务取得锁时另一请求已保存第 4 版。
   lockedVersion = 4;
@@ -211,6 +221,8 @@ assert(layer, '缺少 submitScoreRecord 路由');
   assert.strictEqual(operations.filter(op => op === 'advance').length, 1);
   assert.deepStrictEqual(insertedAnswers, [{ questionIndex: 1, score: 90 }]);
   assert.strictEqual(cacheInvalidated, false);
+  assert.equal(history[1].before_revision, 4);
+  assert.equal(history[1].after_answers, null);
 
   payload = null;
   await layer.route.stack[0].handle({
@@ -233,7 +245,8 @@ assert(layer, '缺少 submitScoreRecord 路由');
   });
   assert.strictEqual(payload.status, 'invalid_score');
   assert.match(payload.message, /重复题目|不完整/);
-  console.log('评分覆盖事务替换当前答案、不保留旧副本并刷新结果缓存测试通过');
+  assert.deepStrictEqual(history.map(row => row.event_type), ['update', 'reject', 'reject']);
+  console.log('评分覆盖事务替换当前答案、保留逐题历史并刷新结果缓存测试通过');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

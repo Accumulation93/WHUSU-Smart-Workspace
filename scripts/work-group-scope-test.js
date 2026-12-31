@@ -773,7 +773,7 @@ test('评分结果按授权目录列出跨部门同名组，并用所属部门�
   assert.equal(pk.idx(options(), result.data.resultFilters.workGroup), 1);
   assert.equal(calls.at(-1).filters.department, 'E');
   assert.equal(calls.at(-1).filters.workGroup, 'M');
-  assert.deepEqual(Array.from(result.data.scoreResultsView.overviewRows, row => row.department), ['E']);
+  assert.deepEqual(Array.from(result.data.scoreResultsView.overviewVisibleRows, row => row.department), ['E']);
   const count = calls.length;
   result.onResultFilterChange(tap({ field:'workGroup', department:all }, '2'));
   assert.equal(calls.length, count);
@@ -887,7 +887,7 @@ test('评分结果切回时按当前目录复查选中部门和组，缓存与�
     if (name === 'exportScoreResults') return { status:'unavailable' };
     const visible = rows.map((row, i) => ({ ...row, identity:i ? 'J' : 'I' }))
       .filter(row => ['department', 'identity', 'workGroup'].every(field => body.filters[field] === all || body.filters[field] === row[field]));
-    return { status:'success', overviewRows:visible };
+    return { status:'success', overviewRows:visible, stats:{totalMembers:visible.length} };
   };
   const load = result.loadScoreResults.bind(result);
   let pending;
@@ -915,7 +915,7 @@ test('评分结果切回时按当前目录复查选中部门和组，缓存与�
   assert.equal(calls.at(-1).name, 'getScoreResults');
   assert.deepEqual(fields(calls.at(-1).filters), [all,all,all]);
   assert.deepEqual(Array.from(data.resultFilterOptions.workGroups, item => item.departmentName), ['', 'D']);
-  assert.equal(data.scoreResultsView.overviewRows.length, 2);
+  assert.equal(data.scoreResultsView.overviewVisibleRows.length, 2);
   await result._doExportScoreResults('overview', 'csv');
   assert.deepEqual(fields(calls.at(-1).filters), [all,all,all]);
   await choose('workGroup', 1);
@@ -969,7 +969,7 @@ for (const change of ['removed', 'groupOnly', 'mode']) {
     await result.loadScoreResults();
     await choose('groupName', 2);
     await choose('sourceType', 2);
-    assert.deepEqual(Array.from(result.data.scoreResultsView.overviewRows, row => row.id), ['b']);
+    assert.deepEqual(Array.from(result.data.scoreResultsView.overviewVisibleRows, row => row.id), ['b']);
     const last = () => calls.at(-1).filters;
     if (change === 'mode') {
       await choose('viewMode', 1);
@@ -979,7 +979,7 @@ for (const change of ['removed', 'groupOnly', 'mode']) {
       assert.deepEqual([last().department,last().workGroup,last().identity], ['E','M','I']);
       await choose('viewMode', 0);
       assert.deepEqual([last().department,last().workGroup,last().identity], [all,all,all]);
-      assert.equal(result.data.scoreResultsView.overviewRows.length, 2);
+      assert.equal(result.data.scoreResultsView.overviewVisibleRows.length, 2);
       return;
     }
     objects = change === 'removed' ? objects.slice(0,1) : [objects[0],{...objects[1],groupName:'H'}];
@@ -990,7 +990,7 @@ for (const change of ['removed', 'groupOnly', 'mode']) {
     assert.deepEqual([last().groupName,last().sourceType], [all,expectedSource]);
     assert.equal(result.data.resultFilters.groupName, all);
     assert.equal(pk.idx(result.data.resultObjectGroupOptions, result.data.resultFilters.groupName), 0);
-    assert.equal(result.data.scoreResultsView.overviewRows.length, 1);
+    assert.equal(result.data.scoreResultsView.overviewVisibleRows.length, 1);
     await result._doExportScoreResults('overview','csv');
     assert.equal(calls.at(-1).name, 'exportScoreResults');
     assert.deepEqual([last().groupName,last().sourceType], [all,expectedSource]);

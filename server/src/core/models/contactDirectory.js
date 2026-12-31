@@ -18,7 +18,7 @@ function decode(row) {
   return { id: row.id, name: row.name, version: row.version, enabled: Boolean(row.enabled),
     audience: parse(row.audience_json), targets: parse(row.targets_json), fieldIds: parse(row.field_ids_json) };
 }
-async function catalog(connection, orgId, lock = false) {
+async function catalog(connection, orgId, lock = false, referencedIds = null, onlyPersonId = null) {
   const suffix = lock ? ' FOR SHARE' : '';
   const departments = (await connection.query('SELECT id, name FROM departments WHERE org_id = ? ORDER BY id' + suffix, [orgId]))[0];
   const identities = await identityNature.decorate(connection, orgId, (await connection.query('SELECT id, name FROM identities WHERE org_id = ? ORDER BY id' + suffix, [orgId]))[0]);
@@ -29,10 +29,14 @@ async function catalog(connection, orgId, lock = false) {
     WHERE s.org_id = ? AND f.is_active = 1 ORDER BY f.id${suffix}`, [orgId]))[0]
     // 自定义资料也不能以改列名的方式开放受保护的身份/认证列。
     .filter(field => !/(学号|学生号|student.?id|password|口令|密码|恢复码|认证码|openid|身份证)/i.test(field.label));
-  const members = (await connection.query(`SELECT p.id AS personId, p.name, m.id AS membershipId, m.legacy_hr_id AS hrId
-    FROM organization_memberships m JOIN persons p ON p.id = m.person_id AND p.status = 'active'
-    WHERE m.org_id = ? AND m.status = 'active' ORDER BY p.id${suffix}`, [orgId]))[0];
-  const assignments = (await connection.query(`SELECT a.id, a.membership_id AS membershipId, a.assignment_kind AS nature,
+  // 规则校验或只读回显仅需要点名的成员。先按组织取得成员再查人，避免 FOR SHARE 扫描并锁住其他组织的自然人。
+  const memberIds = onlyPersonId ? new Set([onlyPersonId]) : referencedIds;
+  const members = memberIds && !memberIds.size ? [] : (await connection.query(`SELECT p.id AS personId, p.name, m.id AS membershipId, m.legacy_hr_id AS hrId
+    FROM organization_memberships m STRAIGHT_JOIN persons p ON p.id = m.person_id AND p.status = 'active'
+    WHERE m.org_id = ? AND m.status = 'active'${memberIds ? ' AND p.id IN (?)' : ''} ORDER BY p.id${suffix}`,
+    memberIds ? [orgId, [...memberIds]] : [orgId]))[0];
+  // 私人日程只需要本人的岗位快照；只读规则回显仍然不加载岗位。
+  const assignments = referencedIds ? [] : (await connection.query(`SELECT a.id, a.membership_id AS membershipId, a.assignment_kind AS nature,
     a.department_id AS departmentId, a.identity_id AS identityCategoryId, a.work_group_id AS workGroupId,
     n.name AS assignmentNatureName, d.name AS departmentName, i.name AS identityCategoryName, w.name AS workGroupName
     FROM membership_assignments a
@@ -43,8 +47,8 @@ async function catalog(connection, orgId, lock = false) {
     JOIN identities i ON i.id = a.identity_id AND i.org_id = a.org_id
     LEFT JOIN work_groups w ON w.id = a.work_group_id AND w.org_id = a.org_id AND w.department_id = a.department_id
     WHERE a.org_id = ? AND a.status = 'active' AND (a.work_group_id IS NULL OR a.work_group_id = '' OR w.id IS NOT NULL)
-      AND (${assignmentPredicate('a')})
-    ORDER BY a.id${suffix}`, [orgId]))[0];
+      AND (${assignmentPredicate('a')})${onlyPersonId ? ' AND m.person_id = ?' : ''}
+    ORDER BY a.id${suffix}`, onlyPersonId ? [orgId, onlyPersonId] : [orgId]))[0];
   const byMembership = new Map();
   for (const assignment of assignments) {
     const list = byMembership.get(assignment.membershipId) || [];
@@ -68,7 +72,7 @@ async function configuration(orgId, authorize) {
     const rules = stored.map(rule => authorization ? { ...rule, canUpdate: authorization.can('update', rule.id), canDelete: authorization.can('delete', rule.id) } : rule);
     const needsCandidates = canCreate || rules.some(rule => rule.canUpdate);
     const references = needsCandidates ? null : new Set(rules.flatMap(policy.referenceIds));
-    const data = await catalog(connection, orgId);
+    const data = await catalog(connection, orgId, false, references);
     const people = data.people.filter(person => !references || references.has(person.personId))
       .map(person => ({ personId: person.personId, name: person.name,
       assignments: needsCandidates ? person.assignments.map(assignment => ({ id: assignment.id, nature: assignment.nature, departmentId: assignment.departmentId,
@@ -87,9 +91,10 @@ async function save(input, orgId, authorize) {
       if (!previous.length) throw new policy.DirectoryError('conflict');
       rule = policy.normalizeRule(input, decode(previous[0]));
     }
-    await identity.lockActiveBusinessSubjects(connection, policy.referenceIds(rule).map(personId => ({ personId, organizationId: orgId })));
+    const references = policy.referenceIds(rule);
+    await identity.lockActiveBusinessSubjects(connection, references.map(personId => ({ personId, organizationId: orgId })));
     await lockOrganizationDictionaryWrites(orgId, connection);
-    const data = await catalog(connection, orgId, true);
+    const data = await catalog(connection, orgId, true, new Set(references));
     policy.validateReferences(rule, data);
     if (rule.id) {
       const [result] = await connection.query(`UPDATE hr_contact_directory_rules SET name = ?, audience_json = ?, targets_json = ?,
@@ -118,8 +123,9 @@ async function batch(input, orgId, authorize) {
     const versions = new Map(input.rules.map(rule => [rule.id, rule.version]));
     if (rows.length !== ids.size || rows.some(row => row.version !== versions.get(row.id))) throw new policy.DirectoryError('conflict');
     if (input.action === 'enable') {
-      const data = await catalog(connection, orgId, true);
-      rows.forEach(row => policy.validateReferences(policy.normalizeRule(decode(row)), data));
+      const rules = rows.map(row => policy.normalizeRule(decode(row)));
+      const data = await catalog(connection, orgId, true, new Set(rules.flatMap(policy.referenceIds)));
+      rules.forEach(rule => policy.validateReferences(rule, data));
     }
     if (input.action === 'delete') await connection.query(`DELETE FROM hr_contact_directory_rules WHERE org_id = ? AND id IN (${placeholders(rows)})`, [orgId, ...ids]);
     else await connection.query(`UPDATE hr_contact_directory_rules SET enabled = ?, version = version + 1 WHERE org_id = ? AND id IN (${placeholders(rows)})`, [input.action === 'enable' ? 1 : 0, orgId, ...ids]);
@@ -149,11 +155,13 @@ async function read(actor, options = {}) {
     visible = filterEntries(visible);
     if (options.references) {
       const targets = new Map();
+      const needsReference = options.references.some(ref => ref.kind === 'reference');
       for (const item of visible) {
-        const target = { kind: 'contact', key: contactKey(actor, item, nonce) };
-        const keys = ['hr:' + item.person.hrId, 'person:' + item.person.personId, 'reference:' + personReference(actor.organizationId, item.person.personId)];
+        const personKey = 'person:' + item.person.personId;
+        const keys = ['hr:' + item.person.hrId, personKey];
+        if (needsReference && !targets.has(personKey)) keys.push('reference:' + personReference(actor.organizationId, item.person.personId));
         if (item.assignment) keys.push('assignment:' + item.assignment.id);
-        for (const key of keys) if (!targets.has(key)) targets.set(key, target);
+        for (const key of keys) if (!targets.has(key)) targets.set(key, item);
       }
       // 历史岗位只用于识别同一个人；跳转目标仍必须是当前获授权的岗位。
       const historicalIds = [...new Set(options.references.filter(ref => ref.kind === 'assignment' && !targets.has('assignment:' + ref.id)).map(ref => ref.id))];
@@ -166,7 +174,15 @@ async function read(actor, options = {}) {
           if (target) targets.set('assignment:' + row.id, target);
         }
       }
-      return { links: options.references.map(ref => ({ ref: ref.kind + ':' + ref.id, target: targets.get(ref.kind + ':' + ref.id) || null })) };
+      // 同一可见岗位可能由多种引用命中，只为本次实际返回的岗位生成跳转键。
+      const contacts = new Map();
+      return { links: options.references.map(({ kind, id }) => {
+        const ref = kind + ':' + id;
+        const item = targets.get(ref);
+        if (!item) return { ref, target: null };
+        if (!contacts.has(item)) contacts.set(item, { kind: 'contact', key: contactKey(actor, item, nonce) });
+        return { ref, target: contacts.get(item) };
+      }) };
     }
     let relatedPositions = [];
     if (detail) {
@@ -185,8 +201,7 @@ async function read(actor, options = {}) {
         workGroupName: item.assignment ? item.assignment.workGroupName || '' : '',
         label: item.assignment ? [item.assignment.departmentName, item.assignment.identityCategoryName, item.assignment.workGroupName].filter(Boolean).join(' · ') : copy.noPosition
       }));
-      visible = visible.filter(item => contactKey(actor, item, nonce) === options.key);
-      if (!visible.length) throw new policy.DirectoryError('contactUnavailable');
+      visible = [selected];
     }
     if (!visible.length) return { groups: [] };
     const hrIds = Array.from(new Set(visible.map(item => item.person.hrId)));
@@ -208,7 +223,7 @@ async function read(actor, options = {}) {
       const department = assignment ? assignment.departmentName : copy.noPosition;
       const groupKey = assignment ? assignment.departmentId : '';
       const group = groups.get(groupKey) || { key: generateId(), name: department, hasAssignment: Boolean(assignment), items: [] };
-      const card = { key: contactKey(actor, item, nonce), name: item.person.name, departmentName: department, hasAssignment: Boolean(assignment),
+      const card = { key: detail ? options.key : contactKey(actor, item, nonce), name: item.person.name, departmentName: department, hasAssignment: Boolean(assignment),
         assignmentNature: assignment ? assignment.nature || '' : '', assignmentNatureName: assignment ? assignment.assignmentNatureName || '' : '',
         departmentId: assignment ? assignment.departmentId || '' : '', identityCategoryId: assignment ? assignment.identityCategoryId || '' : '',
         identityCategoryName: assignment ? assignment.identityCategoryName : '', workGroupName: assignment ? assignment.workGroupName || '' : '',
@@ -259,10 +274,14 @@ async function resolveLinks(actor, references, authorize, authorizeEntries) {
       FROM organization_memberships m LEFT JOIN membership_assignments a ON a.membership_id = m.id AND a.org_id = m.org_id
       WHERE m.org_id = ?`, [actor.organizationId]))[0];
     const targets = new Map();
+    const needsReference = references.some(ref => ref.kind === 'reference');
     for (const row of rows) {
       if (!row.hrId) continue;
       const target = { kind: 'hr', hrId: row.hrId };
-      for (const key of ['hr:' + row.hrId, 'person:' + row.personId, 'assignment:' + row.assignmentId, 'reference:' + personReference(actor.organizationId, row.personId)]) targets.set(key, target);
+      targets.set('hr:' + row.hrId, target);
+      targets.set('person:' + row.personId, target);
+      targets.set('assignment:' + row.assignmentId, target);
+      if (needsReference) targets.set('reference:' + personReference(actor.organizationId, row.personId), target);
     }
     return { links: references.map(ref => ({ ref: ref.kind + ':' + ref.id, target: targets.get(ref.kind + ':' + ref.id) || null })) };
   });

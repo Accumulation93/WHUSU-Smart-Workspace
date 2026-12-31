@@ -49,9 +49,6 @@
       bindaction="onActivityPanelAction" />
 
     <view class="section-stack" wx:if="{{activeTab === 'templates'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_5a49161fd7}}</view>
-      </view>
       <view id="scoring-template-editor" class="edit-box" wx:if="{{authorizationEnforced ? (templateForm.id ? actionCapabilities['scoring.templates.update'] : actionCapabilities['scoring.templates.create']) : (isSuperAdmin || user.permissions['scoring.templates'])}}">
         <view class="list-title">{{templateForm.id ? localeCopy.copy_eab3f6240f : localeCopy.copy_f288d821cd}}</view>
         <view class="field">
@@ -662,10 +659,14 @@
           <view class="section-title">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_9d954432df : localeCopy.copy_1a5cfb71ab}}</view>
           <text class="ui-static-badge score-dash-scope" wx:if="{{resultDashboard.scope}}">{{resultDashboard.scope}}</text>
         </view>
-        <list-filter-row wx:if="{{resultDashboard}}" id="result-dashboard-filter" layout="fit" aria-label="{{resultDashboard.label}}" range="{{resultDashboard.options}}" value="{{resultDashboard.index}}" bindchange="onResultDashboardChange" />
+        <list-filter-row wx:if="{{resultDashboard}}" id="result-dashboard-filter" owner-tracks-choice="{{true}}" layout="fit" aria-label="{{resultDashboard.label}}" range="{{resultDashboard.options}}" value="{{resultDashboard.index}}" bindchange="onResultDashboardChange" />
         <view class="score-comparison" wx:if="{{resultDashboard.panel.key === 'comparison'}}">
-          <list-filter-row id="comparison-groups" layout="fit" aria-label="{{dashboardLabels.dimension}}" range="{{resultDashboard.panel.dimensions}}" value="{{resultDashboard.panel.dimension}}" data-field="dimension" bindchange="onComparisonChange" />
-          <list-filter-row id="comparison-metrics" layout="pairs" aria-label="{{dashboardLabels.metric}}" range="{{resultDashboard.panel.metrics}}" value="{{resultDashboard.panel.metric}}" data-field="metric" bindchange="onComparisonChange" />
+          <list-filter-row wx:if="{{resultDashboard.panel.dimensions.length > 1}}" id="comparison-groups" owner-tracks-choice="{{true}}" layout="fit" aria-label="{{dashboardLabels.dimension}}" range="{{resultDashboard.panel.dimensions}}" value="{{resultDashboard.panel.dimension}}" data-field="dimension" bindchange="onComparisonChange" />
+          <view wx:if="{{resultDashboard.panel.dimensions.length === 1 || resultDashboard.panel.metrics.length === 1}}" class="score-dash-line score-compare-name">
+            <text wx:if="{{resultDashboard.panel.dimensions.length === 1}}">{{resultDashboard.panel.dimensions[0]}}</text>
+            <text wx:if="{{resultDashboard.panel.metrics.length === 1}}">{{resultDashboard.panel.metrics[0]}}</text>
+          </view>
+          <list-filter-row wx:if="{{resultDashboard.panel.metrics.length > 1}}" id="comparison-metrics" owner-tracks-choice="{{true}}" layout="pairs" aria-label="{{dashboardLabels.metric}}" range="{{resultDashboard.panel.metrics}}" value="{{resultDashboard.panel.metric}}" data-field="metric" bindchange="onComparisonChange" />
           <scroll-view class="score-compare-scroll" scroll-y enhanced show-scrollbar="{{true}}" bounces="{{false}}" scroll-top="{{0}}">
             <view class="score-compare-entry" wx:for="{{resultDashboard.panel.chart.rows}}" wx:key="key">
               <view class="score-dash-line">
@@ -674,24 +675,28 @@
               </view>
               <view class="score-compare-sample" wx:if="{{item.sample}}">{{item.sample}}</view>
               <view class="progress-track">
-                <view class="progress-fill" style="margin-left: {{item.offset}}%; width: {{item.percent}}%; background-image: {{item.fill}};"></view>
+                <!-- 同一组切换指标时只更新条形，保留文字和滚动位置。 -->
+                <view wx:for="{{[index < 6 ? resultDashboard.panel.dimension + ':' + resultDashboard.panel.metric : '']}}" wx:key="*this" wx:for-item="metricKey" wx:for-index="metricIndex"
+                  class="progress-fill {{index < 6 && item.percent ? 'ui-metric-rise' : ''}} {{item.negative ? 'is-negative' : ''}}" style="margin-left: {{item.offset}}%; width: {{item.percent}}%; background-image: {{item.fill}};"></view>
                 <view class="score-compare-zero" wx:if="{{resultDashboard.panel.chart.zero}}" style="left: {{resultDashboard.panel.chart.zero}}%;"></view>
               </view>
             </view>
           </scroll-view>
         </view>
-        <view class="score-dash-body" wx:elif="{{resultDashboard.panel}}">
-          <view class="score-dash-primary">
-            <view class="score-dash-figure">
-              <view wx:if="{{resultDashboard.panel.percent != null}}" class="score-dash-ring" style="background-image: conic-gradient({{resultDashboard.panel.colors.start}} 0%, {{resultDashboard.panel.colors.end}} {{resultDashboard.panel.percent}}%, #e0edff {{resultDashboard.panel.percent}}%);">
+        <view class="score-dash-body {{resultDashboard.panel.key === 'unknown' ? 'score-dash-unknown' : ''}}" wx:elif="{{resultDashboard.panel}}">
+          <view class="score-dash-primary" wx:if="{{resultDashboard.panel.key !== 'unknown' || resultDashboard.panel.metrics.length}}">
+            <view class="score-dash-figure" wx:if="{{resultDashboard.panel.key !== 'unknown' || resultDashboard.panel.percent != null}}">
+              <view wx:if="{{resultDashboard.panel.percent != null}}" class="score-dash-ring">
+                <view wx:for="{{[resultDashboard.panel.key]}}" wx:key="*this" wx:for-item="ringKey"
+                  class="score-dash-arc {{resultDashboard.panel.percent ? 'ui-metric-reveal' : ''}}" aria-hidden="true" style="background-image: conic-gradient({{resultDashboard.panel.colors.start}} 0%, {{resultDashboard.panel.colors.end}} {{resultDashboard.panel.percent}}%, #e0edff {{resultDashboard.panel.percent}}%);"></view>
                 <view class="score-dash-disc">{{resultDashboard.panel.value}}</view>
               </view>
               <view wx:else class="score-dash-total">{{resultDashboard.panel.value}}</view>
-              <view class="score-dash-label">{{resultDashboard.panel.headline}}</view>
+              <view class="score-dash-label">{{resultDashboard.panel.templateCount === 1 && !resultDashboard.panel.headline ? localeCopy.copy_a3c996a525 : resultDashboard.panel.headline}}</view>
             </view>
             <view class="score-dash-metrics">
               <view class="score-dash-line" wx:for="{{resultDashboard.panel.metrics}}" wx:key="label">
-                <text>{{item.label}}</text><text class="score-dash-number">{{item.value}}</text>
+                <text>{{item.label}}</text><text class="score-dash-number {{item.warning ? 'score-dash-warning' : ''}}">{{item.value}}</text>
               </view>
               <view wx:if="{{resultDashboard.panel.empty}}">{{resultDashboard.panel.empty}}</view>
             </view>
@@ -705,10 +710,14 @@
             <view class="score-dash-caption">{{resultDashboard.panel.caption}}</view>
             <view class="score-dash-bar" wx:for="{{resultDashboard.panel.bins.length ? resultDashboard.panel.bins : resultDashboard.panel.bars}}" wx:key="label">
               <view class="score-dash-range">{{item.label}}</view>
-              <view class="progress-track"><view class="progress-fill" style="width: {{item.percent}}%; background-image: {{item.fill}};"></view></view>
+              <view class="progress-track">
+                <view wx:for="{{[resultDashboard.panel.key]}}" wx:key="*this" wx:for-item="barKey" wx:for-index="barIndex"
+                  class="progress-fill {{index < 6 && item.percent ? 'ui-metric-rise' : ''}}" style="width: {{item.percent}}%; background-image: {{item.fill}};"></view>
+              </view>
               <text class="score-dash-number">{{item.value}}</text>
             </view>
           </view>
+          <unknown-ratio-summary wx:if="{{resultDashboard.panel.key === 'unknown'}}" rows="{{resultDashboard.panel.details}}" id="unknown-ratio-summary" count="{{resultDashboard.panel.templateCount}}" limits="{{resultDashboard.panel.limits}}" />
         </view>
         <block wx:elif="{{scoreResultsRaw.stats.totalMembers != null}}">
           <view class="stats-grid stats-grid-summary">
@@ -732,8 +741,6 @@
         </block>
         <view class="score-compare-sample" wx:if="{{resultDashboard.multiple}}">{{dashboardLabels.multipleRoles}}</view>
       </view>
-
-      <unknown-ratio-summary summary="{{scoreResultsRaw.stats.unknownRatio}}" />
 
       <view class="edit-box">
         <view class="list-title">{{localeCopy.copy_fa119a1829}}</view>
@@ -771,8 +778,7 @@
             <app-loading compact="{{true}}" />
           </view>
           <block wx:else>
-            <!-- Card-based layout with staggered entrance animations (matches user-side style) -->
-            <view class="ranked-list" wx:if="{{scoreResultsView.overviewRows.length}}">
+            <view class="ranked-list" wx:if="{{resultOverviewTotal}}">
               <view class="rank-card rank-card-{{item.rankTone}}"
                 wx:for="{{scoreResultsView.overviewVisibleRows}}" wx:key="id"
                 data-target-id="{{item.targetId || item.id}}"
@@ -786,7 +792,7 @@
                 <!-- Member info -->
                 <view class="member-info">
                   <view class="member-name" wx:if="{{resultTargetKind === 'object'}}">{{item.name}}</view>
-                  <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
+                  <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" link-batch="{{scoreResultsView.linkBatch}}" /></view>
                   <view class="member-detail" wx:if="{{resultTargetKind === 'object'}}"><text wx:if="{{item.groupName}}">{{item.groupName}}</text><text wx:if="{{item.groupName && item.sourceTypeLabel}}"> · </text><text>{{item.sourceTypeLabel}}</text></view>
                   <view class="member-detail ui-role-tags" wx:else>
                     <text wx:if="{{item.department}}" class="ui-role-tag ui-role-tag-department">{{item.department}}</text>
@@ -810,7 +816,7 @@
                 </view>
               </view>
             </view>
-            <view class="empty-inline" wx:if="{{!scoreResultsView.overviewRows.length}}">{{localeCopy.copy_8a479a4213}}</view>
+            <view class="empty-inline" wx:if="{{!resultOverviewTotal}}">{{localeCopy.copy_8a479a4213}}</view>
           </block>
         </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
       </view>
@@ -947,18 +953,19 @@
     </view>
 
     <view class="section-stack" wx:if="{{activeTab === 'hrInfo' || activeTab === 'hrTemplates'}}">
-      <view class="section-control-card section-control-card--stacked">
-        <view class="section-title">{{activeTab === 'hrTemplates' ? localeCopy.copy_7cab7f5321 : localeCopy.copy_eb65126cfe}}</view>
-        <view class="tabs workspace-secondary-tabs hr-info-mode-tabs" wx:if="{{activeTab === 'hrInfo' && hrInfoModes.length > 1}}">
+      <view class="section-control-card section-control-card--stacked"
+        wx:if="{{activeTab === 'hrInfo' && (hrInfoModes.length > 1 || (hrInfoMode === 'profiles' && (canManageHrPeople || canImportHr)))}}">
+        <view class="section-title">{{localeCopy.copy_eb65126cfe}}</view>
+        <view class="tabs workspace-secondary-tabs hr-info-mode-tabs" wx:if="{{hrInfoModes.length > 1}}">
           <view wx:if="{{canUseHrProfiles}}" class="tab {{hrInfoMode === 'profiles' ? 'tab-active' : ''}} ui-motion-chip" data-mode="profiles" bindtap="switchHrInfoMode" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_86937eac2b}}</view>
           <view wx:if="{{canManageDirectory}}" class="tab {{hrInfoMode === 'directory' ? 'tab-active' : ''}} ui-motion-chip" data-mode="directory" bindtap="switchHrInfoMode" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{directoryCopy.title}}</view>
           <view class="tab {{hrInfoMode === 'policy' ? 'tab-active' : ''}} ui-motion-chip" data-mode="policy" bindtap="switchHrInfoMode" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" wx:if="{{canManageAuthPolicy}}">{{localeCopy.copy_1e4c43d5d1}}</view>
         </view>
-        <view class="toolbar-row" wx:if="{{activeTab === 'hrInfo' && hrInfoMode === 'profiles'}}">
+        <view class="toolbar-row" wx:if="{{hrInfoMode === 'profiles' && (canManageHrPeople || canImportHr)}}">
           <button class="primary-btn ui-motion-button" wx:if="{{canManageHrPeople}}" bindtap="startCreateHr" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7e9a5945ed}}</button>
           <button class="secondary-btn ui-motion-button" wx:if="{{canImportHr}}" disabled="{{loadingMap.importCsv}}" bindtap="chooseTable" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.importCsv}}" />{{localeCopy.copy_47f9d64667}}</button>
           <button class="secondary-btn ui-motion-button" wx:if="{{canManageHrPeople}}" disabled="{{loadingMap.batchMaintain}}" bindtap="checkHrDictionaryIntegrity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.batchMaintain}}" />{{localeCopy.hrIntegrityCheck}}</button>
-          <view class="csv-tip" wx:if="{{csvName}}">{{csvName}}</view>
+          <view class="csv-tip" wx:if="{{canImportHr && csvName}}">{{csvName}}</view>
         </view>
       </view>
 
@@ -1146,8 +1153,15 @@
           <view class="list-row" wx:for="{{authBatchOutcome.rows}}" wx:key="key"><text>{{item.name}}</text><text class="chip">{{item.label}}</text></view>
         </view>
       </view>
+      <metric-board class="hr-directory-board"
+        wx:if="{{activeTab === 'hrInfo' && hrInfoMode === 'profiles' && (canBrowseHrInfo || canReadAuthGovernance) && !permissionNotice && !loadingMap.profile && hrDirectoryBoard}}"
+        model="{{hrDirectoryBoard}}" />
+      <insight-board class="insight-host" wx:if="{{activeTab === 'hrInfo' && hrInfoMode === 'profiles' && (canBrowseHrInfo || canReadAuthGovernance) && !permissionNotice && !loadingMap.profile && hrDirectoryComplete && hrInsightAvailable}}"
+        title="{{hrInsightTitle}}" model="{{hrInsights}}" bindchange="onHrInsightChange" />
       <view class="list-card hr-directory-results" wx:if="{{activeTab === 'hrInfo' && hrInfoMode === 'profiles'}}">
-        <view class="list-card-header"><view class="field-hint">{{hrProfileResultSummary}}</view></view>
+        <block wx:if="{{hrDirectoryComplete && !permissionNotice && !loadingMap.profile}}">
+          <view class="list-card-header" wx:if="{{!hrDirectoryBoard || hrProfileHasMore}}"><view class="field-hint">{{hrProfileResultSummary}}</view></view>
+        </block>
         <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y lower-threshold="80" bindscrolltolower="loadMoreHrProfileRows">
           <view class="card-loading-overlay" wx:if="{{loadingMap.profile}}">
             <app-loading compact="{{true}}" />
@@ -1160,23 +1174,24 @@
                   <view class="hr-member-name">{{item.name}}</view>
                   <view class="hr-member-id">{{item.studentId}}</view>
                 </view>
-                <view class="hr-member-chips">
-                  <view class="status-chip {{item.isFormer ? 'former-chip' : 'current-chip'}}">{{item.membershipStatusText}}</view>
-                  <view class="status-chip {{item.accountStateClass}}">{{item.accountStateText}}</view>
+                <view class="hr-member-chips" wx:if="{{item.membershipStatusText || item.showAccountState || item.auditStatusText}}">
+                  <view wx:if="{{item.membershipStatusText}}" class="status-chip {{item.isFormer ? 'former-chip' : 'current-chip'}}">{{item.membershipStatusText}}</view>
+                  <view wx:if="{{item.showAccountState}}" class="status-chip {{item.accountStateClass}}">{{item.accountStateText}}</view>
                   <view class="status-chip {{item.auditStatus === 'pending' ? 'pending-chip' : item.auditStatus === 'approved' ? 'current-chip' : item.auditStatus === 'rejected' ? 'rejected-chip' : 'none-chip'}}" wx:if="{{item.auditStatusText}}">{{item.auditStatusText}}</view>
                 </view>
               </view>
               <view class="hr-member-brief" wx:if="{{item.assignmentCount > 0}}">{{item.assignmentCount}} {{localeCopy.copy_c59d25a358}}</view>
-              <view class="status-chip no-position-chip" wx:else>{{localeCopy.hrNoPosition}}</view>
+              <view class="status-chip no-position-chip" wx:elif="{{item.assignmentCount === 0}}">{{localeCopy.hrNoPosition}}</view>
               <view class="former-member-meta" wx:if="{{item.isFormer && item.leftAtText}}">{{localeCopy.hrMembershipLeftAt}} · {{item.leftAtText}}</view>
             </view>
             <view class="hr-member-actions card-actions" catchtap="noop">
-              <text class="link hr-action-chip ui-motion-chip ui-action-link ui-action-compact" wx:if="{{canBrowseHrInfo || canReadAuthGovernance}}" data-hr-id="{{item.id}}" catchtap="openHrPersonDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.isFormer ? localeCopy.hrViewDetail : (canBrowseHrInfo && canManageHrPeople ? localeCopy.copy_00cb20b85e : localeCopy.hrViewDetail)}}</text>
-              <text class="link danger hr-action-chip ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{canManageHrPeople && !item.isFormer}}" data-id="{{item.id}}" catchtap="deleteHr" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.hrLeaveOrganization}}</text>
+              <text class="link hr-action-chip ui-motion-chip ui-action-link ui-action-compact" wx:if="{{canBrowseHrInfo || canReadAuthGovernance}}" data-hr-id="{{item.id}}" catchtap="openHrPersonDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canEditMember && canBrowseHrInfo && canManageHrPeople ? localeCopy.copy_00cb20b85e : localeCopy.hrViewDetail}}</text>
+              <text class="link danger hr-action-chip ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{canManageHrPeople && item.membershipStatus === 'active'}}" data-id="{{item.id}}" catchtap="deleteHr" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.hrLeaveOrganization}}</text>
               <button class="secondary-btn compact-action hr-action-chip ui-motion-button ui-action-compact" wx:if="{{canManageHrPeople && item.isFormer}}" data-hr-id="{{item.id}}" disabled="{{reactivatingHrId}}"  catchtap="reactivateHrMembership" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{reactivatingHrId === item.id}}" />{{localeCopy.hrReactivateMembershipInline}}</button>
             </view>
           </view>
-          <view class="empty-inline" wx:if="{{!loadingMap.profile && !hrProfileRows.length}}">{{localeCopy.copy_e4b2684dfe}}</view>
+          <view class="empty-inline" wx:if="{{hrDirectoryComplete && !permissionNotice && !hrProfileRows.length}}">{{hrDirectoryHasMembers ? localeCopy.copy_e1c977eb9b : localeCopy.copy_e4b2684dfe}}</view>
+          <button wx:if="{{hrDirectoryRetry && !permissionNotice && !hrProfileRows.length && (canBrowseHrInfo || canReadAuthGovernance)}}" id="hr-directory-retry" class="secondary-btn ui-motion-button" disabled="{{loadingMap.saveHr || savingDetailHr || authActionLoadingKey || hrPermanentDeletionLoading || reactivatingHrId}}" catchtap="retryHrDirectory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.dictionaryRetry}}</button>
           </block>
         </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
       </view>
@@ -1409,9 +1424,9 @@
               <view class="field-label">{{localeCopy.copy_80fba348b7}}</view>
               <input id="field-member-1" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" disabled="{{!canGlobalAccountManage || detailHrReadOnly || savingDetailHr}}" data-field="_studentId" bindinput="onDetailBasicFieldInput" data-member-session="{{memberPassphraseSession}}" value="{{detailHrValues._studentId}}" placeholder="{{localeCopy.copy_80fba348b7}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-member-1'}}" data-kb-disabled="{{!canGlobalAccountManage || detailHrReadOnly || savingDetailHr}}" />
             </view>
-            <view class="hr-detail-summary" wx:if="{{detailHrGovernance}}">
-              <view class="status-chip {{detailHrReadOnly ? 'former-chip' : 'current-chip'}}">{{detailHrReadOnly ? localeCopy.hrMembershipLeft : localeCopy.hrMembershipActive}}</view>
-              <view class="status-chip {{detailHrGovernance.accountStateClass}}">{{detailHrGovernance.accountStateText}}</view>
+            <view class="hr-detail-summary" wx:if="{{detailHrGovernance && (detailHrMembershipStatus || detailHrGovernance.showAccountState || detailHrAuditStatusText || detailHrGovernance.assignmentCount > 0)}}">
+              <view wx:if="{{detailHrMembershipStatus}}" class="status-chip {{detailHrMembershipStatus === 'left' ? 'former-chip' : 'current-chip'}}">{{detailHrMembershipStatus === 'left' ? localeCopy.hrMembershipLeft : localeCopy.hrMembershipActive}}</view>
+              <view wx:if="{{detailHrGovernance.showAccountState}}" class="status-chip {{detailHrGovernance.accountStateClass}}">{{detailHrGovernance.accountStateText}}</view>
               <view class="status-chip {{detailHrAuditStatus === 'pending' ? 'pending-chip' : detailHrAuditStatus === 'approved' ? 'current-chip' : detailHrAuditStatus === 'rejected' ? 'rejected-chip' : 'none-chip'}}" wx:if="{{detailHrAuditStatusText}}">{{detailHrAuditStatusText}}</view>
               <view class="hr-detail-assignment-count" wx:if="{{detailHrGovernance.assignmentCount > 0}}">{{detailHrGovernance.assignmentCount}} {{localeCopy.copy_c59d25a358}}</view>
             </view>
@@ -2050,9 +2065,9 @@
 
     <view class="section-stack" wx:if="{{activeTab === 'admins'}}">
 
-      <view class="section-control-card section-control-card--stacked">
+      <view class="section-control-card section-control-card--stacked" wx:if="{{canReadAdmins && (canCreateAdmins || canExportAdmins)}}">
         <view class="section-title">{{localeCopy.copy_72d3c6f7c2}}</view>
-        <view class="button-row compact-row" wx:if="{{canReadAdmins}}">
+        <view class="button-row compact-row">
           <button class="secondary-btn ui-motion-button" wx:if="{{canCreateAdmins}}" bindtap="startCreateAdmin" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_a6b6f71690}}</button>
           <button class="secondary-btn ui-motion-button" wx:if="{{canExportAdmins}}" disabled="{{loadingMap.exportAdmins}}" bindtap="exportAdmins" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.exportAdmins}}" />{{localeCopy.copy_49a7fb10d7}}</button>
         </view>
@@ -2167,9 +2182,6 @@
     <assignment-nature-editor id="assignment-nature-editor" wx:if="{{activeTab === 'assignmentNatures' && hasPermission && permissionChecked}}" bindbusychange="onDirectoryBusyChange" />
 
     <view class="section-stack" wx:if="{{activeTab === 'departments'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_c15260b37c}}</view>
-      </view>
       <view class="edit-box" wx:if="{{authorizationEnforced ? (departmentForm.id ? actionCapabilities['hr.departments.update'] : actionCapabilities['hr.departments.create']) : (isSuperAdmin || user.permissions['hr.departments'])}}">
         <view class="list-title">{{departmentForm.id ? localeCopy.copy_c97f4e1c21 : localeCopy.copy_81888e3e1d}}</view>
         <view class="field">
@@ -2217,9 +2229,6 @@
     </view>
 
     <view class="section-stack" wx:if="{{activeTab === 'workGroups'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_303b7a8611}}</view>
-      </view>
       <view class="edit-box" wx:if="{{authorizationEnforced ? (workGroupForm.id ? actionCapabilities['hr.workGroups.update'] : actionCapabilities['hr.workGroups.create']) : (isSuperAdmin || user.permissions['hr.work_groups'])}}">
         <view class="list-title">{{workGroupForm.id ? localeCopy.copy_a530f9158a : localeCopy.copy_8860e9ad76}}</view>
         <view class="field">

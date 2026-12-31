@@ -203,7 +203,7 @@ test('键盘初次定位结束后多行输入继续变高，只滚动当前弹�
   assert.equal(areas.length, 3);
   for (const { attrs } of areas) {
     const { instance } = createInstance(definition, RECTS);
-    Object.assign(instance, definition.behaviors[0].methods);
+    Object.assign(instance, ...definition.behaviors.map(behavior => behavior.methods));
     const id = attrs.id.replace('{{index}}', '1');
     const currentTarget = { id, dataset: { kb: attrs['data-kb'] } };
     const box = { top: 300, bottom: 340 };

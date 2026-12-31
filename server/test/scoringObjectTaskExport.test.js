@@ -52,6 +52,14 @@ const pool={async withTransaction(fn){return fn(pool)},async query(sql,args){
     assert.match(sql,/\borg_id\s*=\s*\?/);
     calls.push(table);
     let rows=db[table];
+    if (table === 'membership_assignments' && sql.includes('d.name AS department')) {
+      rows = rows.map(row => ({
+        ...row,
+        department: db.departments.find(d => d.id === row.department_id)?.name,
+        identity: db.identities.find(i => i.id === row.identity_id)?.name,
+        work_group: db.work_groups.find(g => g.id === row.work_group_id)?.name
+      }));
+    }
     if(table==='score_activities') rows=rows.filter(r=>(args.length===1||args.includes(r.id))&&args.includes(r.org_id));
     if (table==='rate_target_rules') {
       if (sql.includes('is_active=1')) rows=rows.filter(r=>r.is_active);
@@ -382,6 +390,28 @@ test('导出期间授权范围缩小，即使仍有其他岗位的任务导出�
   } finally { Date.now = now; }
 });
 
+test('首页和管理端查询评分活动时只锁定一次身份，读取时区复用当前事务连接', async t => {
+  const connection = { query: pool.query };
+  t.mock.method(pool, 'withTransaction', callback => callback(connection));
+  const borrow = t.mock.method(pool, 'query', () => assert.fail('事务内不能再占用第二条连接'));
+  const loadActor = t.mock.method(require('../src/core/models/authorizationIdentity'), 'loadActor');
+  access = [role(undefined, ['scoring.activities.read', 'scoring.tasks.read', 'scoring.results.read'])];
+  for (const purpose of ['', 'results', 'activities', 'tasks', 'rules', 'templates', 'publications']) {
+    const before = loadActor.mock.callCount();
+    const result = await invoke('listAccessibleScoreActivities', { purpose });
+    assert.equal(loadActor.mock.callCount(), before + 1, purpose);
+    const [conn, reference, lock] = loadActor.mock.calls[before].arguments;
+    assert.equal(conn, connection);
+    assert.equal(reference.organizationId, org);
+    assert.equal(lock, true);
+    assert.equal(result.status, 'success');
+    assert.deepEqual(result.list.map(row => row.id), [act]);
+    if (!purpose || purpose === 'activities') assert.equal(result.list[0].isPaused, false);
+    else assert.equal(result.list[0].activityStatus, 'open');
+  }
+  assert.equal(borrow.mock.callCount(), 0);
+});
+
 test('任务选择器按评分岗位授权并检查活动可见性，普通活动目录不受影响', async () => {
   db.score_activities.push(
     {id:'other', name:'other', org_id:org, target_kind:'person'},
@@ -517,4 +547,47 @@ test('唯一评分人不再符合规则或离任，历史整组未完成的答�
   }
   access = [role({kind:'records',ids:['j2']})];
   assert.equal((await invoke('getScoreResults',{dataType:'scorerTargets',scorerKey:scorer.id})).status,'forbidden');
+});
+
+test('任务列表和 Excel 沿用相同的部门分组和排序，混合范围不漏人', async t => {
+  setupPersonCompletion();
+  const scope = require('../src/modules/scoring/utils/participantScope');
+  const original = scope.matchesTarget;
+  let checks = 0;
+  t.mock.method(scope, 'matchesTarget', (...args) => { checks++; return original(...args); });
+  db.membership_assignments = repeat(200, n => member('j'+n, 'member'+n, {
+    department_id:'d'+(1 + (n-1)%20), work_group_id:'g'+(n%3)
+  }));
+  db.departments = repeat(20, n => ({ id:'d'+n, name:'dept'+n }));
+  db.rate_target_rules = [{ id:'r1', is_active:1, activity_id:act, scorer_selection:'criteria', allow_self_assessment:0,
+    scorer_criteria:{departmentIds:null, workGroupIds:null, identityIds:null, natureIds:null} }];
+  db.rate_rule_clauses = [{id:'c1',rule_id:'r1',scope_type:'criteria',target_criteria:{
+    departmentIds:'same',workGroupIds:null,identityIds:null,natureIds:null}}];
+  const list = await read();
+  assert.equal(list.status, 'success', list.message);
+  assert.equal(list.stats.totalPendingScorers, 200);
+  assert.ok(list.scorers.every(row => row.pendingCount === 9));
+  const readChecks = checks;
+  checks = 0;
+  const detail = await sheet({ reportType:'detail' });
+  assert.equal(detail.length, 1801);
+  assert.equal(readChecks, 1800);
+  assert.equal(checks, 1800);
+  assert.deepEqual([...new Set(detail.slice(1).map(row => row[0]))].slice(0,50), list.scorers.map(row => row.scorerName));
+  db.rate_rule_clauses.push({id:'c2',rule_id:'r1',scope_type:'criteria',target_criteria:{
+    departmentIds:['d2'],workGroupIds:null,identityIds:null,natureIds:null}});
+  checks = 0;
+  const all = await read();
+  assert.equal(all.stats.totalPendingScorers, 200);
+  const fullChecks = checks;
+  checks = 0;
+  const unionSheet = await sheet({reportType:'detail'});
+  assert.equal(unionSheet.length, 1 + 190 * 19 + 10 * 9);
+  assert.ok(fullChecks > 0 && fullChecks <= 5600);
+  assert.equal(checks, fullChecks);
+  assert.deepEqual([...new Set(unionSheet.slice(1).map(row => row[0]))].slice(0,50), all.scorers.map(row => row.scorerName));
+  const mixed = await read({ scorerKey:'j1' });
+  assert.equal(mixed.scorers[0].pendingCount,19);
+  const overlap = await read({ scorerKey:'j2' });
+  assert.equal(overlap.scorers[0].pendingCount,9);
 });

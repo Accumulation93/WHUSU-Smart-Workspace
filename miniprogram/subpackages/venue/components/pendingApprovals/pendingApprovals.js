@@ -15,8 +15,22 @@ const {
 const { venueApprovalRequest, venueApprovalOutdated, venueApprovalChanged } = require('../../utils/venueApprovalAction');
 const directApprovalCopy = require('../../package-resources/locales/zh-CN/approvalDirect');
 
+function emptyNextApprovers() {
+  return {
+    canDesignateNext: false, nextApproverLoading: false, nextApproverPickerVisible: false,
+    nextApproverCandidates: [], nextApproverAssignmentIds: [], nextApproverSelections: []
+  };
+}
+
+function closedApproval() {
+  return {
+    ...emptyNextApprovers(), approvalVisible: false, approvalTarget: null, approvalAction: '',
+    approvalComment: '', approvalSubmitting: false, expandedNodeKey: ''
+  };
+}
+
 Component({
-  behaviors: [require('../../../../utils/dialogFocus').dialogFocusBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('closeApproval goApprovalHistory goWorkContextSwitch loadData openApprove openNextApproverPicker openReject submitApproval toggleFlowNode viewDetail'), require('../../../../utils/dialogFocus').dialogFocusBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     active: { type: Boolean, value: true, observer: '_syncActive' }
@@ -52,20 +66,7 @@ Component({
     lastPendingCount: 0,
     lastPendingSignature: '',
 
-    // Approval popup
-    approvalVisible: false,
-    approvalTarget: null,       // the booking being approved/rejected
-    approvalAction: '',         // 'approve' | 'reject'
-    approvalComment: '',
-    approvalSubmitting: false,
-    canDesignateNext: false,
-    nextApproverPickerVisible: false,
-    nextApproverCandidates: [],
-    nextApproverAssignmentIds: [],
-    nextApproverSelections: [],
-
-    // ── Expandable flow ──
-    expandedNodeKey: '',
+    ...closedApproval()
   },
 
   methods: {
@@ -80,7 +81,7 @@ Component({
       orgSession.invalidateRequests(this);
       this.setData({
         pending: [], loadFailed: false, loaded: false, lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '',
-        approvalVisible: false, approvalTarget: null, expandedNodeKey: '', loading: false
+        ...closedApproval(), loading: false
       });
     }
     this.loadData();
@@ -101,15 +102,14 @@ Component({
       this._boundVenueChanged = null;
     }
     if (this._attached) {
-      this.setData({ pending: [], loading: false, loadFailed: false, loaded: false, approvalVisible: false, approvalTarget: null,
-        approvalAction: '', approvalComment: '', nextApproverPickerVisible: false,
-        nextApproverCandidates: [], nextApproverAssignmentIds: [], nextApproverSelections: [],
-        expandedNodeKey: '', approvalSubmitting: false });
+      this.setData({ pending: [], loading: false, loadFailed: false, loaded: false, pendingErrorText: '',
+        lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '', ...closedApproval() });
     }
     this.triggerEvent('dialogchange', { visible: false });
   },
 
-  _onVenueChanged() {
+  _onVenueChanged(change) {
+    if (change && change === this._localVenueChange) return;
     if (this._isPageVisible) this.loadData();
   },
 
@@ -169,23 +169,7 @@ Component({
 
   async checkForUpdates() {
     if (!this._isPageVisible || this.data.loading || this.data.approvalSubmitting) return;
-    const request = orgSession.beginRequest(this, 'pendingVenueApprovals');
-    try {
-      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success' && Array.isArray(res.pending)) {
-        const pending = res.pending;
-        let count = pending.length;
-        let signature = this._buildPendingSignature(pending);
-        if (this.data.loadFailed || count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
-          this.loadData();
-        } else if (count > 0) {
-          this.setData({ lastUpdateTime: this._formatTime() });
-        }
-      } else this._pendingReadFailure(res, true);
-    } catch (e) {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, true);
-    }
+    return this._readPending(true);
   },
 
   _pendingReadFailure(error, polling) {
@@ -194,13 +178,13 @@ Component({
     if (polling && !denied) return;
     const message = getErrorText(error, localeCopy.copy_e52119b17e);
     const patch = { loadFailed: true, pendingErrorText: message };
+    if (!polling) patch.loading = false;
     if (denied) {
       orgSession.beginRequest(this, 'pendingVenueCandidates');
+      orgSession.beginRequest(this, 'pendingVenueSubmit');
       Object.assign(patch, {
         pending: [], loaded: false, lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '',
-        approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
-        nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
-        nextApproverAssignmentIds: [], nextApproverSelections: []
+        ...closedApproval()
       });
     }
     const notify = !polling || this.data.approvalVisible;
@@ -208,14 +192,25 @@ Component({
     if (message && notify) showShortToast(message);
   },
 
-  async loadData() {
-    if (!this._isPageVisible) return;
+  loadData() {
+    return this._readPending(false);
+  },
+
+  async _readPending(polling) {
+    if (!this._isPageVisible || this.data.approvalSubmitting) return;
     const request = orgSession.beginRequest(this, 'pendingVenueApprovals');
-    this.setData({ loading: true });
+    if (!polling) this.setData({ loading: true });
     try {
-      let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
+      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success' && Array.isArray(res.pending)) {
+        const signature = this._buildPendingSignature(res.pending);
+        const viewing = this.data.approvalVisible && !this.data.approvalAction;
+        if (polling && !viewing && !this.data.loadFailed && this.data.loaded
+          && signature === this.data.lastPendingSignature && res.pending.length === this.data.lastPendingCount) {
+          this.setData({ lastUpdateTime: this._formatTime() });
+          return;
+        }
         const pending = res.pending.map(function(rawItem) {
           const item = decoratePendingBooking(rawItem);
           if (item.approvalTotalSteps > 0) {
@@ -236,25 +231,34 @@ Component({
           });
           return item;
         });
-        this.setData({
+        const patch = {
+          loading: false,
           pendingErrorText: '',
           loadFailed: false,
           loaded: true,
           pending: pending,
           lastPendingCount: pending.length,
-          lastPendingSignature: this._buildPendingSignature(pending),
+          lastPendingSignature: signature,
           lastUpdateTime: this._formatTime()
-        });
-        if (this.data.approvalVisible && this.data.approvalAction && !this.data.approvalSubmitting
-          && venueApprovalOutdated(this.data.approvalTarget, pending)) {
-          this.closeApproval();
-          showShortToast(directApprovalCopy.directApproveChanged);
+        };
+        const target = this.data.approvalTarget;
+        // 只读详情允许查看其他岗位的待办，不能把不可办理误判为已撤回。
+        const latest = viewing && target && pending.find(item => item.id === target.id);
+        const outdated = this.data.approvalVisible && (viewing
+          ? !latest || (latest.status && latest.status !== 'pending')
+          : venueApprovalOutdated(target, pending));
+        if (outdated) {
+          orgSession.beginRequest(this, 'pendingVenueCandidates');
+          Object.assign(patch, closedApproval());
+        } else if (viewing) {
+          patch.approvalTarget = latest;
         }
-      } else this._pendingReadFailure(res);
+        this.setData(patch);
+        if (outdated) showShortToast(directApprovalCopy.directApproveChanged);
+        return pending.length;
+      } else this._pendingReadFailure(res, polling);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
+      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, polling);
     }
   },
 
@@ -265,7 +269,7 @@ Component({
   // ═══ Approval actions ═══
 
   openApprove(e) {
-    if (this.data.loading || this.data.loadFailed || !this.data.loaded) return;
+    if (!this._isPageVisible || this.data.approvalSubmitting || this.data.loading || this.data.loadFailed || !this.data.loaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return p.id === id; });
     if (!item) return;
@@ -276,14 +280,14 @@ Component({
     const canDesignateNext = flow
       && flow.allowDesignateNext
       && Number(flow.stepIndex) + 1 < Number(flow.totalSteps);
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     this.setData({
+      ...emptyNextApprovers(),
       approvalVisible: true,
       approvalTarget: item,
       approvalAction: 'approve',
       approvalComment: '',
-      canDesignateNext: Boolean(canDesignateNext),
-      nextApproverAssignmentIds: [],
-      nextApproverSelections: []
+      canDesignateNext: Boolean(canDesignateNext)
     });
   },
 
@@ -292,12 +296,14 @@ Component({
   },
 
   openReject(e) {
-    if (this.data.loading || this.data.loadFailed || !this.data.loaded) return;
+    if (!this._isPageVisible || this.data.approvalSubmitting || this.data.loading || this.data.loadFailed || !this.data.loaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return p.id === id; });
     if (!item) return;
     if (!this._guardApprovalContext(item)) return;
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     this.setData({
+      ...emptyNextApprovers(),
       approvalVisible: true,
       approvalTarget: item,
       approvalAction: 'reject',
@@ -308,56 +314,71 @@ Component({
   closeApproval() {
     if (this.data.approvalSubmitting) return;
     orgSession.beginRequest(this, 'pendingVenueCandidates');
-    this.setData({ approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
-      nextApproverPickerVisible: false, nextApproverCandidates: [], nextApproverAssignmentIds: [], nextApproverSelections: [], canDesignateNext: false });
+    orgSession.beginRequest(this, 'pendingVenueSubmit');
+    this.setData(closedApproval());
   },
 
   onApprovalCommentInput(e) {
+    if (!this._isPageVisible || !this.data.approvalVisible || !this.data.approvalAction || this.data.approvalSubmitting) return;
     this.setData({ approvalComment: e.detail.value });
   },
 
   async openNextApproverPicker() {
+    if (!this._isPageVisible || !this.data.approvalVisible || this.data.approvalSubmitting
+      || this.data.nextApproverLoading || this.data.nextApproverPickerVisible
+      || this.data.loadFailed || !this.data.loaded || this.data.loading) return;
+    const target = this.data.approvalTarget;
+    if (!target || !this.data.canDesignateNext || this.data.approvalAction !== 'approve') return showActionIssue('changed');
     const request = orgSession.beginRequest(this, 'pendingVenueCandidates');
+    const current = () => this._isPageVisible && orgSession.isRequestCurrent(this, request)
+      && this.data.approvalTarget === target && this.data.approvalVisible && !this.data.approvalSubmitting;
+    this.setData({ nextApproverLoading: true });
     try {
-      const target = this.data.approvalTarget;
-      if (!target || !this.data.canDesignateNext || this.data.approvalAction !== 'approve') return showActionIssue('changed');
       const res = await callFunction({
         name: 'listVenueApproverCandidates',
         data: { bookingId: target.id, flowId: target.currentFlowId }
       });
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request) || this.data.approvalTarget !== target) return;
-      if (res.status === 'success') {
+      if (!current()) return;
+      if (res.status === 'success' && Array.isArray(res.candidates)) {
         this.setData({
+          nextApproverLoading: false,
           nextApproverPickerVisible: true,
           nextApproverCandidates: decorateApproverCandidates(res.candidates)
         });
       } else showShortToast(localeCopy.copy_e58fa637eb);
     } catch (e) {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+    } finally {
+      if (current() && this.data.nextApproverLoading) this.setData({ nextApproverLoading: false });
     }
   },
 
   closeNextApproverPicker() {
     orgSession.beginRequest(this, 'pendingVenueCandidates');
-    this.setData({ nextApproverPickerVisible: false });
+    this.setData({ nextApproverLoading: false, nextApproverPickerVisible: false, nextApproverCandidates: [] });
   },
 
   confirmNextApprovers(e) {
+    if (!this._isPageVisible || !this.data.nextApproverPickerVisible || !this.data.approvalVisible
+      || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
+    if (!this.data.approvalTarget || !this.data.canDesignateNext) {
+      this.closeNextApproverPicker();
+      return showActionIssue('changed');
+    }
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     const detail = e.detail || {};
     const items = Array.isArray(detail.items) ? detail.items : [];
     this.setData({
       nextApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       nextApproverSelections: items,
-      nextApproverPickerVisible: false
+      nextApproverPickerVisible: false, nextApproverCandidates: []
     });
   },
 
   async submitApproval() {
-    if (!this._isPageVisible || this.data.approvalSubmitting || this.data.loading || this.data.loadFailed || !this.data.loaded) return;
-    let that = this;
-    let target = this.data.approvalTarget;
-    let action = this.data.approvalAction;
-    let comment = this.data.approvalComment;
+    if (!this._isPageVisible || this.data.approvalSubmitting || this.data.loading || this.data.loadFailed || !this.data.loaded
+      || this.data.nextApproverLoading || this.data.nextApproverPickerVisible) return;
+    const { approvalTarget: target, approvalAction: action, approvalComment: comment } = this.data;
 
     if (!target || !action) {
       if (this.data.approvalVisible) showActionIssue('changed');
@@ -368,59 +389,64 @@ Component({
     const operation = venueApprovalRequest(target, action, comment);
     operation.data.nextApproverAssignmentIds = action === 'approve' ? (this.data.nextApproverAssignmentIds || []) : [];
 
+    orgSession.beginRequest(this, 'pendingVenueApprovals');
     const request = orgSession.beginRequest(this, 'pendingVenueSubmit');
+    const current = () => this._isPageVisible && orgSession.isRequestCurrent(this, request)
+      && this.data.approvalTarget === target && this.data.approvalAction === action;
     this.setData({ approvalSubmitting: true });
     try {
       const res = await callFunction(operation);
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+      if (!current()) return;
       if (venueApprovalChanged(res, action)) {
-        this.setData({ approvalSubmitting: false });
-        this.closeApproval();
+        this.setData(closedApproval());
         showShortToast(directApprovalCopy.directApproveChanged);
         return this.loadData();
       }
       if (res.status === 'success') {
         if (operation.name === 'approveVenueBookingStep') showShortToast(localeCopy.stepApproved, 'success');
-        this.setData({ approvalSubmitting: false });
-        that.closeApproval();
-
-        const targetId = target.id;
-        const pending = that.data.pending.filter(function(item) { return item.id !== targetId; });
-        that.setData({
-          pending: pending,
+        const pending = this.data.pending.filter(item => item.id !== target.id);
+        this.setData({
+          ...closedApproval(), pending,
           lastPendingCount: pending.length,
-          lastPendingSignature: that._buildPendingSignature(pending),
-          lastUpdateTime: that._formatTime()
+          lastPendingSignature: this._buildPendingSignature(pending),
+          lastUpdateTime: this._formatTime()
         });
-
-        eventBus.emit('venue:changed', { reason: action, bookingId: targetId });
         eventBus.emit('approval:done');
-
-        // 自动通过可能跨越多步；只接受服务端重新计算后的权威待办，禁止手工猜测下一步。
-        await that.loadData();
+        // 自动通过可能跨越多步，管理页与宿主角标共用本次回读的结果。
+        const pendingCount = await this.loadData();
+        if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+        this._localVenueChange = { reason: action, bookingId: target.id, pendingCount };
+        try {
+          eventBus.emit('venue:changed', this._localVenueChange);
+        } finally {
+          this._localVenueChange = null;
+        }
       } else if (res.status === 'forbidden') {
         showWorkContextModal({
           content: localeCopy.requiredContextGeneric,
-          onConfirm: this.goWorkContextSwitch.bind(this)
+          onConfirm: () => { if (current()) this.goWorkContextSwitch(); }
         });
       } else {
         showShortToast(getErrorText(createResultError(res, localeCopy.copy_0531ed9e78)));
       }
     } catch (e) {
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+      if (!current()) return;
       showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
     } finally {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this.setData({ approvalSubmitting: false });
+      if (current()) this.setData({ approvalSubmitting: false });
     }
   },
 
   // ═══ Navigation ═══
 
   viewDetail(e) {
+    if (!this._isPageVisible || this.data.approvalSubmitting || this.data.loading || this.data.loadFailed || !this.data.loaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return p.id === id; });
     if (item) {
+      orgSession.beginRequest(this, 'pendingVenueCandidates');
       this.setData({
+        ...emptyNextApprovers(),
         approvalVisible: true,
         approvalTarget: item,
         approvalAction: '',

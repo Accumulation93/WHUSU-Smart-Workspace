@@ -4,6 +4,11 @@ const identityNatureRule = require('../../../core/models/identityNatureRule');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const { getColumns, requireSnapshotColumns } = require('../services/auditSchemaCapabilities');
 const { memo, getState } = require('../../../utils/requestWork');
+const changes = require('../../../core/models/operationRows').trackLockedRows('audit_step');
+
+function rememberStep(conn, row) {
+  changes.remember(conn, row.id, { status: row.status, stepIndex: row.sort_order, round: row.round, type: row.action_type });
+}
 const {
   resolveActorAssignment,
   snapshotToAssignment,
@@ -33,6 +38,7 @@ async function getBySubmissionIdForUpdate(submissionId, conn) {
       FOR UPDATE`,
     [submissionId, orgId]
   );
+  for (const row of rows) rememberStep(conn, row);
   return rows;
 }
 
@@ -51,6 +57,7 @@ async function getByIdForUpdate(id, conn) {
     'SELECT * FROM audit_submission_steps WHERE id = ? AND org_id = ? FOR UPDATE',
     [id, orgId]
   );
+  if (rows[0]) rememberStep(conn, rows[0]);
   return rows[0] || null;
 }
 
@@ -90,6 +97,31 @@ async function getTemplateStepConditions(templateStepId) {
   }));
 }
 
+// 同一申请的步骤来自同一条提交记录。只准备提交人资料，各任职仍分别判断审批条件。
+async function loadPendingSubmitters(orgId, pendingRows) {
+  const bySubmission = new Map();
+  const missing = new Map();
+  for (const row of pendingRows) {
+    if (bySubmission.has(row.submission_id)) continue;
+    const snapshot = snapshotToAssignment(row.submitted_context_snapshot, row.submitted_by);
+    bySubmission.set(row.submission_id, snapshot);
+    const id = row.submitted_assignment_id;
+    if (snapshot || !id) continue;
+    if (!missing.has(id)) missing.set(id, []);
+    missing.get(id).push(row.submission_id);
+  }
+  const ids = [...missing.keys()];
+  for (let start = 0; start < ids.length; start += 500) {
+    const assignments = await listActiveAssignments(orgId, { assignmentIds: ids.slice(start, start + 500) });
+    for (const assignment of assignments) {
+      for (const submissionId of missing.get(assignment.assignment_id) || []) {
+        bySubmission.set(submissionId, assignment);
+      }
+    }
+  }
+  return bySubmission;
+}
+
 /**
  * Get pending steps that the given approver can approve.
  * Authorization is based exclusively on the immutable step_conditions_json snapshot.
@@ -100,10 +132,11 @@ async function getPendingByApprover(actor, approverOverride, options = {}) {
   const orgId = await getCurrentOrgId();
   const approver = approverOverride || await resolveActorAssignment(actor, orgId);
   if (!approver) return [];
+  // 列表、轮询版本和待办使用同一组字段。创建时间沿用步骤值，申请编号和提交人取自原申请。
   const [pendingRows] = await memo('auditPending:' + orgId, () => pool.query(
-    `SELECT asub.*, ass.*, ass.id AS id, ass.submission_id AS submission_id,
-            asub.submission_number, asub.title, asub.submitted_by,
-            asub.status AS submission_status, asub.type AS submission_type
+    `SELECT ass.id, ass.submission_id, ass.sort_order, ass.round, ass.action_type, ass.created_at,
+            ass.step_conditions_json, ass.approver_type, ass.approver_identity_id, ass.scope_type, ass.step_name,
+            asub.submission_number, asub.title, asub.submitted_by, asub.submitted_assignment_id, asub.submitted_context_snapshot
      FROM audit_submission_steps ass
      JOIN audit_submissions asub ON asub.id = ass.submission_id AND asub.org_id = ass.org_id
      WHERE ass.status = 'pending' AND asub.status = 'in_progress'
@@ -114,37 +147,17 @@ async function getPendingByApprover(actor, approverOverride, options = {}) {
     [orgId]
   ));
 
-  const submitterMap = new Map();
-  const missingIds = [...new Set(pendingRows.filter(row => !snapshotToAssignment(row.submitted_context_snapshot, row.submitted_by))
-    .map(row => row.submitted_assignment_id).filter(Boolean))];
-  const historicalAssignments = await memo('auditSubmitterBatch:' + orgId, async () => {
-    const byId = new Map();
-    for (let start = 0; start < missingIds.length; start += 500) {
-      const assignments = await listActiveAssignments(orgId, { assignmentIds: missingIds.slice(start, start + 500) });
-      for (const assignment of assignments) byId.set(assignment.assignment_id, assignment);
-    }
-    return byId;
-  });
+  const submitterMap = await memo('auditSubmitterBatch:' + orgId, () => loadPendingSubmitters(orgId, pendingRows));
   let rows = [];
 
   for (const row of pendingRows) {
-    if (!submitterMap.has(row.submission_id)) {
-      submitterMap.set(
-        row.submission_id,
-        await memo('auditSubmitter:' + orgId + ':' + row.submission_id, () => {
-          const snapshot = snapshotToAssignment(row.submitted_context_snapshot, row.submitted_by);
-          const assignment = snapshot || historicalAssignments.get(row.submitted_assignment_id);
-          return assignment ? [assignment] : [];
-        })
-      );
-    }
-    const submitters = submitterMap.get(row.submission_id);
-    if (!Array.isArray(submitters) || !submitters.length) continue;
+    const submitter = submitterMap.get(row.submission_id);
+    if (!submitter) continue;
 
     if (!row.step_conditions_json) continue;
     try {
       const conditions = await memo('auditConditions:' + orgId + ':' + row.id, () => JSON.parse(row.step_conditions_json));
-      if (matchesAnyCondition(conditions, approver, submitters)) rows.push(row);
+      if (matchesAnyCondition(conditions, approver, [submitter])) rows.push(row);
     } catch (_) {
       // 快照缺失或损坏时失败关闭；模板后续修改不得重新授权历史步骤。
     }
@@ -333,6 +346,7 @@ async function create(id, data, conn) {
   const orgId = await getCurrentOrgId();
   const db = conn || pool;
   const conditions = typeof stepConditionsJson === 'string' ? JSON.parse(stepConditionsJson) : stepConditionsJson;
+  const savedRound = Number.isInteger(Number(round)) && Number(round) >= 0 ? Number(round) : 1;
   if (Array.isArray(conditions)) {
     for (const condition of conditions) {
       await identityNatureRule.validate(db, orgId, condition.natureIds, condition.specificIdentityId);
@@ -349,9 +363,11 @@ async function create(id, data, conn) {
       approverType || 'identity', approverHrId || null, approverIdentityId || null,
       stepConditionsJson || null,
       actionType || 'sign', allowApproverDesignation ? 1 : 0, stepName || '', status || 'pending',
-      Number.isInteger(Number(round)) && Number(round) >= 0 ? Number(round) : 1, orgId
+      savedRound, orgId
     ]
   );
+  changes.created(db, id, { status: status || 'pending', stepIndex: sortOrder || 1,
+    round: savedRound, type: actionType || 'sign' });
 }
 
 async function updateStatus(id, data, conn) {
@@ -391,7 +407,8 @@ async function updateStatus(id, data, conn) {
   }
 
   params.push(id, orgId);
-  await db.query(`UPDATE audit_submission_steps SET ${fields.join(', ')} WHERE id = ? AND org_id = ?`, params);
+  const [result] = await db.query(`UPDATE audit_submission_steps SET ${fields.join(', ')} WHERE id = ? AND org_id = ?`, params);
+  changes.updated(db, id, result, 'update', { status });
 }
 
 async function getMaxRound(submissionId, sortOrder, conn) {

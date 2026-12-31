@@ -458,18 +458,15 @@ async function assertEffectiveSuperAdmin(connection, personId) {
   if (!effective) fail('effective_super_admin_not_established');
 }
 
-async function appendBootstrapAudit(connection, personId, accountId, organizationId, changes, generateId) {
+async function appendBootstrapAudit(connection, personId, accountId, organizationId, generateId) {
   await connection.query(
     `/* bootstrap:append-audit */
      INSERT INTO auth_audit_events
        (id, event_type, actor_person_id, target_person_id, account_id,
         organization_id, context_id, request_id, ip_hash, outcome, detail_json)
      VALUES (?, 'global_super_admin_offline_bootstrap', NULL, ?, ?, ?, NULL, NULL, NULL,
-             'success', ?)`,
-    [generateId(), personId, accountId, organizationId, JSON.stringify({
-      source: 'offline_cli',
-      createdComponents: Object.keys(changes).filter((key) => changes[key])
-    })]
+             'success', NULL)`,
+    [generateId(), personId, accountId, organizationId]
   );
 }
 
@@ -503,7 +500,7 @@ async function bootstrapWithinTransaction(connection, config, generateId, crypto
   await ensureGrant(connection, personId, legacyAdminId, globalState, generateId, changes);
   await assertEffectiveSuperAdmin(connection, personId);
   const changed = Object.values(changes).some(Boolean);
-  if (changed) await appendBootstrapAudit(connection, personId, accountId, config.organizationId, changes, generateId);
+  if (changed) await appendBootstrapAudit(connection, personId, accountId, config.organizationId, generateId);
   return { changed, changes };
 }
 

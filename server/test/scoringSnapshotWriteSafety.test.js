@@ -64,6 +64,12 @@ const connection = {
   }
 };
 const context = {
+  audit: { org_id: 'org-a', activity_id: 'activity-a', score_kind: 'subjective' },
+  scoreAudit: { async reject(conn, details, reason) {
+    assert.strictEqual(conn, connection);
+    assert.strictEqual(details.record_id, history.id);
+    assert.strictEqual(reason, 'score_revision_conflict');
+  } },
   req: {},
   activity: { id: 'activity-a' },
   activityUnknownRatioPolicy: null,
@@ -73,7 +79,7 @@ const context = {
   scoreQuestionModel: { async matchesLockedTemplates() { return true; } },
   rateRuleModel: { matchesScorer() { return true; } },
   async loadRuleFull() { return { clauses: [] }; },
-  scoringLocation: { async requireSubmissionActivity() { return { id: 'activity-a', is_paused: 0 }; } },
+  scoringLocation: { async requireSubmissionActivity() { return { activity: { id: 'activity-a', is_paused: 0 }, actor: { active: true } }; } },
   async getActivityWindowState() { return 'open'; },
   targets: { isObject() { return false; } },
   participationAuthorization: { async checkTarget(_req, actualConnection, org, target, action) {

@@ -14,7 +14,7 @@ const deletionDialogWxml = fs.readFileSync(path.join(adminRoot, 'components', 'h
 const hrBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'hrInfoBehavior.js'), 'utf8');
 const authBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'authPersonnelBehavior.js'), 'utf8');
 const adminPageJs = fs.readFileSync(path.join(pageRoot, 'admin.js'), 'utf8');
-assert.match(adminPageJs, /behaviors: \[adminWorkbenchBehavior\]/);
+assert.match(adminPageJs, /behaviors: \[require\('(?:\.\.\/){4}utils\/operationEvents'\)\.use\('[^']+'\), adminWorkbenchBehavior\]/);
 const adminJs = adminPageJs + fs.readFileSync(path.join(adminRoot, 'adminWorkbenchBehavior.js'), 'utf8');
 const pageWxss = fs.readFileSync(path.join(pageRoot, 'admin.wxss'), 'utf8');
 assert.match(pageWxss, /@import [^;]*adminWorkbenchStyles\.wxss/);

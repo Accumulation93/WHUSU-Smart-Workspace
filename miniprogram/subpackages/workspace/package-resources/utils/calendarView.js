@@ -2,119 +2,143 @@
 const DAY=86400000;
 function date(value){return new Date(value+'T00:00:00.000Z');}
 function dateText(value){return new Date(value).toISOString().slice(0,10);}
-function addDays(value,count){return dateText(date(value).getTime()+count*DAY);}
-function period(selected,mode,offset){
-const current=date(selected),year=current.getUTCFullYear(),month=current.getUTCMonth();
-let start=selected,end=addDays(selected,1);
-if(mode==='month'||mode==='list'){start=dateText(Date.UTC(year,month,1));end=dateText(Date.UTC(year,month+1,1));}
-if(mode==='month'){start=addDays(start,-((date(start).getUTCDay()+6)%7));end=addDays(start,42);}
-if(mode==='week'){start=addDays(selected,-((current.getUTCDay()+6)%7));end=addDays(start,7);}
-return{start,end,from:new Date(date(start).getTime()-offset*60000).toISOString(),to:new Date(date(end).getTime()-offset*60000).toISOString()};
+function addDays(value,g){return dateText(date(value).getTime()+g*DAY);}
+function period(c,i,d){
+const k=date(c),F=k.getUTCFullYear(),G=k.getUTCMonth();
+let start=c,end=addDays(c,1);
+if(i==='month'||i==='list'){start=dateText(Date.UTC(F,G,1));end=dateText(Date.UTC(F,G+1,1));}
+if(i==='month'){start=addDays(start,-((date(start).getUTCDay()+6)%7));end=addDays(start,42);}
+if(i==='week'){start=addDays(c,-((k.getUTCDay()+6)%7));end=addDays(start,7);}
+return{start,end,from:new Date(date(start).getTime()-d*60000).toISOString(),to:new Date(date(end).getTime()-d*60000).toISOString()};
 }
-function move(selected,mode,amount){
-if(mode==='day')return addDays(selected,amount);
-if(mode==='week')return addDays(selected,amount*7);
-const current=date(selected),target=new Date(Date.UTC(current.getUTCFullYear(),current.getUTCMonth()+amount,1));
-const last=new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate();
-return dateText(Date.UTC(target.getUTCFullYear(),target.getUTCMonth(),Math.min(current.getUTCDate(),last)));
+function move(c,i,x){
+if(i==='day')return addDays(c,x);
+if(i==='week')return addDays(c,x*7);
+const k=date(c),p=new Date(Date.UTC(k.getUTCFullYear(),k.getUTCMonth()+x,1));
+const S=new Date(Date.UTC(p.getUTCFullYear(),p.getUTCMonth()+1,0)).getUTCDate();
+return dateText(Date.UTC(p.getUTCFullYear(),p.getUTCMonth(),Math.min(k.getUTCDate(),S)));
 }
-function days(selected,mode,offset,items,today){
-const range=period(selected,mode,offset),output=[];
-for(let value=range.start;value<range.end;value=addDays(value,1)){
-const start=date(value).getTime()-offset*60000,end=start+DAY;
-output.push({date:value,label:Number(value.slice(-2)),selected:value===selected,today:value===today,
-outside:value.slice(0,7)!==selected.slice(0,7),items:items.filter(item=>Date.parse(item.startAt)<end&&Date.parse(item.endAt)>start)});
+function days(c,i,d,T,U){
+const H=period(c,i,d),I=[];
+for(let value=H.start;value<H.end;value=addDays(value,1)){
+const start=date(value).getTime()-d*60000,end=start+DAY;
+I.push({date:value,label:Number(value.slice(-2)),selected:value===c,today:value===U,
+outside:value.slice(0,7)!==c.slice(0,7),items:T.filter(item=>Date.parse(item.startAt)<end&&Date.parse(item.endAt)>start)});
 }
-return output;
+return I;
 }
-function blank(selected){
-return{title:'',description:'',location:'',startDate:selected,endDate:selected,startTime:'09:00',endTime:'10:00',allDay:false,
+
+function monthGrid(days,c,e){
+let J=0,K=0,q=0;
+for(const day of days){
+const g=day.items.length;
+q=Math.max(q,g);
+if(day.outside)continue;
+J+=1;
+if(g)K+=1;
+}
+const cells=days.map(day=>{
+const g=day.items.length;
+return Object.assign({},day,{
+markerWidth:q?100*g/q:0,
+accessibleLabel:e.calendarDayLabel.replace('{date}',day.date).replace('{count}',String(g))
+});
+});
+return{
+cells,
+summary:{
+days:e.monthScheduleDays.replace('{month}',c.slice(0,7)).replace('{days}',String(K)).replace('{total}',String(J))
+}
+};
+}
+function blank(c){
+return{title:'',description:'',location:'',startDate:c,endDate:c,startTime:'09:00',endTime:'10:00',allDay:false,
 recurrence:{frequency:'none',interval:1,weekdays:[]},visibility:'private',targets:[{type:'self'}],reminders:[15],scope:'series'};
 }
-function noMatchingWeekday(draft){
-const{startDate,recurrence:rule}=draft;
-if((draft.id&&draft.scope!=='series')||rule.frequency!=='weekly'|| !rule.until||
+function noMatchingWeekday(j){
+const{startDate,recurrence:rule}=j;
+if((j.id&&j.scope!=='series')||rule.frequency!=='weekly'|| !rule.until||
 !rule.weekdays|| !rule.weekdays.length|| !startDate||rule.until<startDate)return false;
-const interval=rule.interval===undefined?1:rule.interval;
-if(!Number.isInteger(interval)||interval<1||interval>99)return false;
-const start=date(startDate),weekday=start.getUTCDay()||7;
-const remaining=(date(rule.until)-start)/DAY;
-return rule.weekdays.every(day=>day-weekday+(day<weekday?7*interval:0)>remaining);
+const r=rule.interval===undefined?1:rule.interval;
+if(!Number.isInteger(r)||r<1||r>99)return false;
+const start=date(startDate),L=start.getUTCDay()||7;
+const V=(date(rule.until)-start)/DAY;
+return rule.weekdays.every(day=>day-L+(day<L?7*r:0)>V);
 }
-function edit(detail,offset){
-const start=new Date(Date.parse(detail.startAt)+offset*60000),end=new Date(Date.parse(detail.endAt)+offset*60000);
+function edit(f,d){
+const start=new Date(Date.parse(f.startAt)+d*60000),end=new Date(Date.parse(f.endAt)+d*60000);
 const clock=value=>String(value.getUTCHours()).padStart(2,'0')+':'+String(value.getUTCMinutes()).padStart(2,'0');
-return Object.assign(blank(dateText(start)),detail.form,{id:detail.id,version:detail.version,occurrenceDate:detail.occurrenceDate,
-visibility:detail.visibility,targets:detail.targets,startDate:dateText(start),endDate:dateText(end),startTime:clock(start),endTime:clock(end),scope:'instance'});
+return Object.assign(blank(dateText(start)),f.form,{id:f.id,version:f.version,occurrenceDate:f.occurrenceDate,
+visibility:f.visibility,targets:f.targets,startDate:dateText(start),endDate:dateText(end),startTime:clock(start),endTime:clock(end),scope:'instance'});
 }
 function cloneDraft(value){return JSON.parse(JSON.stringify(value));}
-function draftUi(draft){
-return{endMode:draft.recurrence.until?'until':draft.recurrence.count?'count':'none',reminder:draft.reminders&&draft.reminders.length?draft.reminders[0]:-1};
+function draftUi(j){
+return{endMode:j.recurrence.until?'until':j.recurrence.count?'count':'none',reminder:j.reminders&&j.reminders.length?j.reminders[0]:-1};
 }
-function createScopeDrafts(detail,offset){
-const occurrence=cloneDraft(edit(detail,offset));
-if(detail.seriesForm&&detail.seriesForm.recurrence)occurrence.recurrence=cloneDraft(detail.seriesForm.recurrence);
-const series=Object.assign(cloneDraft(occurrence),cloneDraft(detail.seriesForm||detail.form||{}),{scope:'series'});
-return{occurrence:{draft:occurrence,ui:draftUi(occurrence)},series:{draft:series,ui:draftUi(series)}};
+function createScopeDrafts(f,d){
+const s=cloneDraft(edit(f,d));
+if(f.seriesForm&&f.seriesForm.recurrence)s.recurrence=cloneDraft(f.seriesForm.recurrence);
+const M=Object.assign(cloneDraft(s),cloneDraft(f.seriesForm||f.form||{}),{scope:'series'});
+return{occurrence:{draft:s,ui:draftUi(s)},series:{draft:M,ui:draftUi(M)}};
 }
-function switchScopeDraft(drafts,currentDraft,nextScope,currentUi){
-if(!['instance','following','series'].includes(nextScope))throw new Error('invalid_calendar_scope');
-const next=cloneDraft(drafts),currentKey=currentDraft.scope==='series'?'series':'occurrence',nextKey=nextScope==='series'?'series':'occurrence';
-next[currentKey]={draft:cloneDraft(currentDraft),ui:cloneDraft(currentUi||draftUi(currentDraft))};
-const entry=cloneDraft(next[nextKey]);
-entry.draft.scope=nextScope;
-next[nextKey]=cloneDraft(entry);
-return{drafts:next,draft:entry.draft,ui:entry.ui};
+function switchScopeDraft(W,y,z,X){
+if(!['instance','following','series'].includes(z))throw new Error('invalid_calendar_scope');
+const t=cloneDraft(W),Y=y.scope==='series'?'series':'occurrence',N=z==='series'?'series':'occurrence';
+t[Y]={draft:cloneDraft(y),ui:cloneDraft(X||draftUi(y))};
+const u=cloneDraft(t[N]);
+u.draft.scope=z;
+t[N]=cloneDraft(u);
+return{drafts:t,draft:u.draft,ui:u.ui};
 }
-function timeline(day,offset){
-const start=date(day.date).getTime()-offset*60000;
+function timeline(day,d){
+const start=date(day.date).getTime()-d*60000;
 const timed=day.items.filter(item=>!item.allDay).map(item=>Object.assign({},item,{
 key:item.id+':'+item.occurrenceDate,startMinute:Math.max(0,(Date.parse(item.startAt)-start)/60000),
 endMinute:Math.min(1440,(Date.parse(item.endAt)-start)/60000)
 })).sort((a,b)=>a.startMinute-b.startMinute||b.endMinute-a.endMinute);
-let group=[],ends=[],groupEnd=-1;
-function finish(){const count=ends.length;for(const item of group){item.conflict=count>1;item.position='top:'+(item.startMinute/14.4)+'%;height:'+((item.endMinute-item.startMinute)/14.4)+'%;left:'+(item.column*100/count)+'%;width:'+(100/count)+'%;';}group=[];ends=[];}
-for(const item of timed){if(item.startMinute>=groupEnd){finish();groupEnd=-1;}let column=ends.findIndex(end=>end<=item.startMinute);if(column<0)column=ends.length;ends[column]=item.endMinute;item.column=column;group.push(item);groupEnd=Math.max(groupEnd,item.endMinute);}
+let A=[],m=[],v=-1;
+function finish(){const g=m.length;for(const item of A){item.conflict=g>1;item.position='top:'+(item.startMinute/14.4)+'%;height:'+((item.endMinute-item.startMinute)/14.4)+'%;left:'+(item.column*100/g)+'%;width:'+(100/g)+'%;';}A=[];m=[];}
+for(const item of timed){if(item.startMinute>=v){finish();v=-1;}let w=m.findIndex(end=>end<=item.startMinute);if(w<0)w=m.length;m[w]=item.endMinute;item.column=w;A.push(item);v=Math.max(v,item.endMinute);}
 finish();
-return Object.assign({},day,{timed,allDayItems:day.items.filter(item=>item.allDay),hours:Array.from({length:24},(_,hour)=>({label:String(hour).padStart(2,'0')+':00',items:timed.filter(item=>Math.floor(item.startMinute/60)===hour)}))});
+return Object.assign({},day,{timed,allDayItems:day.items.filter(item=>item.allDay),hours:Array.from({length:24},(_,O)=>({label:String(O).padStart(2,'0')+':00',items:timed.filter(item=>Math.floor(item.startMinute/60)===O)}))});
 }
-function timeText(item,offset,formatters,timeCopy,messageCopy){
+function timeText(item,d,n,Z,B){
 const startReviewStatus=item.startAtReviewStatus||item.startTimeReviewStatus;
 const endReviewStatus=item.endAtReviewStatus||item.endTimeReviewStatus;
-if(!item.allDay)return formatters.formatTimeRange(item.startAt,item.endAt,{
-timezoneOffset:offset/60,
+if(!item.allDay)return n.formatTimeRange(item.startAt,item.endAt,{
+timezoneOffset:d/60,
 startReviewStatus,
 endReviewStatus
-})||formatters.formatDisplayTime(item.startAt,{timezoneOffset:offset/60,reviewStatus:startReviewStatus})
-||formatters.formatDisplayTime(item.endAt,{timezoneOffset:offset/60,reviewStatus:endReviewStatus});
-const calendarOffset=Number.isFinite(item.timezoneOffset)?item.timezoneOffset:offset;
-const startDate=formatters.formatAbsoluteDate(item.startAt,calendarOffset/60);
-const endExclusive=formatters.formatAbsoluteDate(item.endAt,calendarOffset/60);
-const endDate=endExclusive?addDays(endExclusive,-1):'';
+})||n.formatDisplayTime(item.startAt,{timezoneOffset:d/60,reviewStatus:startReviewStatus})
+||n.formatDisplayTime(item.endAt,{timezoneOffset:d/60,reviewStatus:endReviewStatus});
+const P=Number.isFinite(item.timezoneOffset)?item.timezoneOffset:d;
+const startDate=n.formatAbsoluteDate(item.startAt,P/60);
+const Q=n.formatAbsoluteDate(item.endAt,P/60);
+const _0=Q?addDays(Q,-1):'';
 const displayDate=value=>{
 if(!value)return'';
-const parts=value.split('-').map(Number);
-return timeCopy.calendarDate(parts[0],parts[1],parts[2]);
+const C=value.split('-').map(Number);
+return Z.calendarDate(C[0],C[1],C[2]);
 };
-const start=displayDate(startDate),end=displayDate(endDate);
-if(start&&end)return start===end?messageCopy.allDayDate(start):messageCopy.allDayDateRange(start,end);
-return start||end?messageCopy.allDayDate(start||end):'';
+const start=displayDate(startDate),end=displayDate(_0);
+if(start&&end)return start===end?B.allDayDate(start):B.allDayDateRange(start,end);
+return start||end?B.allDayDate(start||end):'';
 }
-function participantSourceSummary(clause,metadata,copy,relations){
-if(clause.type==='self')return[copy.participantSelf];
-if(clause.type==='people'){
-const ids=clause.personIds||[],matches=(metadata.people||[]).filter(person=>ids.includes(person.personId));
-if(!ids.length)return[copy.participantPeopleEmpty];
-return[matches.length===ids.length?copy.participantPeopleSummary(ids.length,matches.map(person=>person.name).join('、')):copy.participantPeopleCount.replace('{count}',String(ids.length))];
+function participantSourceSummary(h,D,e,o){
+if(h.type==='self')return[e.participantSelf];
+if(h.type==='people'){
+const ids=h.personIds||[],R=(D.people||[]).filter(E=>ids.includes(E.personId));
+if(!ids.length)return[e.participantPeopleEmpty];
+return[R.length===ids.length?e.participantPeopleSummary(ids.length,R.map(E=>E.name).join('、')):e.participantPeopleCount.replace('{count}',String(ids.length))];
 }
-const lines=[];
-if(clause.sameNature)lines.push(copy.scopeFieldLine(relations.nature,relations.calendarSameNatureSummary));
-else if(clause.natureIds==null)lines.push(copy.scopeFieldLine(relations.nature,relations.legacyScope));
-else if(clause.natureIds.length)lines.push(copy.scopeFieldLine(relations.nature,(metadata.natures||[]).filter(item=>clause.natureIds.includes(item.id)).map(item=>item.name).join('、')));
+const l=[];
+if(h.sameNature)l.push(e.scopeFieldLine(o.nature,o.calendarSameNatureSummary));
+else if(h.natureIds==null)l.push(e.scopeFieldLine(o.nature,o.legacyScope));
+else if(h.natureIds.length)l.push(e.scopeFieldLine(o.nature,(D.natures||[]).filter(item=>h.natureIds.includes(item.id)).map(item=>item.name).join('、')));
 [['departmentIds','departments','sameDepartment','department'],['identityCategoryIds','identities','sameIdentity','identity'],['workGroupIds','workGroups','sameWorkGroup','workGroup']].forEach(([key,options,same,label])=>{
-if(clause[same])lines.push(copy.scopeFieldLine(copy[label],copy[same]));
-else if((clause[key]||[]).length)lines.push(copy.scopeFieldLine(copy[label],(metadata[options]||[]).filter(item=>clause[key].includes(item.id)).map(item=>item.name).join('、')));
+if(h[same])l.push(e.scopeFieldLine(e[label],e[same]));
+else if((h[key]||[]).length)l.push(e.scopeFieldLine(e[label],(D[options]||[]).filter(item=>h[key].includes(item.id)).map(item=>item.name).join('、')));
 });
-return lines.length?lines:[copy.participantScopeEmpty];
+return l.length?l:[e.participantScopeEmpty];
 }
-module.exports={addDays,period,move,days,blank,noMatchingWeekday,edit,createScopeDrafts,switchScopeDraft,timeline,timeText,participantSourceSummary};
+module.exports={addDays,period,move,days,monthGrid,blank,noMatchingWeekday,edit,createScopeDrafts,switchScopeDraft,timeline,timeText,participantSourceSummary};

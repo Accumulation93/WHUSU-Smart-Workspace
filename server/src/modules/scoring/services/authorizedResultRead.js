@@ -14,7 +14,8 @@ function authorizedResultRead(action, handler, { allowDetailScope = false } = {}
       const attempts = action === 'read' ? 2 : 1;
       const detail = allowDetailScope && action === 'read' && safeString(req.body.dataType);
       const scope = detail === 'targetRecords' ? { targetId: safeString(req.body.targetId) }
-        : detail === 'recordDetail' ? { recordId: safeString(req.body.recordId) } : null;
+        : detail === 'recordDetail' ? { recordId: safeString(req.body.recordId) }
+          : detail === 'scorerTargets' ? { scorerKey: safeString(req.body.scorerKey) } : null;
       for (let attempt = 0; attempt < attempts; attempt++) {
         // 只读查询可按新记录重算一次。重新鉴权，且不复用上次请求内的名单、规则或任务。
         if (attempt) {

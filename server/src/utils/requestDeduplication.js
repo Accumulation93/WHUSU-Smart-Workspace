@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { safeString } = require('./helpers');
+const { currentAudit } = require('./operationContext');
 
 function stableResourceId(operationType, parts) {
   const operation = safeString(operationType).trim();
@@ -28,6 +29,8 @@ function normalizeClientRequestId(value) {
 
 async function claim(conn, data) {
   const clientRequestId = normalizeClientRequestId(data.clientRequestId);
+  const state = currentAudit();
+  if (state) state.receipt = clientRequestId ? 'requested' : 'absent';
   if (!clientRequestId) return { claimed: true, enabled: false };
 
   const [result] = await conn.query(
@@ -37,6 +40,7 @@ async function claim(conn, data) {
     [data.orgId, data.actorKey, data.operationType, clientRequestId, data.resourceId]
   );
   if (result.affectedRows === 1) {
+    if (state) state.receipt = 'new';
     return { claimed: true, enabled: true, clientRequestId };
   }
 
@@ -49,6 +53,7 @@ async function claim(conn, data) {
   const storedResourceId = safeString(rows[0] && rows[0].resource_id);
   const requestedResourceId = safeString(data.resourceId);
   if (!storedResourceId || storedResourceId !== requestedResourceId) {
+    if (state) state.receipt = 'conflict';
     const error = new Error('idempotency_resource_conflict');
     error.code = 'IDEMPOTENCY_RESOURCE_CONFLICT';
     error.httpStatus = 409;
@@ -56,6 +61,7 @@ async function claim(conn, data) {
   }
   let response = null;
   try { response = rows[0] && rows[0].response_json ? JSON.parse(rows[0].response_json) : null; } catch (_) {}
+  if (state) state.receipt = response ? 'existing' : 'incomplete';
   return { claimed: false, enabled: true, clientRequestId, resourceId: storedResourceId, response };
 }
 

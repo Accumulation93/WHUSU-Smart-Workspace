@@ -97,6 +97,7 @@ async function testRealTemporaryDirectory() {
   process.env.AUTH_IDENTITY_SECRET = 'audit-upload-identity-test-secret-32-bytes';
   const quotaRows = new Map();
   const createdFiles = [];
+  const attachmentConnection = { async query() {} };
   let failCreateForFileId = '';
   const originalLoad = Module._load;
   Module._load = function(request, parent, isMain) {
@@ -129,7 +130,8 @@ async function testRealTemporaryDirectory() {
           quotaRows.set(data.fileId, data);
           return { expiredRows: [] };
         },
-        async findActive(fileId, ownerHash, orgId) {
+        async findActive(fileId, ownerHash, orgId, connection) {
+          assert.strictEqual(connection, attachmentConnection, '挂接附件的配额检查必须复用申请写入连接');
           const row = quotaRows.get(fileId);
           if (!row || row.ownerHash !== ownerHash || row.orgId !== orgId) return null;
           return { file_id: row.fileId, temp_name: row.tempName, file_size: row.fileSize };
@@ -183,7 +185,7 @@ async function testRealTemporaryDirectory() {
       submissionId: 'submission-1',
       accountId: 'account-1',
       openid: 'a-different-wechat-or-password-session',
-      conn: { async query() {} }
+      conn: attachmentConnection
     });
     assert.strictEqual(fs.existsSync(tempPath), false);
     assert.strictEqual(fs.existsSync(path.join(temporaryRoot, 'submission-1', uploaded.fileId + '.png')), true);
@@ -223,7 +225,7 @@ async function testRealTemporaryDirectory() {
       ],
       submissionId: 'submission-rollback',
       accountId: 'account-1',
-      conn: { async query() {} }
+      conn: attachmentConnection
     }), /simulated database failure/);
     [rollbackUploadA, rollbackUploadB].forEach((item) => {
       assert.strictEqual(

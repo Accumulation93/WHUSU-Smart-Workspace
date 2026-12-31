@@ -2,6 +2,7 @@ const copy = require('../../../../locales/zh-CN/common');
 const feedback = require('../../../../locales/zh-CN/messagePerformance');
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('!')],
   data: { copy, feedback, failed: false },
   onLoad(options) {
     wx.setNavigationBarTitle({ title: copy.brandName });

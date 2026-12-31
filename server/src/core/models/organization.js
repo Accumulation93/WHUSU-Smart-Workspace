@@ -1,4 +1,5 @@
 const pool = require('../../config/db');
+const { recordChange } = require('../../utils/operationContext');
 const assignmentNature = require('./assignmentNature');
 const relationshipRole = require('./authorizationRelationshipRole');
 const { assignmentNatureLabels } = require('../../locales/zh-CN/adminPersonnel');
@@ -76,6 +77,9 @@ async function removeEmpty(id, authorize) {
     await connection.query('DELETE FROM cache_domain_versions WHERE org_id=?', [id]);
     await connection.query('DELETE FROM identity_nature_rollouts WHERE org_id=?', [id]);
     const [result] = await connection.query('DELETE FROM organizations WHERE id=?', [id]);
+    if (result.affectedRows === 1) {
+      recordChange({ entity: 'organization', id, action: 'delete', before: { exists: true }, after: { exists: false } }, connection);
+    }
     return { status: result.affectedRows === 1 ? 'deleted' : 'not_found' };
   });
 }
@@ -103,6 +107,7 @@ async function create(id, name, reference) {
     await relationshipRole.initialize(connection, id);
     await assignmentNature.initialize(connection, id);
     await connection.query('INSERT INTO identity_nature_rollouts(org_id,enabled,enabled_at) VALUES (?,1,UTC_TIMESTAMP())', [id]);
+    recordChange({ entity: 'organization', id, action: 'create', before: { exists: false }, after: { exists: true } }, connection);
     return { id, name };
   });
 }
@@ -111,6 +116,10 @@ async function update(id, name, reference) {
   return pool.withTransaction(async connection => {
     await authorizeGovernance(connection, reference, 'update', id);
     const [result] = await connection.query('UPDATE organizations SET name = ? WHERE id = ?', [name, id]);
+    // 名称是自由文本，只记录实际改名动作。
+    if (result.changedRows === 1) {
+      recordChange({ entity: 'organization', id, action: 'rename', before: { exists: true }, after: { exists: true, nameChanged: true } }, connection);
+    }
     return result.affectedRows === 1;
   });
 }

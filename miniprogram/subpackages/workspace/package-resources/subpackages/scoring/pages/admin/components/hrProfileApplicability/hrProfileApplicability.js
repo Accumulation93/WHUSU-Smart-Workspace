@@ -1,30 +1,31 @@
 'use strict';
-const showActionIssue=require('../../../../../../utils/actionFeedback');
+const h=require('../../../../../../utils/actionFeedback');
 const appToast=require('../../../../../../../../../utils/appToast');
-const workGroupScope=require('../../../../../../utils/workGroupScope');
+const n=require('../../../../../../utils/workGroupScope');
 
 const copy=require('../../../../../../locales/zh-CN/hrProfileApplicability');
-const authCopy=require('../../../../../../../../../locales/zh-CN/authorization');
+const i=require('../../../../../../../../../locales/zh-CN/authorization');
 const common=require('../../../../../../../../../locales/zh-CN/common');
-const feedback=require('../../../../../../../../../locales/zh-CN/requestFeedback');
+const s=require('../../../../../../../../../locales/zh-CN/requestFeedback');
 const{callFunction,createResultError,getErrorText}=require('../../../../../../../../../utils/api');
-const orgSession=require('../../../../../../../../../utils/orgSession');
+const e=require('../../../../../../../../../utils/orgSession');
 const dimensions=[
-{key:'natureId',label:authCopy.nature},
-{key:'departmentId',label:authCopy.department},
-{key:'identityCategoryId',label:authCopy.identityCategory},
-{key:'workGroupId',label:authCopy.workGroup}
+{key:'natureId',label:i.nature},
+{key:'departmentId',label:i.department},
+{key:'identityCategoryId',label:i.identityCategory},
+{key:'workGroupId',label:i.workGroup}
 ];
 
-function cloneRules(rules){
-return rules.map(rule=>{
-const clone={};
-Object.keys(rule).forEach(key=>{clone[key]=rule[key].slice();});
-return clone;
+function cloneRules(t){
+return t.map(a=>{
+const o={};
+Object.keys(a).forEach(key=>{o[key]=a[key].slice();});
+return o;
 });
 }
 
 Component({
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!canDiscard canEdit clear isCurrent render requireEdit')],
 options:{styleIsolation:'apply-shared'},
 properties:{snapshotId:{type:String,value:''},canEdit:{type:Boolean,value:false}},
 data:{copy,common,dimensions,opened:false,loading:false,saving:false,fields:[],fieldIndex:0,
@@ -34,7 +35,7 @@ snapshotId(){if(this._active)this.clear();}
 },
 lifetimes:{
 attached(){this._active=true;},
-detached(){this._active=false;orgSession.invalidateRequests(this);}
+detached(){this._active=false;e.invalidateRequests(this);}
 },
 pageLifetimes:{
 hide(){this._active=false;this.clear();},
@@ -42,184 +43,184 @@ show(){this._active=true;}
 },
 methods:{
 clear(){
-orgSession.invalidateRequests(this);
+e.invalidateRequests(this);
 this._snapshot=null;
 this._rules=[];
 this.setData({opened:false,loading:false,saving:false,fields:[],fieldIndex:0,
 groups:[],groupIndex:-1,dimensionIndex:0,options:[],dirty:false,reloadRequired:false,notice:'',savedAwaitingRead:false});
 },
-isCurrent(request){return this._active&&orgSession.isRequestCurrent(this,request);},
+isCurrent(c){return this._active&&e.isRequestCurrent(this,c);},
 canEdit(){return this.properties.canEdit&& !this.data.saving&& !this.data.loading&& !this.data.reloadRequired;},
 requireEdit(){
 if(!this._active||this.data.saving||this.data.loading||this.data.reloadRequired)return false;
 if(this.properties.canEdit)return true;
-showActionIssue('forbidden');
+h('forbidden');
 return false;
 },
 canDiscard(){
 if(!this.data.dirty||this.data.savedAwaitingRead)return Promise.resolve(true);
-return new Promise(resolve=>appToast.showModal({title:copy.discardTitle,content:copy.discardBody,
-confirmText:copy.discard,cancelText:copy.cancel,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));
+return new Promise(p=>appToast.showModal({title:copy.discardTitle,content:copy.discardBody,
+confirmText:copy.discard,cancelText:copy.cancel,success:b=>p(b.confirm),fail:()=>p(false)}));
 },
 select(fieldIndex){
-const field=this._snapshot&&this._snapshot.fields[fieldIndex];
-this._rules=field?cloneRules(field.rules):[];
+const d=this._snapshot&&this._snapshot.fields[fieldIndex];
+this._rules=d?cloneRules(d.rules):[];
 this.setData({fieldIndex,dimensionIndex:0});
 this.render(this._rules.length===1?0:-1);
 },
 render(groupIndex){
-const field=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
-const dimension=dimensions[this.data.dimensionIndex];
-const rule=this._rules[groupIndex];
-const missing=new Set(rule&&rule[dimension.key]||[]);
-const options=this._snapshot&&rule?this._snapshot.dimensions[dimension.key]||[]:[];
-const visible=[];
-for(const item of options){
-const checked=missing.delete(item.id);
-if(dimension.key==='workGroupId'&& !checked&& !workGroupScope.allowed(rule.departmentId,item))continue;
-visible.push({id:item.id,name:item.name,checked,
-departmentName:dimension.key==='workGroupId'?item.departmentName||'':''});
+const d=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
+const g=dimensions[this.data.dimensionIndex];
+const a=this._rules[groupIndex];
+const q=new Set(a&&a[g.key]||[]);
+const u=this._snapshot&&a?this._snapshot.dimensions[g.key]||[]:[];
+const j=[];
+for(const item of u){
+const checked=q.delete(item.id);
+if(g.key==='workGroupId'&& !checked&& !n.allowed(a.departmentId,item))continue;
+j.push({id:item.id,name:item.name,checked,
+departmentName:g.key==='workGroupId'?item.departmentName||'':''});
 }
 
-if((dimension.key==='departmentId'||dimension.key==='workGroupId')
-&&rule&&Array.isArray(this._snapshot.dimensions[dimension.key])){
-missing.forEach(id=>visible.push({id,name:authCopy.unavailableReference,checked:true,departmentName:''}));
+if((g.key==='departmentId'||g.key==='workGroupId')
+&&a&&Array.isArray(this._snapshot.dimensions[g.key])){
+q.forEach(id=>j.push({id,name:i.unavailableReference,checked:true,departmentName:''}));
 }
 this.setData({groupIndex,
 groups:this._rules.map((item,index)=>({index,text:copy.group(index+1)})),
-options:visible,
-dirty:Boolean(field&&JSON.stringify(this._rules)!==JSON.stringify(field.rules))});
+options:j,
+dirty:Boolean(d&&JSON.stringify(this._rules)!==JSON.stringify(d.rules))});
 },
 async toggle(){
 if(this.data.loading||this.data.saving)return;
-const request=orgSession.beginRequest(this,'applicabilityDecision');
+const c=e.beginRequest(this,'applicabilityDecision');
 if(this.data.opened&& !await this.canDiscard())return;
-if(!this.isCurrent(request))return;
+if(!this.isCurrent(c))return;
 if(this.data.opened){this.clear();return;}
 this.setData({opened:true});
 await this.load();
 },
 async load(){
-const request=orgSession.beginRequest(this,'applicabilityRead');
+const c=e.beginRequest(this,'applicabilityRead');
 this.setData({loading:true});
 try{
-const result=await callFunction({name:'getHrProfileFieldApplicability',data:{}});
-if(!this.isCurrent(request))return;
-if(result.status==='missing_template'){
+const b=await callFunction({name:'getHrProfileFieldApplicability',data:{}});
+if(!this.isCurrent(c))return;
+if(b.status==='missing_template'){
 this._snapshot=null;
 this._rules=[];
 this.setData({fields:[],groups:[],options:[],notice:copy.noTemplate,reloadRequired:false,savedAwaitingRead:false,dirty:false});
 return;
 }
-if(result.status!=='success')throw createResultError(result,copy.loadFailed);
-if(!result.snapshotId||(this.properties.snapshotId&&result.snapshotId!==this.properties.snapshotId)
-|| !Array.isArray(result.fields)|| !result.version|| !result.dimensions)throw new Error();
-const previous=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
-const index=previous?result.fields.findIndex(field=>field.id===previous.id):0;
-this._snapshot=result;
-this.setData({fields:result.fields.map(field=>({id:field.id,label:field.label})),
+if(b.status!=='success')throw createResultError(b,copy.loadFailed);
+if(!b.snapshotId||(this.properties.snapshotId&&b.snapshotId!==this.properties.snapshotId)
+|| !Array.isArray(b.fields)|| !b.version|| !b.dimensions)throw new Error();
+const r=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
+const index=r?b.fields.findIndex(d=>d.id===r.id):0;
+this._snapshot=b;
+this.setData({fields:b.fields.map(d=>({id:d.id,label:d.label})),
 notice:this.data.savedAwaitingRead?copy.saved:'',reloadRequired:false,savedAwaitingRead:false});
 this.select(Math.max(0,index));
 }catch(error){
-if(this.isCurrent(request))this.setData({reloadRequired:true,
+if(this.isCurrent(c))this.setData({reloadRequired:true,
 notice:this.data.savedAwaitingRead?copy.savedReadFailed:getErrorText(error,copy.loadFailed)});
 }finally{
-if(this.isCurrent(request))this.setData({loading:false});
+if(this.isCurrent(c))this.setData({loading:false});
 }
 },
 async reload(){
 if(this.data.loading||this.data.saving)return;
-const request=orgSession.beginRequest(this,'applicabilityDecision');
-if(!await this.canDiscard()|| !this.isCurrent(request))return;
+const c=e.beginRequest(this,'applicabilityDecision');
+if(!await this.canDiscard()|| !this.isCurrent(c))return;
 await this.load();
 },
 async discard(){
 if(this.data.loading||this.data.saving)return;
-const request=orgSession.beginRequest(this,'applicabilityDecision');
-if(!await this.canDiscard()|| !this.isCurrent(request))return;
+const c=e.beginRequest(this,'applicabilityDecision');
+if(!await this.canDiscard()|| !this.isCurrent(c))return;
 this.select(this.data.fieldIndex);
 await this.load();
 },
-async onFieldChange(event){
-const index=Number(event.detail.value);
+async onFieldChange(f){
+const index=Number(f.detail.value);
 if(this.data.loading||this.data.saving||this.data.reloadRequired|| !this.data.fields[index]||index===this.data.fieldIndex)return;
-const request=orgSession.beginRequest(this,'applicabilityDecision');
-if(!await this.canDiscard()|| !this.isCurrent(request))return;
+const c=e.beginRequest(this,'applicabilityDecision');
+if(!await this.canDiscard()|| !this.isCurrent(c))return;
 this.setData({notice:''});
 this.select(index);
 },
-toggleGroup(event){
-const index=Number(event.currentTarget.dataset.index);
+toggleGroup(f){
+const index=Number(f.currentTarget.dataset.index);
 if(!this._rules[index])return;
 this.setData({dimensionIndex:0});
 this.render(this.data.groupIndex===index? -1:index);
 },
-chooseDimension(event){
-const index=Number(event.detail.value);
+chooseDimension(f){
+const index=Number(f.detail.value);
 if(!dimensions[index])return;
 this.setData({dimensionIndex:index});
 this.render(this.data.groupIndex);
 },
-toggleOption(event){
+toggleOption(f){
 if(!this.requireEdit())return;
-const id=event.currentTarget.dataset.id;
-const rule=this._rules[this.data.groupIndex];
+const id=f.currentTarget.dataset.id;
+const a=this._rules[this.data.groupIndex];
 const key=dimensions[this.data.dimensionIndex].key;
-if(!rule|| !this.data.options.some(item=>item.id===id))return;
-const selected=rule[key]||[];
-const next=selected.indexOf(id)>=0?selected.filter(value=>value!==id):selected.concat(id);
-const commit=kept=>{
-if(this._rules[this.data.groupIndex]!==rule|| !this.requireEdit())return;
-if(next.length)rule[key]=next;
-else delete rule[key];
-if(key==='departmentId'&&kept!==rule.workGroupId){
-if(kept.length)rule.workGroupId=kept;
-else delete rule.workGroupId;
+if(!a|| !this.data.options.some(item=>item.id===id))return;
+const k=a[key]||[];
+const l=k.indexOf(id)>=0?k.filter(v=>v!==id):k.concat(id);
+const commit=m=>{
+if(this._rules[this.data.groupIndex]!==a|| !this.requireEdit())return;
+if(l.length)a[key]=l;
+else delete a[key];
+if(key==='departmentId'&&m!==a.workGroupId){
+if(m.length)a.workGroupId=m;
+else delete a.workGroupId;
 }
 this.render(this.data.groupIndex);
 };
-if(key==='departmentId')return workGroupScope.reconcile(next,rule.workGroupId,this._snapshot.dimensions.workGroupId,commit);
+if(key==='departmentId')return n.reconcile(l,a.workGroupId,this._snapshot.dimensions.workGroupId,commit);
 commit();
 },
 addGroup(){
 if(!this.requireEdit())return;
-if(this._rules.length>=32)return showActionIssue('invalid');
+if(this._rules.length>=32)return h('invalid');
 this._rules.push({});
 this.setData({dimensionIndex:0});
 this.render(this._rules.length-1);
 },
-removeGroup(event){
-const index=Number(event.currentTarget.dataset.index);
+removeGroup(f){
+const index=Number(f.currentTarget.dataset.index);
 if(!this.requireEdit())return;
-if(!this._rules[index])return showActionIssue('changed');
+if(!this._rules[index])return h('changed');
 this._rules.splice(index,1);
 this.render(-1);
 },
 async save(){
-const field=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
+const d=this._snapshot&&this._snapshot.fields[this.data.fieldIndex];
 if(this._active===false|| !this.data.dirty||this.data.loading||this.data.saving||this.data.reloadRequired)return;
-if(!this.canEdit())return showActionIssue('forbidden');
-if(!field)return showActionIssue('changed');
-if(this._rules.some(rule=> !Object.keys(rule).length)){this.setData({notice:copy.invalidGroup});return;}
-const request=orgSession.beginRequest(this,'applicabilityWrite');
+if(!this.canEdit())return h('forbidden');
+if(!d)return h('changed');
+if(this._rules.some(a=> !Object.keys(a).length)){this.setData({notice:copy.invalidGroup});return;}
+const c=e.beginRequest(this,'applicabilityWrite');
 this.setData({saving:true,notice:''});
 try{
-const result=await callFunction({name:'saveHrProfileFieldApplicability',data:{
+const b=await callFunction({name:'saveHrProfileFieldApplicability',data:{
 snapshotId:this._snapshot.snapshotId,version:this._snapshot.version,
-fieldIds:[field.id],rules:this._rules,operation:'replace'
+fieldIds:[d.id],rules:this._rules,operation:'replace'
 }});
-if(!this.isCurrent(request))return;
-if(result.status==='authorization_conflict'||result.status==='authorization_stale_reference'){
-this.setData({reloadRequired:true,notice:feedback.conflict});
+if(!this.isCurrent(c))return;
+if(b.status==='authorization_conflict'||b.status==='authorization_stale_reference'){
+this.setData({reloadRequired:true,notice:s.conflict});
 return;
 }
-if(result.status!=='success')throw createResultError(result,copy.saveFailed);
+if(b.status!=='success')throw createResultError(b,copy.saveFailed);
 this.setData({savedAwaitingRead:true});
 await this.load();
 }catch(error){
-if(this.isCurrent(request))this.setData({reloadRequired:true,notice:getErrorText(error,copy.saveFailed)});
+if(this.isCurrent(c))this.setData({reloadRequired:true,notice:getErrorText(error,copy.saveFailed)});
 }finally{
-if(this.isCurrent(request))this.setData({saving:false});
+if(this.isCurrent(c))this.setData({saving:false});
 }
 }
 }

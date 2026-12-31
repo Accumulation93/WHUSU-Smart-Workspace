@@ -6,6 +6,7 @@ const orgSession = require('../../../../../utils/orgSession');
 const { getErrorText, createResultError } = require('../../../../../utils/api');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('openStampGrants')],
   data: {
     stampCopy, stampLoadError: '', stampGrantVisible: false, stampGrantId: '', stampGrantContext: '',
     stampGrantOptions: [], stampGrantValue: [], stampGrantLoading: false, stampGrantSaving: false, stampGrantError: ''

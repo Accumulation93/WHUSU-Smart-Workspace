@@ -5,6 +5,7 @@ const { createAuthorizationSession } = require('../../../core/services/authoriza
 const { requireLegacyWrite } = require('../../../core/models/authorizationBusinessRoute');
 const { authorizationError } = require('../../../core/services/authorizationError');
 const { resource } = require('./venueBookingResource');
+const { LIST_COLUMNS } = require('./venueBooking');
 
 async function list(organizationId, reference, filters) {
   return pool.withTransaction(async connection => {
@@ -16,7 +17,8 @@ async function list(organizationId, reference, filters) {
     } else await requireLegacyWrite(connection, organizationId);
     // 岗位范围依赖不可变 JSON；先取组织内记录，逐条使用同一授权器过滤后再限制数量。
     // 不能先 LIMIT 后过滤，否则无权记录会挤掉有权记录；也不能将缺失岗位补成现任岗位。
-    let sql = `SELECT vb.*,v.name AS venue_name,v.location AS venue_location FROM venue_bookings vb
+    let sql = `SELECT ${LIST_COLUMNS}, vb.approval_flow_state_json, v.name AS venue_name, v.location AS venue_location
+      FROM venue_bookings vb
       JOIN venues v ON v.id=vb.venue_id JOIN organizations authorized_org ON authorized_org.id=?
         AND (vb.creator_org_id=authorized_org.id OR vb.approval_org_id=authorized_org.id) WHERE 1=1`;
     const params = [organizationId];
@@ -33,17 +35,21 @@ async function list(organizationId, reference, filters) {
       const pageParams = cursor ? params.concat([cursor.time_start, cursor.time_start, cursor.id]) : params;
       const [rows] = await connection.query(pageSql, pageParams);
       for (const row of rows) {
-        if (!session || session.check({ capability: 'venue.bookings.read', resource: resource(row, organizationId),
-          businessAllowed: true, legacyAllowed: false }).allowed) visible.push(row);
+        const booking = session && resource(row, organizationId);
+        if (!session || session.check({ capability: 'venue.bookings.read', resource: booking,
+          businessAllowed: true, legacyAllowed: false }).allowed) visible.push({ row, booking });
         if (visible.length === 200) break;
       }
       if (rows.length < 200 || !session) break;
       cursor = rows[rows.length - 1];
     }
-    return visible.map(row => ({ ...row, authorizationCanDelete: session ? session.check({ capability: 'venue.bookings.delete',
-      resource: resource(row, organizationId), businessAllowed: true, legacyAllowed: false }).allowed : false,
-    authorizationCanApprove: !session || session.check({ capability: 'venue.bookings.approve',
-      resource: resource(row, organizationId), businessAllowed: true, businessGranted: true, legacyAllowed: false }).allowed }));
+    return visible.map(({ row, booking }) => ({
+      ...row,
+      authorizationCanDelete: session ? session.check({ capability: 'venue.bookings.delete',
+        resource: booking, businessAllowed: true, legacyAllowed: false }).allowed : false,
+      authorizationCanApprove: !session || session.check({ capability: 'venue.bookings.approve',
+        resource: booking, businessAllowed: true, businessGranted: true, legacyAllowed: false }).allowed
+    }));
   });
 }
 
@@ -56,16 +62,24 @@ async function filterRelated(organizationId, reference, entries, history) {
     }
     if (reference.organizationId !== organizationId) throw authorizationError('authorization_forbidden');
     const session = await createAuthorizationSession(connection, reference, { lock: true });
-    const visible = entries.filter(row => session.check({ capability: 'venue.bookings.read', resource: resource(row, organizationId),
-      businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed
-      && (!history || session.check({ capability: 'venue.approvalHistory.read',
-        resource: { ...resource(row, organizationId), type: 'venue.approvalHistory' },
-        businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed));
-    return history ? visible : visible.map(row => ({ ...row,
-      authorizationCanCancel: session.check({ capability: 'venue.bookings.cancel', resource: resource(row, organizationId),
+    const visible = [];
+    for (const row of entries) {
+      // 每条申请的历史资料只解析一次。各动作仍分别判断，审批历史仍使用专属资源类型。
+      const booking = resource(row, organizationId);
+      if (!session.check({ capability: 'venue.bookings.read', resource: booking,
+        businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed) continue;
+      if (!history) visible.push({ row, booking });
+      else if (session.check({ capability: 'venue.approvalHistory.read',
+        resource: { ...booking, type: 'venue.approvalHistory' },
+        businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed) visible.push(row);
+    }
+    return history ? visible : visible.map(({ row, booking }) => ({
+      ...row,
+      authorizationCanCancel: session.check({ capability: 'venue.bookings.cancel', resource: booking,
         businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed,
-      authorizationCanEnd: session.check({ capability: 'venue.bookings.update', resource: resource(row, organizationId),
-        businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed }));
+      authorizationCanEnd: session.check({ capability: 'venue.bookings.update', resource: booking,
+        businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed
+    }));
   });
 }
 

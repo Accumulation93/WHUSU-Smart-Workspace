@@ -90,14 +90,6 @@ function toAssignmentSnapshot(assignment) {
   };
 }
 
-function overlayStoredSnapshot(current, stored) {
-  const result = Object.assign({}, current);
-  Object.keys(stored || {}).forEach(function(key) {
-    if (safeString(stored[key])) result[key] = stored[key];
-  });
-  return result;
-}
-
 function assignmentSelectSql(includeNatureLabel) {
   return `SELECT ma.id AS assignment_id, ma.membership_id, ma.org_id,
        ${includeNatureLabel ? assignmentNatureLabelSql('ma') + ',' : ''}
@@ -175,16 +167,16 @@ async function listActiveAssignmentsByOrg(orgId, conn, includeNatureLabel = fals
   });
 }
 
-async function resolveCurrentActorAssignment(actor, orgId) {
+async function resolveCurrentActorAssignment(actor, orgId, conn) {
   if (!actor || actor.type !== 'user') return null;
   // 统一认证明确选择了“仅组织成员”上下文时，不得偷偷回退到某个岗位。
   if (safeString(actor.contextId) && !safeString(actor.assignmentId)) return null;
   const targetOrgId = safeString(orgId);
   let assignment = null;
   if (safeString(actor.assignmentId)) {
-    assignment = await loadAssignmentById(actor.assignmentId, targetOrgId, true);
+    assignment = await loadAssignmentById(actor.assignmentId, targetOrgId, true, conn);
   } else {
-    const compatible = await listActiveAssignmentsByLegacyHrId(actor.id, targetOrgId);
+    const compatible = await listActiveAssignmentsByLegacyHrId(actor.id, targetOrgId, conn);
     assignment = compatible.length === 1 ? compatible[0] : null;
   }
   if (!assignment) return null;
@@ -229,17 +221,20 @@ async function resolveBookingApplicantAssignments(bookings) {
   return result;
 }
 
-// 历史名称只供详情展示，不能反向成为审批规则或岗位历史授权。
+// 旧单历史名称只供展示，不能反向成为审批规则或岗位历史授权。
+function legacyApplicantDisplay(booking) {
+  if (!booking || booking.creator_type === 'admin') return null;
+  const raw = parseObject(booking.creator_context_snapshot);
+  const stored = normalizeAssignment(Object.assign({}, raw, {
+    identityCategoryName: firstString(raw, ['identityCategoryName', 'identityCategory', 'identityName', 'identity_name', 'identity'])
+  }));
+  if (stored.organizationId !== safeString(booking.creator_org_id)) return null;
+  return stored.departmentName && stored.identityCategoryName ? stored : null;
+}
+
 function bookingApplicantDisplay(booking, assignment) {
   const complete = Boolean(assignment && assignment.historicalSnapshotComplete);
-  const raw = parseObject(booking && booking.creator_context_snapshot);
-  const stored = normalizeAssignment(Object.assign({},raw,{
-    identityCategoryName:firstString(raw,['identityCategoryName','identityCategory','identityName','identity_name','identity'])
-  }));
-  const compatible = booking && booking.creator_type !== 'admin'
-    && stored.organizationId === safeString(booking.creator_org_id)
-    && stored.departmentName && stored.identityCategoryName;
-  const value = complete ? assignment : (compatible ? stored : null);
+  const value = complete ? assignment : legacyApplicantDisplay(booking);
   return {
     name: safeString(value && value.personName),
     department: safeString(value && value.departmentName),

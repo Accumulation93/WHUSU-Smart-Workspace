@@ -16,11 +16,29 @@ test('notification stays unread when its detail cannot be opened', async ({ page
 });
 
 test('business rejection does not show approval success', async ({ page }) => {
-  await mockApi(page, { detail: { canApproveCurrentStep: true } });
-  await page.route('**/api/approveStep', route => route.fulfill({ json: { status: 'forbidden', message: 'approval denied' } }));
+  const detail = { canApproveCurrentStep: true };
+  const api = await mockApi(page, { detail });
+  let writes = 0;
+  await page.route('**/api/approveStep', route => {
+    writes++;
+    return route.fulfill({ json: { status: 'forbidden', message: 'approval denied' } });
+  });
   await page.goto('/web/audit/submission/submission-1');
-  await page.getByRole('button', { name: copy.audit.actionApprove, exact: true }).click();
+  const approve = page.getByRole('button', { name: copy.audit.actionApprove, exact: true });
+  await approve.click();
+  await expect(page.getByRole('alert')).toHaveText(feedback.writeRejected);
+  await expect(page.getByText(feedback.forbidden)).toHaveCount(0);
+  await expect(page.getByText('approval denied')).toHaveCount(0);
+  await expect(page.getByText(copy.audit.approveDone, { exact: true })).toHaveCount(0);
+  await expect(approve).toBeEnabled();
+  expect(writes).toBe(1);
+  expect(callsOf(api.calls, 'getSubmissionDetail')).toHaveLength(2);
+  detail.canApproveCurrentStep = false;
+  await approve.click();
   await expect(page.getByText(feedback.forbidden)).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  expect(writes).toBe(2);
+  expect(callsOf(api.calls, 'getSubmissionDetail')).toHaveLength(3);
   await expect(page.getByText('approval denied')).toHaveCount(0);
   await expect(page.getByText(copy.audit.approveDone, { exact: true })).toHaveCount(0);
 });

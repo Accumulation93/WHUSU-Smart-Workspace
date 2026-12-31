@@ -32,11 +32,14 @@
         </WrappingSelect>
       </label>
 
-      <div class="panel-head">
-        <span class="section-title">
-          {{ isNotificationTab ? copy.messages.view.notifications : copy.messages.view.todos }}
-        </span>
-        <span v-if="hasNotifications && !notice" class="row row-wrap">
+      <div class="panel-head row-wrap">
+        <div class="row row-wrap">
+          <span v-if="!isNotificationTab || !showTabs || !listBoard" class="section-title">
+            {{ isNotificationTab ? copy.messages.view.notifications : copy.messages.view.todos }}
+          </span>
+          <MetricBoard v-if="listBoard" :model="listBoard" />
+        </div>
+        <span v-if="hasNotifications && !notice" class="row row-wrap message-actions">
           <button
             v-if="unreadCount > 0"
             type="button"
@@ -110,6 +113,9 @@ import { useMessageRefresh } from '@/runtime/messageRefresh.js';
 import { useRoute, useRouter } from 'vue-router';
 import WrappingSelect from '@/components/WrappingSelect.vue';
 import MessageRow from '@/components/MessageRow.vue';
+import MetricBoard from '@/components/MetricBoard.vue';
+import { messageCounts, todoOverview, notificationOverview } from '@/shared/messageFactsView.js';
+import messagesCopy from '@/locales/zh-CN/shared/messages.js';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
@@ -118,6 +124,7 @@ import { openMessageTarget } from '@/runtime/messageNavigation.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const PAGE_SIZE = 20;
+const MAX_NOTIFICATION_PAGE = 50;
 
 const route = useRoute();
 const router = useRouter();
@@ -129,7 +136,7 @@ const tabs = [
 
 const activeTab = ref(route.query.tab === 'notifications' ? 'notifications' : 'todos');
 function newList() {
-  return { items: [], nextCursor: '', total: 0, unreadCount: 0, reading: '', loadNotice: '', actionNotice: '', serial: 0 };
+  return { items: [], nextCursor: '', total: 0, unreadCount: 0, board: null, reading: '', loadNotice: '', actionNotice: '', serial: 0 };
 }
 
 const lists = ref({ todos: newList(), notifications: newList() });
@@ -144,6 +151,7 @@ const noticeBox = ref(null);
 const organizationId = ref('');
 const organizations = ref(session.organizations);
 const actionBusy = ref(false);
+const listBoard = computed(() => !notice.value && !actionBusy.value && reading.value !== 'first' ? selected.value.board : null);
 const busy = computed(() => actionBusy.value || reading.value === 'more' || reading.value === 'first');
 
 function available(list) {
@@ -194,6 +202,16 @@ function showNoticeInView() {
   nextTick(() => noticeBox.value?.scrollIntoView({ block: 'nearest' }));
 }
 
+function notificationPageChanged(previous, counts, rows, result) {
+  if (!counts) return false;
+  if (previous && (previous.total !== counts.total || previous.unreadCount !== counts.unreadCount)) return true;
+  const loaded = rows.length + result.items.length;
+  if (result.nextCursor) return loaded >= counts.total;
+  if (loaded !== counts.total) return true;
+  const unread = (count, row) => count + Number(row.isRead === false);
+  return rows.reduce(unread, 0) + result.items.reduce(unread, 0) !== counts.unreadCount;
+}
+
 async function loadList(mode = 'first', actionMessage = '', target = activeTab.value) {
   const more = mode === 'more';
   const refresh = mode === 'refresh';
@@ -202,19 +220,23 @@ async function loadList(mode = 'first', actionMessage = '', target = activeTab.v
   const current = beginRequest(target, list);
   list.reading = mode;
   const org = organizationId.value;
-  const wanted = refresh ? Math.max(PAGE_SIZE, list.items.length) : 0;
+  const requested = Math.max(PAGE_SIZE, list.items.length + (more ? PAGE_SIZE : 0));
+  const rebuildSize = Math.ceil(requested / PAGE_SIZE) * PAGE_SIZE;
   const incoming = [];
   let cursor = more ? list.nextCursor : '';
+  let counts = more && target === 'notifications' && list.total ? list : null;
+  let rebuilding = false;
   let result;
   if (!refresh) {
     list.loadNotice = '';
     list.actionNotice = actionMessage;
   }
   try {
-    do {
+    while (true) {
       result = requireSuccess(await callApi(endpointFor(target), {
-        limit: PAGE_SIZE, organizationId: org,
-        ...(cursor ? { cursor } : {}), ...(!more ? { refresh: true } : {})
+        limit: rebuilding ? Math.min(MAX_NOTIFICATION_PAGE, rebuildSize - incoming.length) : PAGE_SIZE,
+        organizationId: org,
+        ...(cursor ? { cursor } : {}), ...(!more || rebuilding ? { refresh: true } : {})
       }));
       if (!current()) return;
       if (!Array.isArray(result.items) || (result.nextCursor && (!result.items.length || result.nextCursor === cursor))) {
@@ -230,17 +252,37 @@ async function loadList(mode = 'first', actionMessage = '', target = activeTab.v
         list.loadNotice = copy.messages.partialOrganizationLoading;
         return;
       }
+      if (target === 'notifications') {
+        const prior = more && !rebuilding ? list.items : incoming;
+        const latest = messageCounts(result, true);
+        if ((cursor || rebuilding) && notificationPageChanged(counts, latest, prior, result)) {
+          if (rebuilding) {
+            list.loadNotice = copy.messages.retryLater;
+            return;
+          }
+          rebuilding = true;
+          counts = null;
+          cursor = '';
+          incoming.length = 0;
+          continue;
+        }
+        counts = latest;
+      }
       incoming.push(...result.items);
       cursor = result.nextCursor || '';
-    } while (cursor && incoming.length < wanted);
+      if (!cursor || (!refresh && !rebuilding) || incoming.length >= requested) break;
+    }
 
     if (Array.isArray(result.organizations)) organizations.value = result.organizations;
     list.loadNotice = isPartial(result) ? copy.messages.partialOrganizationLoading : '';
-    if (more) list.items.push(...incoming);
+    if (more && !rebuilding) list.items.push(...incoming);
     else if (!refresh || JSON.stringify(list.items) !== JSON.stringify(incoming)) list.items = incoming;
     list.nextCursor = cursor;
     list.total = Number(result.total || 0);
     list.unreadCount = Number(result.unreadCount || 0);
+    list.board = target === 'notifications'
+      ? notificationOverview(counts, messagesCopy)
+      : todoOverview(messageCounts(result, false));
   } catch (error) {
     if (!current()) return;
     if (more && error.status === 'cursor_expired') return loadList('first', '', target);
@@ -328,6 +370,7 @@ useMessageRefresh(() => {
 </script>
 
 <style scoped>
+.message-actions { margin-left: auto; }
 .message-scope {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

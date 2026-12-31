@@ -1,6 +1,7 @@
 'use strict';
 
 const pool = require('../../config/db');
+const { boundedInteger } = require('../../config/boundedInteger');
 const securityCopy = require('../../locales/zh-CN/core/security');
 
 const DEFAULT_LIMITS = Object.freeze({
@@ -17,12 +18,6 @@ class UploadQuotaError extends Error {
     this.code = code;
     this.status = code;
   }
-}
-
-function boundedInteger(value, fallback, minimum, maximum) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) return fallback;
-  return parsed;
 }
 
 function loadLimits(env) {

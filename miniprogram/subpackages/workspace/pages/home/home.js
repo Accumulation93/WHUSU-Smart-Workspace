@@ -25,7 +25,7 @@ const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetr
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
 const { managementTabAllowed, hasCapability } = require('../../../../utils/authorizationAccessView');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
-const { formatDateOnly, getSystemDate } = require('../../../../utils/dateTime');
+const { getSystemDate } = require('../../../../utils/dateTime');
 const {
   formatDateTextOnly,
   normalizeDateLiteral,
@@ -147,6 +147,24 @@ function decorateScoringTarget(item) {
     assignmentLabel: typeof label === 'string' ? label : snapshot.assignmentLabel
   }, target.name);
   return target;
+}
+
+// 从评分页返回后仍以最新名单为准。分组、成员或顺序改变时整体替换，否则只下发内容变化的行。
+function scoringTargetPatch(previous, targetGroups) {
+  if (previous.length !== targetGroups.length) return { targetGroups };
+  const patch = {};
+  for (let i = 0; i < targetGroups.length; i++) {
+    const before = previous[i];
+    const { identity, targets } = targetGroups[i];
+    if (before.identity !== identity || before.targets.length !== targets.length) return { targetGroups };
+    for (let j = 0; j < targets.length; j++) {
+      const row = targets[j];
+      const old = before.targets[j];
+      if (old.id !== row.id) return { targetGroups };
+      if (JSON.stringify(old) !== JSON.stringify(row)) patch['targetGroups[' + i + '].targets[' + j + ']'] = row;
+    }
+  }
+  return patch;
 }
 
 function clearPublicationRows(page) {
@@ -496,7 +514,7 @@ function validateProfileField(field = {}, rawValue) {
 }
 
 Page({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('changeResultGroupPage copyAccountRecoveryCode goAuditVerification goLogin goMyApprovalHistory goMySubmissions goPendingApprovals goPortal hideAccountRecoveryCode loadScoringActivities onHrProfileDateChange onHrProfileDateTimeChange onHrProfileOptionChange onLoad onReachBottom onResultFilterClear onResultFilterDepartment onResultFilterGrade onResultFilterIdentity onResultFilterObjectGroup onResultFilterWorkGroup onResultSearchClear openUserDesignation refreshMeritAfterSave retryPublication retryScoreTargets retryUserHrProfile retryWorkspaceAccess revokeAccountDevice rotateAccountRecoveryCode saveAccountPassphrase selectTarget submitHrProfile switchUserTab toggleResultGroup'), pageKeyboardBehavior],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度；
   // Pad 横屏的页签会在页面里吸顶，它的 top 也要跟着顶栏下移。
   applyNavigationBarMetrics() {
@@ -774,7 +792,13 @@ Page({
           heroSubtitle: this._subAppLabel || ''
         });
 
-        if (restored) this.refreshAuditEntry();
+        if (restored) {
+          this.refreshAuditEntry();
+          if (this._subApp === 'hr') {
+            this.loadUserHrProfile();
+            this.loadAccountSecurity();
+          }
+        }
       }
     }).catch(() => {});
   },
@@ -1305,7 +1329,7 @@ Page({
       user: currentUser,
       heroName: currentUser ? currentUser.name : this.data.heroName,
       heroIdentity: getDisplayIdentity(currentUser, 'user'),
-      targetGroups,
+      ...(settings.preserveExisting ? scoringTargetPatch(this.data.targetGroups, targetGroups) : { targetGroups }),
       targetsRetry: false,
       targetsEmptyText: targets.length ? '' : copy.text.noVisibleTargets,
       scoringStats: {

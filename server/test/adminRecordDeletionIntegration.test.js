@@ -39,7 +39,8 @@ const password = crypto.randomBytes(32).toString('hex');
       await fixture.query(workContextMigration); await fixture.query(workContextMigration);
     } finally { await fixture.end(); }
     Object.assign(process.env, { DB_HOST: configuration.host, DB_PORT: String(configuration.port), DB_USER: user,
-      DB_PASSWORD: password, DB_NAME: databaseName, AUDIT_UPLOAD_DIR: root });
+      DB_PASSWORD: password, DB_NAME: databaseName, AUDIT_UPLOAD_DIR: root,
+      AUTH_IDENTITY_SECRET: crypto.randomBytes(32).toString('hex') });
     pool = require('../src/config/db');
     await pool.query("INSERT INTO persons (id,name,student_id,normalized_student_id) VALUES ('person','隔离管理员','TEST-DELETE','TEST-DELETE')");
     await pool.query("INSERT INTO accounts (id,person_id) VALUES ('account','person')");
@@ -163,6 +164,15 @@ const password = crypto.randomBytes(32).toString('hex');
     const [[answerRows]] = await pool.query("SELECT COUNT(*) AS total FROM score_answers WHERE record_id = 'score'");
     const [[scoreAudit]] = await pool.query("SELECT COUNT(*) AS total FROM admin_record_deletions WHERE record_type = 'score' AND record_id = 'score'");
     assert.equal(Number(scoreRows.total), 0); assert.equal(Number(answerRows.total), 0); assert.equal(Number(scoreAudit.total), 1);
+    const checkRevoked = async id => {
+      const [events] = await pool.query('SELECT * FROM scoring_audit_history WHERE org_id=? AND record_id=?', ['org', id]);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].event_type, 'revoke');
+      assert.deepEqual(events[0].before_answers, [[1, 4, false]]);
+      assert.equal(events[0].after_answers, null);
+      assert.equal(require('../src/modules/scoring/models/scoreAuditHistory').verify(events[0]), true);
+    };
+    await checkRevoked('score');
 
     await pool.query("INSERT INTO admin_info (id,name,org_id) VALUES ('target-admin','隔离被授权人','org')");
     const grantBody = { adminId: 'target-admin', permissions: { 'audit.submissions_delete': true } };
@@ -223,6 +233,7 @@ const password = crypto.randomBytes(32).toString('hex');
     assert.equal(ordinaryScore.body.status,'success',JSON.stringify(ordinaryScore));
     assert.equal((await pool.query("SELECT id FROM score_records WHERE id='ordinary-score'"))[0].length,0);
     assert.equal((await pool.query("SELECT id FROM score_answers WHERE record_id='ordinary-score'"))[0].length,0);
+    await checkRevoked('ordinary-score');
     const [ordinaryDeletions]=await pool.query("SELECT operator_assignment_id FROM admin_record_deletions WHERE record_id IN ('ordinary-booking','ordinary-score')");
     assert.equal(ordinaryDeletions.length,2);
     assert(ordinaryDeletions.every(row=>row.operator_assignment_id==='ordinary-assignment'));

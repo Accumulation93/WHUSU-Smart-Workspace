@@ -3,25 +3,15 @@
 const fs = require('fs');
 const path = require('path');
 const pool = require('../../../config/db');
+const { boundedInteger } = require('../../../config/boundedInteger');
 const { logger } = require('../../../utils/logger');
 const { UPLOAD_DIR } = require('../utils/fileSecurity');
-const { recoverPendingAuditFileCommits } = require('./auditFileCommitCoordinator');
+const { recoverPendingAuditFileCommits, isInsideRoot } = require('./auditFileCommitCoordinator');
 const signingEvidence = require('../models/signingEvidence');
 
 const DEFAULT_ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const ATTACHMENT_EXTENSION = /\.(?:png|jpe?g|webp|pdf)$/i;
-
-function boundedDuration(value, fallback, minimum, maximum) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) return fallback;
-  return parsed;
-}
-
-function isInsideRoot(rootDir, candidatePath) {
-  const relative = path.relative(rootDir, candidatePath);
-  return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
 
 function safeChmod(targetPath, mode, report) {
   try {
@@ -115,13 +105,13 @@ function createAuditFileStorageMaintenance(options) {
   const database = config.database || pool;
   const rootDir = path.resolve(config.uploadDir || UPLOAD_DIR);
   const serviceLogger = config.logger || logger;
-  const orphanGraceMs = boundedDuration(
+  const orphanGraceMs = boundedInteger(
     config.orphanGraceMs || process.env.AUDIT_ORPHAN_GRACE_MS,
     DEFAULT_ORPHAN_GRACE_MS,
     60 * 60 * 1000,
     30 * 24 * 60 * 60 * 1000
   );
-  const intervalMs = boundedDuration(
+  const intervalMs = boundedInteger(
     config.intervalMs || process.env.AUDIT_STORAGE_MAINTENANCE_INTERVAL_MS,
     DEFAULT_MAINTENANCE_INTERVAL_MS,
     60 * 1000,

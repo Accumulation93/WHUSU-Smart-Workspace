@@ -16,7 +16,7 @@ const candidates = [{ personId: 'p1', name: '同名成员', assignment: {
 function evaluate(file, extras, resolver) {
   const absolute = path.join(root, file), localRequire = createRequire(absolute), module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(absolute, 'utf8'), { module, exports: module.exports, console, ...extras,
-    require(name) { return resolver(name, localRequire); }
+    require(name) { return name.endsWith('/operationEvents') ? localRequire(name) : resolver(name, localRequire); }
   }, { filename: absolute });
   return module.exports;
 }
@@ -108,8 +108,14 @@ async function verifyPendingPanel() {
   panel.closeNextApproverPicker();
   assert.deepEqual(clone(panel.data.nextApproverAssignmentIds), ['a1', 'a2']);
   panel.confirmNextApprovers({ detail: { keys: [], items: [] } });
+  assert.deepEqual(clone(panel.data.nextApproverAssignmentIds), ['a1', 'a2'], '取消后的确认不能清空已选岗位');
+  await panel.openNextApproverPicker();
+  panel.confirmNextApprovers({ detail: { keys: [], items: [] } });
   assert.equal(panel.data.nextApproverSelections.length, 0);
   assert.equal(panel.data.nextApproverAssignmentIds.length, 0);
+  panel.confirmNextApprovers({ detail: selected });
+  assert.equal(panel.data.nextApproverAssignmentIds.length, 0, '关闭后重复确认不能回写旧岗位');
+  await panel.openNextApproverPicker();
   panel.confirmNextApprovers({ detail: selected });
   await panel.submitApproval();
   assert.equal(reads, 1);

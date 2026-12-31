@@ -43,7 +43,10 @@
       </section>
 
       <p v-if="loadNotice" role="alert" class="notice-line audit-alert">{{ loadNotice }} <button class="btn-quiet" :disabled="loading || submitting" @click="load">{{ signing.retry }}</button></p>
-      <p v-else-if="actionNotice?.target === 'handled'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
+      <p v-else-if="actionNotice?.target === 'decision'" role="alert" class="notice-line audit-alert stack-tight">
+        <strong v-if="actionNotice.title">{{ actionNotice.title }}</strong>
+        <span>{{ actionNotice.text }}</span>
+      </p>
 
       <section v-if="directSteps.length" class="card stack">
         <div v-if="directMaterialSteps.length" class="stack-tight">
@@ -221,12 +224,13 @@ import requestFeedback from '@/locales/zh-CN/shared/requestFeedback.js';
 import nativeCopy from '@/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import { clone, nextLayerOrder, prepareSignatureWidths } from '@/shared/auditInk.js';
 import { auditRequests } from '@/runtime/auditRequests.js';
+import { notifySubmissionRead } from '@/runtime/useAuditList.js';
 import signing from '@/locales/zh-CN/shared/auditSigning.js';
 import directCopy from '@/locales/zh-CN/shared/approvalDirect.js';
 import { signingAssets } from '@/runtime/signingAssets.js';
 import { addMaterial as recordMaterial, deleteLayer } from '@/shared/auditInk.js';
 import { signingDrafts, stepDraft, setSigningHandoff } from '@/runtime/signingDrafts.js';
-import { presentAuditSubmitter, presentAuditStep, groupAuditRounds, materialsOfAuditDraft, auditMaterialInput, missingAuditMaterial } from '@/shared/auditStepView.js';
+import { presentAuditSubmitter, presentAuditStep, groupAuditRounds, materialsOfAuditDraft, auditMaterialInput, missingAuditMaterial, reviewRejectedDecision, reviewedStepTitle } from '@/shared/auditStepView.js';
 import { auditAssignmentLabel, auditSnapshotTags, isAuditAdministrativeContext } from '@/runtime/auditAssignmentLabel.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
@@ -256,6 +260,7 @@ const loadNotice = ref('');
 const readFailed = ref(false);
 let pendingReadNotice = '';
 let approvalAlreadyHandled = false;
+let rejectedDecision = null;
 const approveComment = ref('');
 const rejectReason = ref('');
 const draft=ref(null), materialFile=ref(null), materialKind=ref(''), stampDirectory=ref(null), roundExpanded=ref({});
@@ -289,8 +294,8 @@ function revealNotice() {
     detailPage.value?.querySelector('.audit-alert')?.scrollIntoView({ block: 'nearest' });
   });
 }
-function showActionNotice(target, text, fileId = null) {
-  actionNotice.value = text ? { target, text, fileId } : null;
+function showActionNotice(target, text, fileId = null, title = '') {
+  actionNotice.value = text ? { target, text, fileId, title } : null;
   if (text) revealNotice();
 }
 function openSigning(file,mode,active,rollback){if(!draft.value || draft.value.locked || readFailed.value || submitting.value)return;setSigningHandoff({draft:draft.value,file,mode,active,rollback,submissionId:submission.value.id,stepId:activeStep.value.id,round:activeStep.value.round||1,directApproval:!!selectedDirectStep.value,back:signingBackRoute()});router.push({name:'auditSigning'});}
@@ -544,12 +549,24 @@ function activateStepDraft(request) {
   }
 }
 
+let pendingOpened = null;
+function confirmVisibleDetail() {
+  if (document.hidden || !pendingOpened) return;
+  const opened = pendingOpened;
+  pendingOpened = null;
+  opened();
+}
+
 async function load() {
+  const check = rejectedDecision;
+  if (check && !check.sameScope()) return;
   const request=++requestSequence;
+  pendingOpened = null;
   const submissionId = route.params.id;
   const contextId = session.context?.contextId;
+  const organizationId = session.context?.organizationId;
   const current = () => alive && request === requestSequence && contextId === session.context?.contextId
-    && submissionId === route.params.id;
+    && organizationId === session.context?.organizationId && submissionId === route.params.id && (!check || check.sameScope());
   loading.value = !detail.value;
   readFailed.value = true;
   loadNotice.value = '';
@@ -559,25 +576,48 @@ async function load() {
     if (!current()) return;
     requireSuccess(result, copy.audit.loadFailed);
     if (!submissionId || result.submission?.id !== submissionId) throw new Error(copy.audit.loadFailed);
+    const review = check && reviewRejectedDecision(result, check);
+    if (review === 'incomplete') throw new Error(copy.audit.loadFailed);
     const previousStep = activeStep.value;
     detail.value = result;
-    if (previousStep?.id !== activeStep.value?.id || previousStep?.round !== activeStep.value?.round) rejectReason.value = '';
-    activateStepDraft(request);
-    if (approvalAlreadyHandled) showActionNotice('handled', nativeCopy.approvalAlreadyHandled);
+    loading.value = false;
+    if (review === 'editable') {
+      showActionNotice(check.target, check.message);
+    } else {
+      if (check || previousStep?.id !== activeStep.value?.id || previousStep?.round !== activeStep.value?.round) rejectReason.value = '';
+      activateStepDraft(request);
+      if (approvalAlreadyHandled || review === 'handled') {
+        const title = reviewedStepTitle(check?.step, activeStep.value, nativeCopy);
+        showActionNotice('decision', nativeCopy.approvalAlreadyHandled, null, title);
+      } else if (review === 'denied') showActionNotice('decision', requestFeedback.forbidden);
+      else if (review === 'replaced') showActionNotice('decision', requestFeedback.writeRejected);
+    }
+    rejectedDecision = null;
     approvalAlreadyHandled = false;
     pendingReadNotice = '';
     readFailed.value = false;
-    loading.value = false;
     await nextTick();
     if (!current()) return;
-    if (notificationReceipt) await completeMessageReceipt(route);
-    if (!current()) return;
-    try {
-      await callApi('markSubmissionRead', { submissionId });
-    } catch (_) {}
+    const { status, currentStepIndex, updatedAt } = result.submission;
+    pendingOpened = () => {
+      if (!current()) return;
+      if (result.userIsSubmitter === true && status && Number.isInteger(currentStepIndex) && currentStepIndex >= 0) {
+        const context = session.context;
+        callApi('markSubmissionRead', { submissionId, readState: { status, currentStepIndex } }).then(response => {
+          if (response?.status === 'success') notifySubmissionRead(context, { id: submissionId, status, currentStepIndex, updatedAt });
+        }).catch(() => {});
+      }
+      if (notificationReceipt) completeMessageReceipt(route);
+    };
+    confirmVisibleDetail();
   } catch (error) {
     if (!current()) return;
-    loadNotice.value = pendingReadNotice || errorText(error, copy.audit.loadFailed);
+    if (check && ['forbidden', 'not_found'].includes(error?.status)) {
+      detail.value = null;
+      loadNotice.value = requestFeedback.resourceUnavailable;
+    } else {
+      loadNotice.value = check ? copy.audit.loadFailed : pendingReadNotice || errorText(error, copy.audit.loadFailed);
+    }
   } finally {
     if (current()) {
       loading.value = false;
@@ -586,14 +626,30 @@ async function load() {
   }
 }
 
-async function writeAction(name, data) {
+function decisionScope(step) {
+  const context = session.context, user = session.user, submissionId = route.params.id;
+  const sameScope = () => alive && session.context === context && session.user === user && route.params.id === submissionId;
+  const sequence = requestSequence;
+  return { step, submissionId, files: files.value, sameScope,
+    current: () => sameScope() && sequence === requestSequence && activeStep.value === step && !selectedDirectStep.value };
+}
+
+async function writeAction(name, data, decision) {
   try {
-    const result = requireSuccess(await callApi(name, data));
+    const result = requireSuccess(await callApi(name, data), decision ? requestFeedback.writeRejected : undefined);
+    if (decision && !decision.current()) return false;
     approvalAlreadyHandled = result.idempotent === true && name !== 'withdrawSubmission';
     pendingReadNotice = approvalAlreadyHandled ? nativeCopy.approvalAlreadyHandled : signing.pendingRead;
     return true;
   } catch (error) {
-    if (!auditResultUnknown(error) && error?.statusCode !== 408 && error?.status !== 'error') throw error;
+    if (decision && !decision.current()) return false;
+    if (!auditResultUnknown(error) && error?.statusCode !== 408 && error?.status !== 'error') {
+      if (!decision || !['forbidden', 'invalid_state', 'state_changed'].includes(error?.status)) throw error;
+      rejectedDecision = { ...decision, target: name === 'approveStep' ? 'approve' : 'reject',
+        message: error.code && error.code !== error.status ? errorText(error, requestFeedback.writeRejected) : requestFeedback.writeRejected };
+      await load();
+      return false;
+    }
     pendingReadNotice = name === 'withdrawSubmission' ? nativeCopy.copy_14ebfed982 : nativeCopy.copy_0531ed9e78;
     readFailed.value = true;
     loadNotice.value = pendingReadNotice;
@@ -649,12 +705,13 @@ async function onApprove() {
   if ((['stamp','estamp'].includes(step.actionType) || (step.actionType === 'both' && hasSignature)) && !hasStamp) return showActionNotice('approve', nativeCopy.copy_472d3dfdab);
   if (step.actionType === 'either' && !hasSignature && !hasStamp) return showActionNotice('approve', signing.eitherRequired);
   if (step.actionType === 'both' && !hasSignature && !hasStamp) return showActionNotice('approve', nativeCopy.copy_448b029911);
+  const decision = decisionScope(step);
   submitting.value = true;
   actionNotice.value = null;
   try {
     const target = draft.value;
     await prepareSignatureWidths(draftMaterials.value, files.value, (file, page) => signingAssets.preview(target, file, page));
-    if (!alive || draft.value !== target || target?.locked) return;
+    if (!decision.current() || draft.value !== target || target?.locked) return;
     if (!await writeAction('approveStep', {
       submissionId: route.params.id,
       stepId: step.id,
@@ -665,12 +722,12 @@ async function onApprove() {
         positionX:material.positionX,positionY:material.positionY,size:material.size||1,rotation:material.rotation||0,page:material.page||1,
         ...(material.widthRatio==null?{}:{widthRatio:material.widthRatio}),
         ...(material.signatureType==='stamp'?{stampId:material.stampId}:{imageData:material.imageData})}))
-    })) return;
+    }, decision)) return;
     if(draft.value){draft.value.locked=true;draft.value.pendingRead=true;}
     approveComment.value = '';
     await load();
   } catch (error) {
-    showActionNotice('approve', errorText(error, copy.audit.actionFailed));
+    if (decision.current()) showActionNotice('approve', errorText(error, copy.audit.actionFailed));
   } finally {
     submitting.value = false;
   }
@@ -684,6 +741,7 @@ async function onReject() {
     showActionNotice('reason', copy.audit.rejectReasonRequired);
     return;
   }
+  const decision = decisionScope(step);
   submitting.value = true;
   actionNotice.value = null;
   try {
@@ -691,12 +749,12 @@ async function onReject() {
       submissionId: route.params.id,
       stepId: step.id,
       rejectionReason: reason
-    })) return;
+    }, decision)) return;
     if(draft.value){draft.value.locked=true;draft.value.pendingRead=true;}
     rejectReason.value = '';
     await load();
   } catch (error) {
-    showActionNotice('reject', errorText(error, copy.audit.actionFailed));
+    if (decision.current()) showActionNotice('reject', errorText(error, copy.audit.actionFailed));
   } finally {
     submitting.value = false;
   }
@@ -740,7 +798,10 @@ function goBack() {
   else router.replace(path || { name: 'auditMySubmissions' });
 }
 
-onMounted(load);
+onMounted(() => {
+  document.addEventListener('visibilitychange', confirmVisibleDetail);
+  load();
+});
 watch(rejectReason, value => {
   if (value.trim() && actionNotice.value?.target === 'reason') actionNotice.value = null;
 });
@@ -748,6 +809,8 @@ watch(() => route.query.directStep, () => { if (detail.value && !readFailed.valu
 watch(approveComment,value=>{if(draft.value)draft.value.comment=value;});
 onBeforeRouteLeave(()=>session.status!=='authenticated'||!submitting.value);
 onBeforeUnmount(()=>{
+  document.removeEventListener('visibilitychange', confirmVisibleDetail);
+  pendingOpened = null;
   alive=false;requestSequence+=1;requests.dispose();
   if (notificationReceipt) cancelMessageReceipt(notificationReceipt);
 });

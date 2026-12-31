@@ -21,7 +21,7 @@ function booking(start, end, day = today, wx = {}) {
     Page(value) { definition = value; },
     Date: class extends Date { static now() { return fixedTime; } },
     require(name) {
-      if (name.includes('/locales/')) return load(name);
+      if (name.endsWith('/operationEvents') || name.includes('/locales/')) return load(name);
       if (name.endsWith('/utils/orgSession')) return { beginRequest() {}, invalidateRequests() {} };
       if (name.endsWith('/utils/api')) return { showShortToast(value) { alerts.push(value); } };
       if (name.endsWith('/utils/dateTime')) return {

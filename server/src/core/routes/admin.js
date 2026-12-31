@@ -1,4 +1,5 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../middleware/retiredEndpoint');
 const accountCopy = require('../../locales/zh-CN/core/adminAccount');
 const permissionCopy = require('../../locales/zh-CN/authorization');
 const express = require('express');
@@ -352,12 +353,7 @@ router.post('/bootstrapSuperAdmin', async (req, res) => {
   res.status(404).json({ status: 'not_found', message: localeCopy.copy_3391cecb3d });
 });
 
-router.post('/adminUnbindUser', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: localeCopy.copy_0429e2ed3a
-  });
-});
+router.post('/adminUnbindUser', retiredEndpoint);
 
 router.post('/exportAdmins', async (req, res) => {
   try {

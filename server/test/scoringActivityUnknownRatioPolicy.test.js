@@ -152,7 +152,23 @@ const scoringRoute = fs.readFileSync(path.join(root, 'src/modules/scoring/routes
 assert(scoringRoute.includes('enforceActivityTotalUnknownRatios'));
 assert(scoringRoute.includes('getScorerActivityCalculationBatch'));
 assert(scoringRoute.includes("scopeType: 'scorer_activity_total'"));
-assert(scoringRoute.includes('FOR SHARE'));
+// 首交、改分与调整活动上限必须锁住同一活动行，不能凭路由里任意一处共享锁判定。
+const locationSource = fs.readFileSync(path.join(root, 'src/modules/scoring/models/scoringLocation.js'), 'utf8');
+assert.match(locationSource, /SELECT \* FROM score_activities WHERE org_id=\? AND id=\? FOR UPDATE['"],\s*\[organizationId,\s*activityId\]/);
+const editStart = scoringRoute.indexOf('async function updateExistingScoreRecord(');
+const submitStart = scoringRoute.indexOf("router.post('/submitScoreRecord'");
+assert(editStart >= 0 && submitStart > editStart);
+for (const source of [scoringRoute.slice(editStart, submitStart), scoringRoute.slice(submitStart)]) {
+  const transaction = source.indexOf('await withTransaction(async (conn) =>');
+  const lock = source.indexOf('scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id)');
+  const policy = source.indexOf('const lockedActivityPolicy = await activityUnknownRatioPolicyModel.getByActivity(');
+  const enforcement = source.indexOf('await enforceAggregateUnknownRatios(conn,');
+  assert(transaction >= 0 && transaction < lock && lock < policy && policy < enforcement);
+  assert.match(source.slice(policy, enforcement), /connection:\s*conn\b/);
+}
+const policyRoute = fs.readFileSync(path.join(root, 'src/modules/scoring/routes/rules.js'), 'utf8')
+  .split("router.post('/saveActivityUnknownRatioPolicy'")[1].split('router.post(')[0];
+assert.match(policyRoute, /SELECT id FROM score_activities WHERE id = \? AND org_id = \? FOR UPDATE[\s\S]*activityUnknownRatioPolicyModel\.replaceForActivity\(connection,/);
 const resultsRoute = fs.readFileSync(path.join(root, 'src/modules/scoring/routes/results.js'), 'utf8');
 assert(resultsRoute.includes('activityUnknownRatioPolicyModel.getByActivity(orgId, activityId)'));
 assert(resultsRoute.includes('acceptedRecordsForFilteredTargets')
@@ -299,7 +315,6 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
     activityId: 'activity-1',
     orgId: 'org-1',
     scorerSubjectKey: 'assignment:scorer-1',
-    scorerCategoryKey: 'department-1::identity-1',
     excludeRecordId: 'current-record',
     targetId: 'current-target',
     pendingEligible: async (countedTargets) => {
@@ -311,6 +326,17 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
     unknownRatioPolicies: policies,
     ruleId: 'rule-a'
   };
+  const none = route.__test.policiesForClause({}, { id: 'empty' });
+  assert.deepEqual(none, []);
+  const noActiveLimit = await route.__test.enforceAggregateUnknownRatios(connection, {
+    ...submission,
+    questions: questions.map(q => ({
+      ...q, templateUnknownRatioRules: [{ scopeType: 'all_scorers', maxPercent: 5 }]
+    })),
+    unknownRatioPolicies: none
+  });
+  assert.equal(noActiveLimit, null);
+  assert.equal(historyReads, 0, '没有生效的累计规则时不读取历史答卷');
   const violation = await route.__test.enforceAggregateUnknownRatios(connection, submission);
   assert.equal(historyReads, 1, '两种累计限制共用一次本人答卷查询');
   assert.strictEqual(violation.status, 'unknown_ratio_exceeded');
@@ -320,6 +346,10 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
   assert.strictEqual(violation.unknownCount, 7);
   assert.strictEqual(violation.unknownEligibleCount, 27);
   assert.strictEqual(violation.unknownPercent, 25.926);
+  for (const answer of answerMap['record-01']) answer.question_index--;
+  answerMap['record-01'].reverse();
+  const mixed = await route.__test.enforceAggregateUnknownRatios(connection, submission);
+  assert.deepEqual(mixed, violation, '历史题号从 0 起且倒序时，首题不了解仍占用同一份额度');
   const withPending = n => route.__test.enforceAggregateUnknownRatios(connection, {
     ...submission, pendingEligible: async () => n
   });

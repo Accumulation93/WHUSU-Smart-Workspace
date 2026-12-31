@@ -6,7 +6,7 @@ const relations = require('../../../../../../locales/zh-CN/identityNatureRelatio
 const extension = require('../../../../../../locales/zh-CN/scoringExtension');
 const { formatDateTextOnly } = require('../../../../../../utils/hrProfileDate');
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../../../../../utils/operationEvents').use('!onActivityFieldInput onActivityObjectInput'), pageKeyboardBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     localeCopy: Object,

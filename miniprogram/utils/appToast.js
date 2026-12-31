@@ -2,6 +2,7 @@
 
 // 消息归属发起它的页面，加载与成功状态不占确认队列。页面挂载前也只等待自绘组件。
 const common = require('../locales/zh-CN/common');
+const operations = require('./operationEvents');
 const labels = require('../locales/zh-CN/personnelPicker');
 const feedback = require('../locales/zh-CN/requestFeedback');
 
@@ -75,7 +76,9 @@ function present(state) {
     clearTimeout(entry.timer);
     if (!state.host || state.queue[0] !== entry || state.page !== currentPage() || entry.visible) return;
     entry.visible = true;
-    if (!render(state, { dialog: entry.dialog })) {
+    if (render(state, { dialog: entry.dialog })) {
+      operations.signal('showDialog', null, state.page);
+    } else {
       entry.visible = false;
       if (!entry.retried) {
         entry.retried = true;
@@ -107,6 +110,7 @@ function registerInstance(instance) {
   // 嵌套组件意外挂载第二份时，不能抢走已经展示的确认操作。
   if (state.host) return;
   state.host = instance;
+  operations.signal('enter', null, page);
   if (state.queue.length || state.status) present(state);
 }
 
@@ -117,6 +121,7 @@ function unregisterInstance(instance) {
   state.instances.delete(instance);
   if (state.host !== instance) return;
   state.host = null;
+  operations.signal('leave', null, state.page);
   discard(state);
   // 原窗口已经销毁，剩余组件只能接收新消息，不能继承旧窗口的提交回调。
   if (state.instances.size && currentPage() === state.page) {
@@ -199,6 +204,7 @@ function answerDialog(instance, id, action, value) {
   if (!cancelled && (dialog.items
     ? action !== 'choose' || !Number.isInteger(value) || value < 0 || value >= dialog.items.length
     : action !== 'confirm')) return;
+  operations.signal(cancelled ? 'cancelDialog' : 'confirmDialog', null, state.page);
   state.queue.shift();
   const result = dialog.items ? (cancelled ? {} : { tapIndex: value }) : { confirm: !cancelled, cancel: cancelled };
   if (dialog.editable && !cancelled) result.content = String(value || '');

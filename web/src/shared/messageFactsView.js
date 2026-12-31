@@ -129,7 +129,51 @@ function describeMessage(item, copy, options) {
   return { title, description, detailLines, canOpen, workContextName };
 }
 
-const sharedModule = Object.freeze({ describeMessage, contextLabel, messageCategory });
+// 分页返回的条目不代表总量。部分组织读取失败时，也不能以其余组织的结果代替全部。
+function messageCounts(result, notification) {
+  if (!result || result.partial || (result.failedOrganizations && result.failedOrganizations.length)
+    || (result.failures && result.failures.length)) return null;
+  const { total, unreadCount } = result;
+  if (!Number.isSafeInteger(total) || total < 0 || (Array.isArray(result.items) && result.items.length > total)) return null;
+  if (!notification) return { total };
+  if (!Number.isSafeInteger(unreadCount) || unreadCount < 0 || unreadCount > total) return null;
+  return { total, unreadCount };
+}
 
-export { describeMessage, contextLabel, messageCategory };
+function todoOverview(counts, portal) {
+  if (!counts || !counts.total) return null;
+  const item = { key: 'todos', value: counts.total, tone: 'blue', action: !!portal };
+  if (portal) item.ariaLabel = portal.view.todoCount(counts.total);
+  return { layout: 'inline', items: [item] };
+}
+
+function notificationOverview(counts, copy, portal) {
+  if (!counts || !counts.total) return null;
+  const { total, unreadCount } = counts;
+  const item = {
+    key: 'notifications', label: copy.overview.unread, value: unreadCount, total,
+    displayValue: copy.overview.unreadRatio(unreadCount, total), tone: 'sky', action: !!portal
+  };
+  if (portal) item.ariaLabel = copy.overview.notificationLink(unreadCount, total);
+  return { layout: 'inline', items: [item] };
+}
+
+// 仅小程序门户要同时保留全部组织和记住的筛选范围。网页的“查看全部”默认就是全部组织。
+function messageOverview(todos, notifications, copy, portal) {
+  const todo = todoOverview(todos, portal);
+  const notification = notificationOverview(notifications, copy, portal);
+  if (!todo && !notification) return null;
+  return { scope: copy.overview.scope, todos: todo, notifications: notification };
+}
+
+function shouldPollPortalMessages(tick) {
+  if (tick <= 4) return true;
+  if (tick <= 10) return tick % 2 === 0;
+  if (tick <= 30) return (tick - 10) % 4 === 0;
+  return tick % 10 === 0;
+}
+
+const sharedModule = Object.freeze({ shouldPollPortalMessages, describeMessage, contextLabel, messageCategory, messageCounts, messageOverview, todoOverview, notificationOverview });
+
+export { shouldPollPortalMessages, describeMessage, contextLabel, messageCategory, messageCounts, messageOverview, todoOverview, notificationOverview };
 export default sharedModule;

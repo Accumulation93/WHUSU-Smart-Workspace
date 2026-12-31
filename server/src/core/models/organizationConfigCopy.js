@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { transaction } = require('./organizationConfigCopyLock');
+const { emptyReferences } = require('./organizationCopyReferences');
 const dictionaryCopy = require('./organizationDictionaryCopy');
 const audienceRuleCopy = require('./organizationAudienceRuleCopy');
 const directory = require('./contactDirectory');
@@ -61,10 +62,7 @@ const ADAPTERS = Object.freeze({
         || !Number.isSafeInteger(raw.sortOrder)) fail('config_copy_invalid');
       return { text: raw.text.trim(), sortOrder: raw.sortOrder };
     },
-    references(raw) {
-      if (raw != null && (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length)) fail('config_copy_reference');
-      return {};
-    },
+    references: emptyReferences,
     async create(connection, orgId, payload) {
       await requireOrganizationStorage(connection);
       const id = crypto.randomUUID();

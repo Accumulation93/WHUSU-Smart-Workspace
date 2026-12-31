@@ -7,4 +7,8 @@ function authorizationError(code) {
   return Object.assign(new Error(copy.operationFailed), { code });
 }
 
-module.exports = { authorizationError };
+function forbidden() {
+  throw authorizationError('authorization_forbidden');
+}
+
+module.exports = { authorizationError, forbidden };

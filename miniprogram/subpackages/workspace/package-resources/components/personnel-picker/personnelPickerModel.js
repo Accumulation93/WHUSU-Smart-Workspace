@@ -1,67 +1,67 @@
 'use strict';
-const pickerList=require('../../utils/pickerList');
-const{groupLabels,shortGroupName,buildAssignmentLabelSearch}=require('../../utils/workGroupLabels');
-const personnelPicker=require('../../../../../locales/zh-CN/personnelPicker');
+const A=require('../../../../../utils/pickerList');
+const{groupLabels,shortGroupName,buildAssignmentLabelSearch}=require('../../../../../utils/workGroupLabels');
+const Q=require('../../../../../locales/zh-CN/personnelPicker');
 
-function text(value){
-return String(value===undefined||value===null?'':value).trim();
+function text(f){
+return String(f===undefined||f===null?'':f).trim();
 }
 
-function uniqueBy(items,keyOf){
-const seen=new Set();
-return(items||[]).filter(function(item){
-const key=keyOf(item);
-if(!key||seen.has(key))return false;
-seen.add(key);
+function uniqueBy(p,R){
+const q=new Set();
+return(p||[]).filter(function(item){
+const key=R(item);
+if(!key||q.has(key))return false;
+q.add(key);
 return true;
 });
 }
 
 function assignmentFields(person,assignment){
-const source=assignment||{};
-const snapshot=source.assignment||{};
+const c=assignment||{};
+const j=c.assignment||{};
 return{
-personId:text(person.personId||person.person_id||source.personId||source.person_id),
-id:text(person.id||person.hrId||source.hrId||source.legacyHrId),
-hrId:text(person.hrId||person.id||source.hrId||source.legacyHrId),
-name:text(person.name||person.personName||source.name||source.personName),
-assignmentId:text(source.assignmentId||source.assignment_id||source.id),
-assignmentNature:text(source.assignmentNature||source.assignmentKind||source.natureId||snapshot.assignmentKind),
-assignmentNatureLabel:text(source.assignmentNatureLabel||source.assignmentNatureName||source.natureName||snapshot.assignmentNatureLabel||snapshot.assignmentNatureName),
-assignmentLabel:text(source.assignmentLabel||source.assignment_label||source._eligibleAssignmentText||source._selectionText||snapshot.assignmentLabel),
-departmentId:text(source.departmentId||source.department_id||snapshot.departmentId),
-departmentName:text(source.departmentName||source.department_name||source.department||snapshot.departmentName),
-identityCategoryId:text(source.identityCategoryId||source.identity_category_id||snapshot.identityCategoryId),
-identityCategoryName:text(source.identityCategoryName||source.identity_category_name||source.identityCategory||source.identity||snapshot.identityCategoryName),
-workGroupId:text(source.workGroupId||source.work_group_id||snapshot.workGroupId),
-workGroupName:text(source.workGroupName||source.work_group_name||source.workGroup||snapshot.workGroupName),
-isCurrent:Boolean(source.isCurrent)
+personId:text(person.personId||person.person_id||c.personId||c.person_id),
+id:text(person.id||person.hrId||c.hrId||c.legacyHrId),
+hrId:text(person.hrId||person.id||c.hrId||c.legacyHrId),
+name:text(person.name||person.personName||c.name||c.personName),
+assignmentId:text(c.assignmentId||c.assignment_id||c.id),
+assignmentNature:text(c.assignmentNature||c.assignmentKind||c.natureId||j.assignmentKind),
+assignmentNatureLabel:text(c.assignmentNatureLabel||c.assignmentNatureName||c.natureName||j.assignmentNatureLabel||j.assignmentNatureName),
+assignmentLabel:text(c.assignmentLabel||c.assignment_label||c._eligibleAssignmentText||c._selectionText||j.assignmentLabel),
+departmentId:text(c.departmentId||c.department_id||j.departmentId),
+departmentName:text(c.departmentName||c.department_name||c.department||j.departmentName),
+identityCategoryId:text(c.identityCategoryId||c.identity_category_id||j.identityCategoryId),
+identityCategoryName:text(c.identityCategoryName||c.identity_category_name||c.identityCategory||c.identity||j.identityCategoryName),
+workGroupId:text(c.workGroupId||c.work_group_id||j.workGroupId),
+workGroupName:text(c.workGroupName||c.work_group_name||c.workGroup||j.workGroupName),
+isCurrent:Boolean(c.isCurrent)
 };
 }
 
-function flattenAssignmentOptions(options){
-const flattened=[];
-for(const person of(Array.isArray(options)?options:[])){
+function flattenAssignmentOptions(d){
+const I=[];
+for(const person of(Array.isArray(d)?d:[])){
 
-const nested=person.eligibleAssignments==null?person.assignments:person.eligibleAssignments;
-const assignments=nested==null?[person]:pickerList(nested);
-for(const assignment of assignments){
+const J=person.eligibleAssignments==null?person.assignments:person.eligibleAssignments;
+const B=J==null?[person]:A(J);
+for(const assignment of B){
 if(!assignment)continue;
-const option=assignmentFields(person,assignment);
-if(!option.assignmentId)continue;
-option.selectionKey=option.assignmentId;
-flattened.push(option);
+const r=assignmentFields(person,assignment);
+if(!r.assignmentId)continue;
+r.selectionKey=r.assignmentId;
+I.push(r);
 }
 }
-return uniqueBy(flattened,function(item){return item.selectionKey;});
+return uniqueBy(I,function(item){return item.selectionKey;});
 }
 
-function normalizePersonOptions(options){
-const byPerson=new Map();
-for(const person of(Array.isArray(options)?options:[])){
+function normalizePersonOptions(d){
+const s=new Map();
+for(const person of(Array.isArray(d)?d:[])){
 const personId=text(person.personId||person.person_id||person.id||person.hrId);
 if(!personId)continue;
-if(!byPerson.has(personId))byPerson.set(personId,{
+if(!s.has(personId))s.set(personId,{
 selectionKey:personId,
 personId,
 id:text(person.id||person.hrId),
@@ -77,34 +77,34 @@ workGroupId:'',
 workGroupName:'',
 assignments:[]
 });
-const normalized=byPerson.get(personId);
-const roles=pickerList(person.assignments);
-const assignments=roles.length||person.eligibleAssignments==null
-?(person.assignments==null?[person]:roles)
-:pickerList(person.eligibleAssignments);
-for(const assignment of assignments){
+const t=s.get(personId);
+const K=A(person.assignments);
+const B=K.length||person.eligibleAssignments==null
+?(person.assignments==null?[person]:K)
+:A(person.eligibleAssignments);
+for(const assignment of B){
 if(!assignment)continue;
-const fields=assignmentFields(person,assignment);
+const g=assignmentFields(person,assignment);
 
 if(assignment===person&& !person.assignmentId&& !person.assignment_id&&
-!fields.assignmentNature&& !fields.assignmentNatureLabel&& !fields.assignmentLabel&&
-!fields.departmentId&& !fields.departmentName&& !fields.identityCategoryId&&
-!fields.identityCategoryName&& !fields.workGroupId&& !fields.workGroupName)continue;
-if(fields.assignmentId)normalized.assignments.push(fields);
+!g.assignmentNature&& !g.assignmentNatureLabel&& !g.assignmentLabel&&
+!g.departmentId&& !g.departmentName&& !g.identityCategoryId&&
+!g.identityCategoryName&& !g.workGroupId&& !g.workGroupName)continue;
+if(g.assignmentId)t.assignments.push(g);
 }
 }
-return Array.from(byPerson.values(),function(item){
+return Array.from(s.values(),function(item){
 item.assignments=uniqueBy(item.assignments,assignment=>assignment.assignmentId);
 return item;
 });
 }
 
-function normalizeOptions(options,selectionLevel){
-const normalized=selectionLevel==='person'
-?normalizePersonOptions(options)
-:flattenAssignmentOptions(options);
-retainDistinctGroupNames(normalized);
-return normalized;
+function normalizeOptions(d,C){
+const t=C==='person'
+?normalizePersonOptions(d)
+:flattenAssignmentOptions(d);
+retainDistinctGroupNames(t);
+return t;
 }
 
 function tupleList(item){
@@ -112,17 +112,17 @@ return Array.isArray(item.assignments)&&item.assignments.length?item.assignments
 }
 
 
-const distinctGroupLabels=new WeakMap();
-function retainDistinctGroupNames(options){
-const tuples=[];
-for(const item of options){
-for(const tuple of tupleList(item))if(tuple.workGroupName)tuples.push(tuple);
+const u=new WeakMap();
+function retainDistinctGroupNames(d){
+const D=[];
+for(const item of d){
+for(const tuple of tupleList(item))if(tuple.workGroupName)D.push(tuple);
 }
-const labels=groupLabels(tuples.map(tuple=>({
+const n=groupLabels(D.map(tuple=>({
 name:tuple.workGroupName,departmentName:tuple.departmentName,departmentId:tuple.departmentId
-})),personnelPicker.groupWithDepartment);
-tuples.forEach((tuple,index)=>{
-if(labels[index]!==shortGroupLabel(tuple))distinctGroupLabels.set(tuple,labels[index]);
+})),Q.groupWithDepartment);
+D.forEach((tuple,o)=>{
+if(n[o]!==shortGroupLabel(tuple))u.set(tuple,n[o]);
 });
 }
 
@@ -131,59 +131,59 @@ return shortGroupName(tuple.workGroupName,tuple.departmentName);
 }
 
 function groupLabel(tuple){
-return distinctGroupLabels.get(tuple)||shortGroupLabel(tuple);
+return u.get(tuple)||shortGroupLabel(tuple);
 }
 
 
-function extraRole(label,seen){
-const parts=text(label).split(/\s*·\s*/);
-const known=Array.from(seen).filter(Boolean).map(value=>value.split(/\s*·\s*/))
+function extraRole(label,q){
+const v=text(label).split(/\s*·\s*/);
+const m=Array.from(q).filter(Boolean).map(f=>f.split(/\s*·\s*/))
 .sort((a,b)=>b.length-a.length);
-const extra=[];
-for(let i=0;i<parts.length;){
-const match=known.find(tokens=>tokens.every((token,offset)=>token===parts[i+offset]));
-if(match)i+=match.length;
-else extra.push(parts[i++]);
+const E=[];
+for(let i=0;i<v.length;){
+const L=m.find(S=>S.every((T,U)=>T===v[i+U]));
+if(L)i+=L.length;
+else E.push(v[i++]);
 }
-return extra.length===parts.length?label:uniqueBy(extra,part=>part).join(' · ');
+return E.length===v.length?label:uniqueBy(E,V=>V).join(' · ');
 }
 
-function roleTags(tuple,name,missingNature,unavailableRole){
-const tags=[];
-const known=new Set([text(name),text(tuple.name)]);
-function add(kind,value){
-const label=text(value);
-if(!label||tags.some(tag=>tag.kind===kind&&tag.text===label))return;
-tags.push({kind,text:label});
-known.add(label);
+function roleTags(tuple,k,F,G){
+const w=[];
+const m=new Set([text(k),text(tuple.name)]);
+function add(kind,f){
+const label=text(f);
+if(!label||w.some(tag=>tag.kind===kind&&tag.text===label))return;
+w.push({kind,text:label});
+m.add(label);
 }
-add('nature',tuple.assignmentNatureLabel||missingNature);
+add('nature',tuple.assignmentNatureLabel||F);
 add('department',tuple.departmentName);
 add('workGroup',groupLabel(tuple));
-if(distinctGroupLabels.has(tuple)){
-known.add(text(tuple.workGroupName));
-known.add(shortGroupLabel(tuple));
+if(u.has(tuple)){
+m.add(text(tuple.workGroupName));
+m.add(shortGroupLabel(tuple));
 }
 add('identity',tuple.identityCategoryName);
-add('role',extraRole(text(tuple.assignmentLabel),known));
-if(!tags.some(tag=>tag.kind!=='nature'))add('role',unavailableRole);
-return tags;
+add('role',extraRole(text(tuple.assignmentLabel),m));
+if(!w.some(tag=>tag.kind!=='nature'))add('role',G);
+return w;
 }
 
-function roleRows(item,missingNature,unavailableRole){
+function roleRows(item,F,G){
 return tupleList(item).filter(tuple=>tuple.assignmentId).map(function(tuple){
-return{key:tuple.assignmentId,tags:roleTags(tuple,item.name,missingNature,unavailableRole)};
+return{key:tuple.assignmentId,tags:roleTags(tuple,item.name,F,G)};
 });
 }
 
 
 
-function uniqueDepartmentId(options,department){
-if(!department)return'';
+function uniqueDepartmentId(d,h){
+if(!h)return'';
 let id='';
-for(const item of options||[]){
+for(const item of d||[]){
 for(const tuple of tupleList(item)){
-if(tuple.departmentName!==department)continue;
+if(tuple.departmentName!==h)continue;
 if(!tuple.departmentId||(id&&tuple.departmentId!==id))return'';
 id=tuple.departmentId;
 }
@@ -191,113 +191,113 @@ id=tuple.departmentId;
 return id;
 }
 
-function knownGroupDepartment(options,department){
-return uniqueDepartmentId(options,department)?department:'';
+function knownGroupDepartment(d,h){
+return uniqueDepartmentId(d,h)?h:'';
 }
 
 
-function restoredDepartment(previous,options,department){
-const id=uniqueDepartmentId(previous,department);
-if(!id)return department;
-let name='';
-for(const item of options){
+function restoredDepartment(W,d,h){
+const id=uniqueDepartmentId(W,h);
+if(!id)return h;
+let k='';
+for(const item of d){
 for(const tuple of tupleList(item)){
 if(tuple.departmentId!==id)continue;
-if(!tuple.departmentName||(name&&name!==tuple.departmentName))return'';
-name=tuple.departmentName;
+if(!tuple.departmentName||(k&&k!==tuple.departmentName))return'';
+k=tuple.departmentName;
 }
 }
-return uniqueDepartmentId(options,name)===id?name:'';
+return uniqueDepartmentId(d,k)===id?k:'';
 }
 
-function workGroupOptions(options,allLabel,department){
-const rows=[{label:allLabel,departmentName:''}];
-const groups=new Map();
-for(const item of options||[]){
+function workGroupOptions(d,X,h){
+const M=[{label:X,departmentName:''}];
+const H=new Map();
+for(const item of d||[]){
 for(const tuple of tupleList(item)){
 const departmentName=text(tuple.departmentName);
-if(department&&departmentName!==department)continue;
+if(h&&departmentName!==h)continue;
 const label=groupLabel(tuple);
 if(!label)continue;
-if(!groups.has(departmentName))groups.set(departmentName,new Set());
-const labels=groups.get(departmentName);
+if(!H.has(departmentName))H.set(departmentName,new Set());
+const n=H.get(departmentName);
 
-const workGroupId=text(tuple.workGroupId);
-const key=workGroupId?'id:'+workGroupId:'name:'+tuple.workGroupName;
-if(labels.has(key))continue;
-labels.add(key);
+const x=text(tuple.workGroupId);
+const key=x?'id:'+x:'name:'+tuple.workGroupName;
+if(n.has(key))continue;
+n.add(key);
 const row={label,departmentName};
-if(workGroupId)row.workGroupId=workGroupId;
+if(x)row.workGroupId=x;
 if(label!==tuple.workGroupName)row.originalName=tuple.workGroupName;
-rows.push(row);
+M.push(row);
 }
 }
-return rows;
-}
-
-function tupleMatches(tuple,filters){
-return(!filters.nature||tuple.assignmentNatureLabel===filters.nature)
-&&(!filters.department||tuple.departmentName===filters.department)
-&&(!filters.identity||tuple.identityCategoryName===filters.identity)
-&&(!filters.workGroup||(typeof filters.workGroup==='string'
-?tuple.workGroupName===filters.workGroup||groupLabel(tuple)===filters.workGroup
-:tuple.departmentName===filters.workGroup.departmentName&&
-(filters.workGroup.workGroupId?tuple.workGroupId===filters.workGroup.workGroupId
-:!tuple.workGroupId&&tuple.workGroupName===(filters.workGroup.originalName||filters.workGroup.label))));
+return M;
 }
 
-function filterOptions(options,filters){
-const query=text(filters&&filters.keyword).toLowerCase();
-const searchLabel=buildAssignmentLabelSearch(query.includes('·')?(options||[]).flatMap(tupleList):[],query);
-return(options||[]).filter(function(item){
+function tupleMatches(tuple,e){
+return(!e.nature||tuple.assignmentNatureLabel===e.nature)
+&&(!e.department||tuple.departmentName===e.department)
+&&(!e.identity||tuple.identityCategoryName===e.identity)
+&&(!e.workGroup||(typeof e.workGroup==='string'
+?tuple.workGroupName===e.workGroup||groupLabel(tuple)===e.workGroup
+:tuple.departmentName===e.workGroup.departmentName&&
+(e.workGroup.workGroupId?tuple.workGroupId===e.workGroup.workGroupId
+:!tuple.workGroupId&&tuple.workGroupName===(e.workGroup.originalName||e.workGroup.label))));
+}
+
+function filterOptions(d,e){
+const y=text(e&&e.keyword).toLowerCase();
+const Y=buildAssignmentLabelSearch(y.includes('·')?(d||[]).flatMap(tupleList):[],y);
+return(d||[]).filter(function(item){
 return tupleList(item).some(function(tuple){
-if(!tupleMatches(tuple,filters||{}))return false;
-if(!query)return true;
-return[item.name,searchLabel(tuple),tuple.assignmentNatureLabel,tuple.departmentName,
-tuple.identityCategoryName,tuple.workGroupName,distinctGroupLabels.get(tuple)].join(' ').toLowerCase().indexOf(query)>=0;
+if(!tupleMatches(tuple,e||{}))return false;
+if(!y)return true;
+return[item.name,Y(tuple),tuple.assignmentNatureLabel,tuple.departmentName,
+tuple.identityCategoryName,tuple.workGroupName,u.get(tuple)].join(' ').toLowerCase().indexOf(y)>=0;
 });
 });
 }
 
-function optionNames(options,field,nature){
-const names=[];
-for(const item of(options||[])){
+function optionNames(d,N,O){
+const P=[];
+for(const item of(d||[])){
 for(const tuple of tupleList(item)){
-if(nature&&tuple.assignmentNatureLabel!==nature)continue;
-const value=field==='workGroupName'?groupLabel(tuple):text(tuple[field]);
-if(value)names.push(value);
+if(O&&tuple.assignmentNatureLabel!==O)continue;
+const f=N==='workGroupName'?groupLabel(tuple):text(tuple[N]);
+if(f)P.push(f);
 }
 }
-return uniqueBy(names,function(value){return value;});
+return uniqueBy(P,function(f){return f;});
 }
 
-function selectedKeys(value,selectionLevel){
-return uniqueBy((Array.isArray(value)?value:[]).map(function(item){
+function selectedKeys(f,C){
+return uniqueBy((Array.isArray(f)?f:[]).map(function(item){
 if(typeof item==='string')return text(item);
-return selectionLevel==='person'
+return C==='person'
 ?text(item.selectionKey||item.personId||item.id||item.hrId)
 :text(item.selectionKey||item.assignmentId||item.assignment_id||item.id);
 }),function(key){return key;});
 }
 
-function toggleSelection(keys,key,multiple){
-const next=selectedKeys(keys,'assignment');
-const target=text(key);
-if(!target)return next;
-const index=next.indexOf(target);
-if(index>=0)next.splice(index,1);
-else if(multiple)next.push(target);
-else next.splice(0,next.length,target);
-return next;
+function toggleSelection(Z,key,_0){
+const l=selectedKeys(Z,'assignment');
+const z=text(key);
+if(!z)return l;
+const o=l.indexOf(z);
+if(o>=0)l.splice(o,1);
+else if(_0)l.push(z);
+else l.splice(0,l.length,z);
+return l;
 }
 
-function selectionSummary(items,countText){
-const list=Array.isArray(items)?items:[];
-const details=list.map(function(item){
+function selectionSummary(p,_1){
+const _2=Array.isArray(p)?p:[];
+const _3=_2.map(function(item){
 const assignment=text(item.assignmentLabel||item._eligibleAssignmentText||item._assignmentText);
 return[text(item.name),assignment].filter(Boolean).join(' · ');
 }).filter(Boolean);
-return[text(countText),details.join('；')].filter(Boolean).join(' · ');
+return[text(_1),_3.join('；')].filter(Boolean).join(' · ');
 }
 
 module.exports={

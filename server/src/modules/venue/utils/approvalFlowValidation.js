@@ -8,6 +8,15 @@ const MAX_STEP_RULES = 20;
 const VALID_SCOPES = new Set(['all', 'same', 'specific']);
 const CSV_IDS_PATTERN = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64})*$/;
 
+// 显式传空列表表示未指定。仅在缺少列表字段时使用旧版单个岗位编号。
+function readDesignationAssignmentIds(body, listKey, legacyKey) {
+  const source = body || {};
+  const hasList = Object.prototype.hasOwnProperty.call(source, listKey);
+  if (hasList && !Array.isArray(source[listKey])) return { valid: false, ids: [] };
+  const raw = hasList ? source[listKey] : [source[legacyKey]];
+  return { valid: true, hasList, ids: [...new Set(raw.map(safeString).filter(Boolean))] };
+}
+
 function normalizeScope(value) {
   const scope = safeString(value) || 'all';
   if (!VALID_SCOPES.has(scope)) throw new Error(localeCopy.copy_71536f7f02);
@@ -63,6 +72,7 @@ function normalizeFlowSteps(rawSteps) {
 module.exports = {
   MAX_FLOW_STEPS,
   MAX_STEP_RULES,
+  readDesignationAssignmentIds,
   normalizeRule,
   normalizeFlowSteps
 };

@@ -52,6 +52,7 @@ async function run() {
   const filename = path.resolve(__dirname, '../miniprogram/components/assignment-nature-editor/assignment-nature-editor.js');
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { Component: value => { definition = value; }, wx: global.wx,
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
       if (name.endsWith('/orgSession')) return session;
       if (name.endsWith('/pageKeyboard')) return require('../miniprogram/utils/pageKeyboard');
       if (name.endsWith('/eventBus')) return { on() {}, off() {} };

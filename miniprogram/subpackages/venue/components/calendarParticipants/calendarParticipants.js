@@ -4,7 +4,8 @@ const venueCopy=require('../../package-resources/locales/zh-CN/generated/subpack
 const {callFunction}=require('../../../../utils/api');
 const session=require('../../../../utils/orgSession');
 const {navigateToTrustedRoute}=require('../../../../utils/trustedNavigation');
-Component({options:{styleIsolation:'apply-shared'},properties:{sourceKind:String,sourceId:String,occurrenceDate:String},data:{copy,venueCopy,result:null,expanded:false,loading:false,failed:false,notice:''},
+Component({
+  behaviors: [require('../../../../utils/operationEvents').use('!')],options:{styleIsolation:'apply-shared'},properties:{sourceKind:String,sourceId:String,occurrenceDate:String},data:{copy,venueCopy,result:null,expanded:false,loading:false,failed:false,notice:''},
   observers:{'sourceKind,sourceId,occurrenceDate':function(){this.setData({expanded:false});this.load();},'result,loading,notice,expanded':function(){if(this._visible)wx.nextTick(()=>{if(this._visible)this.triggerEvent('layout');});}},
   lifetimes:{attached:function(){this._visible=true;this.load();},detached:function(){this._visible=false;session.invalidateRequests(this);}},
   pageLifetimes:{show:function(){this._visible=true;this.load();},hide:function(){this._visible=false;session.invalidateRequests(this);this.setData({result:null,expanded:false});}},

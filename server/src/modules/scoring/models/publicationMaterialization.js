@@ -45,7 +45,9 @@ async function listMissing(limit, checkDirectory = false) {
     ? 'LEFT JOIN scoring_result_projections d ON d.org_id=p.org_id AND d.activity_id=p.activity_id AND d.format_version=?'
     : '';
   const stale = checkDirectory
-    ? " OR (d.checksum IS NOT NULL AND NOT (JSON_UNQUOTE(JSON_EXTRACT(m.payload,'$.inputChecksum')) <=> LOWER(HEX(d.checksum))))"
+    ? ` OR (d.checksum IS NOT NULL AND NOT (JSON_UNQUOTE(JSON_EXTRACT(m.payload,'$.inputChecksum')) <=> LOWER(HEX(d.checksum))))
+        OR (JSON_EXTRACT(m.payload,'$.diagnostics.reasons.answer_count_mismatch') > 0
+          AND NOT (JSON_EXTRACT(m.payload,'$.answerIndexVersion') <=> 2))`
     : '';
   const params = checkDirectory ? [FORMAT_VERSION, require('./scoreProjectionParts').FORMAT, limit] : [FORMAT_VERSION, limit];
   const [rows] = await pool.query(`SELECT p.activity_id, p.org_id FROM result_publications p

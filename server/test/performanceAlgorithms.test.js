@@ -117,16 +117,17 @@ async function run() {
 
   const source = fs.readFileSync(path.resolve(__dirname, '../src/modules/scoring/routes/results.js'), 'utf8');
   const helper = source.slice(source.indexOf('function getRecordTemplateScores('), source.indexOf('function addSnapshotDiagnostic('));
+  process.env.DB_USER ||= 'test-only';
+  process.env.DB_PASSWORD ||= 'test-only';
   const evaluate = vm.runInNewContext(helper + '; getRecordTemplateScores;', {
     safeString: value => String(value || ''),
     toNumber: (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback,
     roundScore: value => Math.round(Number(value || 0) * 1000) / 1000,
-    scoreArithmetic: require('../src/modules/scoring/utils/scoreArithmetic'),
-    QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION: 5,
+    calculateTemplateAnswer: require('../src/modules/scoring/utils/scoreCalc').calculateTemplateAnswer,
     UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION: 7
   });
   const detail = evaluate({
-    answers: [{ questionIndex: 1, score: 99.87 }, { questionIndex: 2, isUnknown: true }],
+    answerMap: new Map([[1, { score: 99.87 }], [2, { isUnknown: true }]]),
     calculationSnapshot: { version: 7, rule: {}, templates: [{ templateId: 'weighted', questions: [
       { globalQuestionIndex: 1, weight: 0.35 }, { globalQuestionIndex: 2, weight: 0.35, allowUnknown: true }
     ] }] }
@@ -134,13 +135,13 @@ async function run() {
   assert.strictEqual(detail[0].score, 34.955, '详情和导出按模板快照计算加权总分时必须保留三位小数');
   assert.strictEqual(detail[0].unknownCount, 1);
   for (const size of [1000, 2000, 4000]) {
-    let scans = 0;
-    const answers = Array.from({ length: size }, (_, index) => ({ questionIndex: index + 1, score: 1 }));
-    answers.some = function(predicate) { scans += 1; return Array.prototype.some.call(this, predicate); };
+    let reads = 0;
+    const answerMap = new Map(Array.from({ length: size }, (_, i) => [i + 1, { score: 1 }]));
+    answerMap.get = function(key) { reads++; return Map.prototype.get.call(this, key); };
     const questions = Array.from({ length: size }, (_, index) => ({ questionIndex: index + 1, globalQuestionIndex: index + 1 }));
-    const result = evaluate({ answers, calculationSnapshot: { templates: [{ templateId: 't', questions }] } });
+    const result = evaluate({ answerMap, calculationSnapshot: { templates: [{ templateId: 't', questions }] } });
     assert.strictEqual(result[0].score, size, '模板得分必须按题目快照的题号逐题取分相加');
-    assert.ok(scans <= 1, '不得反复全量扫描答案来找零基题号');
+    assert.strictEqual(reads, size, '每道题只取一次校验后的答案');
   }
   const taskSource = fs.readFileSync(path.resolve(__dirname, '../src/modules/scoring/services/scoringTaskService.js'), 'utf8');
   const taskTime = vm.runInNewContext(taskSource.slice(taskSource.indexOf('function buildDueAt('), taskSource.indexOf('function buildClauseScope('))

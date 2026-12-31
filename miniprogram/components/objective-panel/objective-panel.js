@@ -156,7 +156,7 @@ function withSourceLines(file) {
 }
 
 Component({
-  behaviors: [pageKeyboardBehavior],
+  behaviors: [require('../../utils/operationEvents').use('answer cancel chooseFile chooseTemplate closeEntry confirmImport discardPreview download openEntry openPicker openScores reload remove save saveEntry selectScope selectTemplate'), pageKeyboardBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     initialActivityId: String,

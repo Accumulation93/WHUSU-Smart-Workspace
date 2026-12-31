@@ -430,6 +430,8 @@
 
 /* ═══ Inner scroll ═══ */
 .inner-scroll { max-height:700rpx; }
+.booking-board { margin-bottom: var(--ui-list-gap, 14rpx); }
+.section-title.booking-board-title { margin: 0; }
 
 /* ═══ Pending approvals entry (prominent bar) ═══ */
 .pending-entry-bar {

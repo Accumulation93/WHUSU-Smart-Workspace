@@ -1,6 +1,7 @@
 const scoringExtension=require('../../../../../../locales/zh-CN/scoringExtension');
 
 Component({
+behaviors:[require('../../../../../../../../../utils/operationEvents').use('!noop')],
 options:{
 styleIsolation:'apply-shared'
 },

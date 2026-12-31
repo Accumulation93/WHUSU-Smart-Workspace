@@ -25,7 +25,7 @@ function harness() {
         getScopeLabel: require(path.resolve(path.dirname(filename), name)).getScopeLabel,
         buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }),
         buildScorerUnknownRatioPolicy: () => ({ ok: true, policy: null }) };
-      if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }

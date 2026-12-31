@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const pool = require('../../config/db');
+const { recordChange } = require('../../utils/operationContext');
 const { requireWrite } = require('./dictionaryAuthorization');
 const { lockOrganizationDictionaryWrites } = require('../services/dictionaryUsage');
 
@@ -79,10 +80,12 @@ async function prepare(connection, input) {
   if (mode === 'merge') await requireWrite(connection, 'identity', 'update', existing.id, orgId, reference);
   const id = existing ? existing.id : input.newId;
   let version = 0;
+  let storedVersion = null;
   let previous = [];
   if (existing) {
     const [states] = await connection.query('SELECT version FROM identity_nature_states WHERE org_id=? AND identity_id=? FOR UPDATE', [orgId, id]);
-    version = states.length ? Number(states[0].version) : 1;
+    storedVersion = states.length ? Number(states[0].version) : null;
+    version = storedVersion ?? 1;
     previous = await readLinks(connection, orgId, id);
     if (explicit && input.id && input.version !== version) fail('identity_change_conflict');
   }
@@ -107,7 +110,7 @@ async function prepare(connection, input) {
   const secret = process.env.AUTH_IDENTITY_SECRET;
   if (!secret) fail('identity_change_conflict');
   result.impactToken = crypto.createHmac('sha256', secret).update(JSON.stringify(digest)).digest('hex');
-  return { result, existing, name, explicit, evidence: digest };
+  return { result, existing, name, explicit, evidence: digest, storedVersion, previousNatureCount: previous.length };
 }
 
 // 仅供同事务的整批复制生成确认摘要；不把内部影响依据放进公共身份接口响应。
@@ -117,7 +120,7 @@ async function previewForCopy(connection, input) {
 }
 
 async function saveInTransaction(connection, input) {
-    const { result, existing, name, explicit } = await prepare(connection, input);
+    const { result, existing, name, explicit, storedVersion, previousNatureCount } = await prepare(connection, input);
     if (input.preview === true) return { status: 'success', preview: result };
     const needsPreview = explicit && (result.mode === 'merge' || result.removedNatureIds.length > 0 || (existing && result.addedNatureIds.length > 0));
     if (needsPreview && input.impactToken !== result.impactToken) fail('identity_change_preview_required');
@@ -133,6 +136,12 @@ async function saveInTransaction(connection, input) {
     for (const natureId of result.addedNatureIds) await connection.query('INSERT IGNORE INTO identity_nature_links (org_id,identity_id,nature_id) VALUES (?,?,?)', [input.organizationId, result.id, natureId]);
     await connection.query('INSERT INTO identity_nature_states (org_id,identity_id,version) VALUES (?,?,1) ON DUPLICATE KEY UPDATE version=version+1', [input.organizationId, result.id]);
     await connection.query('INSERT INTO authorization_organizations (org_id,revision) VALUES (?,1) ON DUPLICATE KEY UPDATE revision=revision+1', [input.organizationId]);
+    // 旧身份可能尚无版本行，首次插入从 1 开始，区别于预览的兼容默认值。
+    recordChange({ entity: 'identity', id: result.id, action: result.mode,
+      before: existing ? { exists: true, version: storedVersion, natureCount: previousNatureCount } : { exists: false },
+      after: { exists: true, version: (storedVersion ?? 0) + 1, natureCount: result.natureIds.length,
+        ...(existing ? { nameChanged: result.mode !== 'merge' && existing.name !== name,
+          descriptionChanged: (existing.description || '') !== description } : {}) } }, connection);
     return { status: 'success', id: result.id, version: result.version + 1, mode: result.mode,
       natureIds: result.natureIds, configurationStatus: result.natureIds.length ? 'ready' : 'pending' };
 }

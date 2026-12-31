@@ -1,5 +1,7 @@
 'use strict';
 
+const canonical = require('../../utils/sortedJsonValue');
+
 // 纯规划器只计算问题与最终变更，所有权限和持久化由事务模型负责。
 const crypto = require('crypto');
 const copy = require('../../locales/zh-CN/hrImport');
@@ -12,11 +14,6 @@ const BASIC = ['name', 'studentId', 'nature', 'department', 'identity', 'workGro
 const NATURES = ['staff', 'liaison', 'other'];
 const text = (value) => String(value == null ? '' : value).trim();
 const studentKey = (value) => text(value).toLowerCase();
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
-  return value;
-}
 function hash(value) { return crypto.createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex'); }
 function assignmentVersion(member, assignment) {
   return hash({ personId: member.personId, name: member.name, studentId: member.studentId, status: member.status,

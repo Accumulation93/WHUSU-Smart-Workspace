@@ -25,6 +25,7 @@ function cloneRules(rules) {
 }
 
 Component({
+  behaviors: [require('../../../../../../utils/operationEvents').use('!canDiscard canEdit clear isCurrent render requireEdit')],
   options: { styleIsolation: 'apply-shared' },
   properties: { snapshotId: { type: String, value: '' }, canEdit: { type: Boolean, value: false } },
   data: { copy, common, dimensions, opened: false, loading: false, saving: false, fields: [], fieldIndex: 0,

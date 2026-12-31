@@ -43,35 +43,6 @@ try{appToast.showToast({title:String(title),icon:'none'});}catch(_){}
 }
 
 /**
- * Guess MIME type from file extension.
- */
-function mimeFromName(fileName){
-if(!fileName)return'';
-const ext=(fileName.split('.').pop()||'').toLowerCase();
-const map={
-pdf:'application/pdf',
-doc:'application/msword',
-docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-xls:'application/vnd.ms-excel',
-xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-ppt:'application/vnd.ms-powerpoint',
-pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-jpg:'image/jpeg',
-jpeg:'image/jpeg',
-png:'image/png',
-gif:'image/gif',
-bmp:'image/bmp',
-webp:'image/webp',
-txt:'text/plain',
-csv:'text/csv',
-zip:'application/zip',
-rar:'application/x-rar-compressed',
-'7z':'application/x-7z-compressed'
-};
-return map[ext]||'';
-}
-
-/**
  * Open a file using the native viewer.
  * Handles images with previewImage (better UX) and all other types with openDocument.
  */

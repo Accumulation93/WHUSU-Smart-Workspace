@@ -2,7 +2,7 @@ const appToast = require('../../../../utils/appToast');
 const { callFunction, getErrorText, formatAuditTime, showShortToast, recordMessageRender } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const messageScope = require('../../../../utils/messageScope');
-const { describeMessage, messageCategory } = require('../../../../utils/messageFactsView');
+const { describeMessage, messageCategory, messageCounts, todoOverview, notificationOverview } = require('../../../../utils/messageFactsView');
 const { createMessageRoleLookup } = require('../../../../utils/messageRoleTags');
 const messageFactsCopy = require('../../../../locales/zh-CN/messageFacts');
 const { formatDisplayTime, formatTimeRange, formatDateOnly } = require('../../../../utils/dateTime');
@@ -28,6 +28,28 @@ function isPartialBulkResult(result) {
   ));
 }
 
+function firstPageFingerprint(result) {
+  return JSON.stringify([result.items, result.total, result.unreadCount]);
+}
+
+// 待办游标随组织业务版本变化。首屏未变时，只核对已经展开的部分，不混用不同版本的页。
+async function readVisibleTodoPages(page, head, current) {
+  const wanted = page.data.todos.length;
+  const items = head.items.slice();
+  let cursor = head.nextCursor;
+  while (cursor && items.length < wanted) {
+    const next = await callFunction({ name: 'listTodos', data: {
+      ...page.selectedOrganizationData(), limit: Math.min(50, wanted - items.length), cursor
+    } });
+    if (!current() || next.status === 'cursor_expired') return null;
+    if (next.status !== 'success' || isPartialBulkResult(next) || next.total !== head.total
+        || !next.items.length || next.nextCursor === cursor) throw new Error('message_list_unavailable');
+    items.push(...next.items);
+    cursor = next.nextCursor;
+  }
+  return { items, nextCursor: cursor || '' };
+}
+
 // 新通知排在游标前。仅在首屏和旧列表连续重合、未读数也相符时保留旧尾页。
 function matchingNotificationTail(head, rows) {
   const added = head.total - rows.length;
@@ -46,10 +68,11 @@ function resetOverviewState(page) {
   page._todoFingerprint = '';
   page._notificationFingerprint = '';
   page._todoAvailable = page._notificationAvailable = undefined;
-  page._notificationWriting = false;
+  page._notificationWriting = null;
+  page._refreshNotificationOnShow = false;
   return {
     showMessageTabs: false, messagePanelReady: false,
-    todos: [], notifications: [], todoTotal: 0, notificationTotal: 0, unreadCount: 0,
+    todos: [], notifications: [], todoTotal: 0, notificationTotal: 0, unreadCount: 0, todoBoard: null, notificationBoard: null,
     todoCursor: '', notificationCursor: '', loadingMore: false,
     todoError: false, notificationError: false, partial: false,
     todoPartial: false, notificationPartial: false, notificationRefreshing: false
@@ -101,23 +124,17 @@ function notificationScope(page) {
     && version === (page._scopeVersion || 0) && organizationId === page.data.selectedOrganizationId;
 }
 
-async function writeNotification(page, current, request) {
-  page._notificationWriting = true;
-  // 本地列表已经先行更新。若离页后写入失败，回来时相同的服务端列表也要回填。
-  page._notificationFingerprint = '';
-  try {
-    return await callFunction(request);
-  } finally {
-    if (current()) page._notificationWriting = false;
-  }
+function writeNotification(page, request) {
+  return require('../../../../utils/messagePageRequests').writeNotification(
+    page, orgSession, request, callFunction, refreshNotifications
+  );
 }
 
 // 不复用写入前的列表请求或缓存。这里只重读，不重发写入。
 async function refreshNotifications(page) {
-  page._overviewPromise = null;
   page._notificationFingerprint = '';
   try {
-    await page.retryOverview();
+    await page.loadOverview(true, true, 0, 'notification');
     return !page.data.notificationError && !page.data.notificationPartial;
   } catch (_) {
     return false;
@@ -146,6 +163,7 @@ async function showNotificationFailure(page, current, previous, error) {
 }
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('closeOrganizationPicker closeSwitchDialog confirmOrganizationPicker confirmOrganizationSwitch deleteAllNotifications deleteNotification markAllRead onLoad onNotificationTap onReachBottom onTodoTap openOrganizationPicker retryOverview selectOrganizationOption switchTab')],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -167,7 +185,9 @@ Page({
     todos: [],
     notifications: [],
     todoTotal: 0,
+    todoBoard: null,
     notificationTotal: 0,
+    notificationBoard: null,
     unreadCount: 0,
     todoCursor: '',
     notificationCursor: '',
@@ -197,7 +217,9 @@ Page({
 
   onLoad(options) {
     this.applyNavigationBarMetrics();
-    const scope = messageScope.getScope();
+    // 门户看板显示全部组织。只在本次打开期间使用该范围，保留常规入口的上次选择。
+    this._overviewEntry = options.scope === 'all';
+    const scope = this._overviewEntry ? { organizationId: '', organizationName: copy.messages.allOrganizations } : messageScope.getScope();
     this.setData({
       activeTab: options.tab === 'notifications' ? 'notifications' : 'todos',
       selectedOrganizationId: scope.organizationId,
@@ -230,9 +252,11 @@ Page({
     this._scopeVersion = (this._scopeVersion || 0) + 1;
     orgSession.invalidateRequests(this);
     this._overviewPromise = null;
-    this._notificationWriting = false;
-    this._overviewReloadQueued = false;
-    this._messageRefreshQueued = false;
+    this._todoRead = this._notificationRead = null;
+    if (this._notificationWriting) {
+      this._notificationWriting.interrupted = true;
+      this._messageRevision = (this._messageRevision || 0) + 1;
+    }
     this.stopPolling();
   },
 
@@ -301,13 +325,15 @@ Page({
       : {};
   },
 
-  applyOverviewPage(result, isNotification, recoveringTodo, completedNotifications) {
+  applyOverviewPage(result, isNotification, recoveringTodo, completedNotifications, visibleTodos) {
     const prefix = isNotification ? 'notification' : 'todo';
     const organizationOptions = this.buildOrganizationOptions(result.organizations);
     const selectedIndex = organizationOptions.findIndex(item => item.id === this.data.selectedOrganizationId);
     const organization = organizationOptions[selectedIndex];
-    if (organization) messageScope.setScope(organization);
-    const fingerprint = JSON.stringify([result.items, result.total, result.unreadCount]);
+    if (organization && !this._overviewEntry) messageScope.setScope(organization);
+    const fingerprint = firstPageFingerprint(result);
+    const changed = this['_' + prefix + 'Fingerprint'] !== fingerprint;
+    const cursorChanged = !isNotification && this._todoHeadCursor !== (result.nextCursor || '');
     const patch = {
       organizationOptions: organizationOptions,
       selectedOrganizationIndex: selectedIndex,
@@ -321,16 +347,23 @@ Page({
     patch[prefix + 'Total'] = result.total || 0;
     if (isNotification) {
       patch.unreadCount = result.unreadCount || 0;
+      patch.notificationBoard = notificationOverview(messageCounts(result, true), copy);
       patch.notificationRefreshing = false;
-    }
-    if (recoveringTodo || completedNotifications || this['_' + prefix + 'Fingerprint'] !== fingerprint) {
+    } else patch.todoBoard = todoOverview(messageCounts(result, false));
+    if (recoveringTodo || completedNotifications || changed || cursorChanged) {
       // 失效游标的首屏即使内容相同也要替换旧页，保留本次翻页的请求标识。
       if (!recoveringTodo) {
         orgSession.beginRequest(this, isNotification ? 'messageNotificationsMore' : 'messageTodosMore');
         if (isNotification === (this.data.activeTab === 'notifications')) patch.loadingMore = false;
       }
-      patch[isNotification ? 'notifications' : 'todos'] = this.formatItems(result.items, isNotification);
-      patch[prefix + 'Cursor'] = result.nextCursor || '';
+      if (isNotification || recoveringTodo || changed || this.data.todos.length !== result.items.length) {
+        const rows = this.formatItems((visibleTodos || result).items, isNotification);
+        if (!visibleTodos || JSON.stringify(rows) !== JSON.stringify(this.data.todos)) {
+          patch[isNotification ? 'notifications' : 'todos'] = rows;
+        }
+      }
+      patch[prefix + 'Cursor'] = (visibleTodos || result).nextCursor || '';
+      if (!isNotification) this._todoHeadCursor = result.nextCursor || '';
       if (completedNotifications) {
         const tail = matchingNotificationTail(result, completedNotifications);
         if (tail) {
@@ -351,31 +384,13 @@ Page({
     });
   },
 
-  async loadOverview(reset, refresh, remainingUnread) {
-    if (this._notificationWriting) return;
-    const notificationsOnly = remainingUnread > 0;
-    if (this._overviewPromise && !notificationsOnly) {
-      if (refresh === true) { this._messageRefreshQueued = true; this._overviewReloadQueued = true; }
-      if (this._overviewRevision !== (this._messageRevision || 0)) this._overviewReloadQueued = true;
-      return this._overviewPromise;
-    }
-    // 通知已能操作时待办可能尚未返回。补读不挤掉待办，也不再发一轮待办请求。
-    const alongsideTodos = !!this._overviewPromise;
-    const request = orgSession.beginRequest(this, alongsideTodos ? 'messageRemainingUnread' : 'messageOverview');
-    const revision = this._messageRevision || 0;
-    this._overviewRevision = revision;
-    const scope = this._scopeVersion;
-    const current = isNotification => this._isPageVisible !== false && orgSession.isRequestCurrent(this, request)
-      && scope === this._scopeVersion && (!isNotification || revision === (this._messageRevision || 0));
-    const loading = { notificationLoading: !this.data.notifications.length, notificationRefreshing: true };
-    if (notificationsOnly) loading.unreadCount = remainingUnread;
-    else loading.todoLoading = !this.data.todos.length;
-    this.setData(loading);
-    const job = Promise.all((notificationsOnly ? [true] : [false, true]).map(async (isNotification) => {
+  async loadOverview(reset, refresh, remainingUnread, only) {
+    const counts = remainingUnread > 0 ? { unreadCount: remainingUnread } : null;
+    const job = require('../../../../utils/messagePageRequests').readPanels(this, orgSession, only, counts, async (isNotification, current, resume) => {
       try {
-        const data = Object.assign({ limit: 20, refresh: refresh === true }, this.selectedOrganizationData());
+        const data = Object.assign({ limit: 20, refresh: refresh === true || !!resume }, this.selectedOrganizationData());
         const result = await require('../../../../utils/messageQueries').load(isNotification ? 'listNotifications' : 'listTodos', data);
-        if (!current(isNotification)) return;
+        if (!current()) return;
         if (result.status === 'org_access_denied' && this.data.selectedOrganizationId) {
           messageScope.resetScope();
           this._scopeVersion = (this._scopeVersion || 0) + 1;
@@ -385,28 +400,27 @@ Page({
             organizationPickerVisible: false, pendingOrganizationId: '', pendingOrganizationIndex: 0,
             selectedOrganizationIndex: 0, todoLoading: false, notificationLoading: false
           }));
-          if (this._overviewPromise) this._overviewReloadQueued = true;
-          else this.loadOverview(true);
-          return;
+          return this.loadOverview(true, true);
         }
         if (result.status !== 'success') throw new Error('message_list_unavailable');
-        const completed = notificationsOnly && !this.data.notificationCursor ? this.data.notifications : null;
-        this.applyOverviewPage(result, isNotification, false, completed);
+        const completed = counts && !this.data.notificationCursor ? this.data.notifications : null;
+        let visibleTodos;
+        if (!isNotification && result.nextCursor && result.nextCursor !== this._todoHeadCursor
+            && !isPartialBulkResult(result) && this.data.todos.length > result.items.length
+            && firstPageFingerprint(result) === this._todoFingerprint) {
+          orgSession.beginRequest(this, 'messageTodosMore');
+          this._todoRead.refreshingTail = true;
+          visibleTodos = await readVisibleTodoPages(this, result, current);
+          if (!current()) return;
+        }
+        this.applyOverviewPage(result, isNotification, false, completed, visibleTodos);
       } catch (error) {
-        if (current(isNotification)) this.markOverviewFailed(isNotification);
+        if (current()) this.markOverviewFailed(isNotification);
       }
-    }));
-    if (alongsideTodos) return job;
+    });
     this._overviewPromise = job;
     try { await job; } finally {
-      const ownsQueue = this._overviewPromise === job;
-      if (ownsQueue) this._overviewPromise = null;
-      if (ownsQueue && this._overviewReloadQueued && this._isPageVisible !== false) {
-        this._overviewReloadQueued = false;
-        const forceRefresh = this._messageRefreshQueued === true;
-        this._messageRefreshQueued = false;
-        this.loadOverview(true, forceRefresh);
-      }
+      if (this._overviewPromise === job) this._overviewPromise = null;
     }
   },
 
@@ -419,6 +433,7 @@ Page({
     patch[prefix + 'Error'] = true;
     patch[prefix + 'Partial'] = false;
     patch[prefix + 'Cursor'] = '';
+    patch[prefix + 'Board'] = null;
     if (isNotification) patch.notificationRefreshing = false;
     if (isNotification === (this.data.activeTab === 'notifications')) {
       patch.partial = false;
@@ -429,8 +444,8 @@ Page({
   },
 
   retryOverview() {
-    require('../../../../utils/messageQueries').invalidate();
-    return this.loadOverview(true, true);
+    const only = require('../../../../utils/messagePageRequests').retryPanel(this.data);
+    return this.loadOverview(true, true, 0, only);
   },
 
   openOrganizationPicker() {
@@ -460,11 +475,10 @@ Page({
     if (!organization) return showShortToast(copy.messages.selectOrganization);
     this.setData({ organizationPickerVisible: false });
     if (organization.id === this.data.selectedOrganizationId) return;
+    this._overviewEntry = false;
     this._scopeVersion = (this._scopeVersion || 0) + 1;
     messageScope.setScope(organization);
     this._overviewPromise = null;
-    this._overviewReloadQueued = false;
-    this._messageRefreshQueued = false;
     this._messageRevision = (this._messageRevision || 0) + 1;
     orgSession.invalidateRequests(this);
     this.setData(Object.assign(resetOverviewState(this), {
@@ -486,7 +500,7 @@ Page({
     const isNotifications = this.data.activeTab === 'notifications';
     if (this.data.partial) return;
     if (isNotifications ? (this.data.notificationLoading || this.data.notificationRefreshing || this.data.notificationError || this._notificationWriting)
-      : (this.data.todoLoading || this.data.todoError)) return;
+      : (this.data.todoLoading || this.data.todoError || this._todoRead && this._todoRead.refreshingTail)) return;
     const cursor = isNotifications ? this.data.notificationCursor : this.data.todoCursor;
     if (!cursor) return;
     const request = orgSession.beginRequest(this, isNotifications ? 'messageNotificationsMore' : 'messageTodosMore');
@@ -508,7 +522,7 @@ Page({
         const head = await require('../../../../utils/messageQueries').load(name,
           Object.assign({ limit: 20, refresh: true }, this.selectedOrganizationData()));
         if (!current()) return;
-        if (head.status === 'org_access_denied') return this.retryOverview();
+        if (head.status === 'org_access_denied') return this.loadOverview(true, true);
         if (head.status !== 'success') throw new Error(head.message || copy.messages.retryLater);
         this.applyOverviewPage(head, false, true);
         if (!head.nextCursor || head.partial || this.data.organizationPickerVisible || this.data.showSwitchDialog) return;
@@ -531,14 +545,18 @@ Page({
       patch[list] = this.data[list].concat(items);
       patch[prefix + 'Total'] = result.total || 0;
       patch[prefix + 'Cursor'] = result.nextCursor || '';
-      if (isNotifications) patch.unreadCount = result.unreadCount || 0;
-      if (isNotifications && !patch.partial && !result.nextCursor && result.total > patch.notifications.length) {
-        // 到底时总数仍有缺口，只补读一次当前范围的首屏，不重复追加或刷新待办。
+      if (isNotifications) {
+        patch.unreadCount = result.unreadCount || 0;
+        patch.notificationBoard = notificationOverview(messageCounts(result, true), copy);
+      } else patch.todoBoard = todoOverview(messageCounts(result, false));
+      if (isNotifications && !patch.partial && !result.nextCursor && (result.total !== patch.notifications.length
+          || result.unreadCount !== patch.notifications.filter(item => !item.isRead).length)) {
+        // 翻页期间可能新增、失效或已读。仅在末页对不上时补读一次当前通知首屏。
         lastPage = patch;
         const head = await require('../../../../utils/messageQueries').load(name,
           Object.assign({ limit: 20, refresh: true }, this.selectedOrganizationData()));
         if (!current()) return;
-        if (head.status === 'org_access_denied') return this.retryOverview();
+        if (head.status === 'org_access_denied') return this.loadOverview(true, true);
         if (head.status !== 'success') throw new Error('message_list_unavailable');
         return this.applyOverviewPage(head, true, false, patch.notifications);
       }
@@ -623,13 +641,15 @@ Page({
     if (!confirmed || this._isPageVisible === false) return;
     this._messageRevision = (this._messageRevision || 0) + 1;
     const current = this.findItem('notification', item.id);
-    if (this._overviewPromise || !current) this.loadOverview(true, true);
+    if (this._notificationRead || !current) this.loadOverview(true, true, 0, 'notification');
     if (!current || current.isRead || current.organizationId !== item.organizationId) return;
+    const unreadCount = Math.max(0, this.data.unreadCount - 1);
     this.setData({
       notifications: this.data.notifications.map(function(row) {
         return row.id === item.id ? Object.assign({}, row, { isRead: true }) : row;
       }),
-      unreadCount: Math.max(0, this.data.unreadCount - 1)
+      unreadCount,
+      notificationBoard: this.data.notificationBoard && notificationOverview({ total: this.data.notificationTotal, unreadCount }, copy)
     });
   },
 
@@ -721,14 +741,16 @@ Page({
       unreadCount: this.data.unreadCount
     };
     this._messageRevision = (this._messageRevision || 0) + 1;
+    const hadBoard = Boolean(this.data.notificationBoard);
     this.setData({
+      notificationBoard: null,
       unreadCount: 0,
       notifications: previous.notifications.map(function(item) {
         return Object.assign({}, item, { isRead: true });
       })
     });
     try {
-      const result = await writeNotification(this, current, {
+      const result = await writeNotification(this, {
         name: 'markAllNotificationsRead',
         data: this.selectedOrganizationData()
       });
@@ -736,6 +758,9 @@ Page({
         return showNotificationFailure(this, current, previous, result);
       }
       if (result.unreadCount > 0) return refreshRemainingUnread(this, current, result.unreadCount);
+      if (hadBoard && current() && result.unreadCount === 0) {
+        this.setData({ notificationBoard: notificationOverview({ total: previous.notificationTotal, unreadCount: 0 }, copy) });
+      }
     } catch (error) {
       return showNotificationFailure(this, current, previous, error);
     }
@@ -754,11 +779,12 @@ Page({
     this._messageRevision = (this._messageRevision || 0) + 1;
     this.setData({
       notifications: previous.notifications.filter(function(row) { return row.id !== item.id; }),
+      notificationBoard: null,
       notificationTotal: Math.max(0, this.data.notificationTotal - 1),
       unreadCount: item.isRead ? this.data.unreadCount : Math.max(0, this.data.unreadCount - 1)
     });
     try {
-      const result = await writeNotification(this, current, {
+      const result = await writeNotification(this, {
         name: 'deleteNotification',
         data: { id: item.id, organizationId: item.organizationId }
       });
@@ -797,9 +823,9 @@ Page({
           notificationCursor: this.data.notificationCursor
         };
         this._messageRevision = (this._messageRevision || 0) + 1;
-        this.setData({ notifications: [], notificationTotal: 0, unreadCount: 0, notificationCursor: '' });
+        this.setData({ notifications: [], notificationTotal: 0, unreadCount: 0, notificationCursor: '', notificationBoard: null });
         try {
-          const response = await writeNotification(this, current, {
+          const response = await writeNotification(this, {
             name: 'deleteAllNotifications',
             data: scope
           });
@@ -821,7 +847,7 @@ Page({
   async retryPendingNotificationReads() {
     if (await notificationReceipt.retryPendingReads(orgSession, callFunction) && this._isPageVisible) {
       this._messageRevision = (this._messageRevision || 0) + 1;
-      this.loadOverview(true, true);
+      this.loadOverview(true, true, 0, 'notification');
     }
   },
 

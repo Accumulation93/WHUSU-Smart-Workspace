@@ -32,13 +32,14 @@ const modelSource = fs.readFileSync(path.resolve(
 ), 'utf8');
 
 const detailRoute = routeSource.slice(
-  routeSource.indexOf("router.post('/getSubmissionDetail'"),
+  routeSource.indexOf('async function readSubmissionDetail('),
   routeSource.indexOf('// ═══════════════════════════════════════════════════\n// Approval Actions')
 );
 assert(!detailRoute.includes("req.get('X-Role')"),
   '审批详情不得用客户端请求头角色判定管理员权限');
-assert(detailRoute.includes('await resolveCurrentActor(req)'),
-  '审批详情必须使用认证中间件确认的当前工作角色');
+assert(detailRoute.includes('await resolveCurrentActor(req, conn)')
+  && detailRoute.split('await readSubmissionDetail(req, conn, orgId, submissionId, authorizationReference)').length === 3,
+  '审批详情必须在两次独立读取时都使用认证中间件确认的当前工作角色');
 assert(routeSource.includes('submittedAssignmentId: actorContext.assignment.assignment_id'),
   '我的申请和未读游标必须按当前岗位过滤');
 assert(modelSource.includes("'$.assignmentId'"),
@@ -67,7 +68,7 @@ const detailRouteSource = routeSource.slice(
 assert(detailRouteSource.includes('canApproveCurrentStep'),
   '审批详情必须返回当前步骤是否由当前岗位负责的结论');
 assert(detailRouteSource.includes('currentPendingStep')
-  && detailRouteSource.includes('await checkStepAuthorization(currentPendingStep, submission, detailAssignment)'),
+  && detailRouteSource.includes('await checkStepAuthorization(currentPendingStep, submission, detailAssignment, conn)'),
   '当前步骤审批入口必须复用 approveStep 的同一授权判断');
 assert(!/canApproveCurrentStep\s*[:=]\s*(isApprover|hasHistoricalApprovalEvent|Boolean\(isApprover\))/.test(detailRouteSource),
   '不得用历史审批身份代替当前步骤授权');
@@ -82,11 +83,11 @@ const submissionJs = fs.readFileSync(path.resolve(
 ), 'utf8');
 assert(!submissionWxml.includes('userIsApprover'),
   '审批页面不得再用 userIsApprover 决定是否显示通过/驳回入口');
-assert(submissionWxml.includes('activeApprovalStepId && ((hasActiveAssignment && canApproveCurrentStep) || directStepId)}}'),
+assert(submissionWxml.includes("wx:if=\"{{!editMode && submission.status === 'in_progress' && activeApprovalStepId && ((hasActiveAssignment && canApproveCurrentStep) || directStepId)}}\""),
   '普通审批卡必须有当前工作角色的步骤授权，直批单独判断');
-assert(submissionWxml.includes('expanded: false, canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep}}')
+assert(submissionWxml.includes("expanded: false, canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep && node.id === activeApprovalStepId && !editMode && submission.status === 'in_progress'}}")
   && submissionWxml.includes("wx:if=\"{{canApprove && node.flowNodeClass === 'flow-node-active'}}\""),
-  '流程节点只在当前工作角色获准处理的活动步骤展示普通审批操作');
+  '仅在非编辑、审批进行中且当前岗位获准处理的同一活动步骤展示普通审批操作，直批不得复用');
 assert(submissionJs.includes('canApproveCurrentStep: Boolean(res.canApproveCurrentStep && this.data.hasActiveAssignment)'),
   '前端必须直接采用服务端返回的当前步骤授权结论');
 

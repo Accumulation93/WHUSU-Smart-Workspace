@@ -20,6 +20,11 @@ const connection = {
     if (normalized.startsWith('SELECT (SELECT COUNT(*) FROM score_records')) {
       return [[{ score_count: scoreCount, publication_count: publicationCount }]];
     }
+    if (normalized.includes('JOIN score_objective_values v')) {
+      assert.match(normalized, /WHERE i.org_id=\? AND i.activity_id=\?.*FOR UPDATE/);
+      operations.push('objective-history');
+      return [[]];
+    }
     if (normalized.startsWith('DELETE FROM clause_template_configs')) operations.push('configs');
     else if (normalized.startsWith('DELETE clause_row FROM rate_rule_clauses')) operations.push('clauses');
     else if (normalized.startsWith('DELETE FROM rate_target_rules')) operations.push('rules');
@@ -70,7 +75,7 @@ async function invoke() {
   scoreCount = 0;
   payload = await invoke();
   assert.strictEqual(payload.status, 'success');
-  assert.deepStrictEqual(operations, ['configs', 'clauses', 'rules', 'order', 'objects', 'activity']);
+  assert.deepStrictEqual(operations, ['objective-history', 'configs', 'clauses', 'rules', 'order', 'objects', 'activity']);
   console.log('评分活动历史保护与无引用级联删除事务测试通过');
 })().catch((error) => {
   console.error(error);

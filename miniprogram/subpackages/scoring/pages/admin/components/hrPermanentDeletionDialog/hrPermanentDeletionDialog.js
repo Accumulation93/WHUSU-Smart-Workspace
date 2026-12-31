@@ -1,5 +1,5 @@
 Component({
-  behaviors: [require('../../../../../../utils/dialogFocus').dialogFocusBehavior],
+  behaviors: [require('../../../../../../utils/operationEvents').use('!emitConfirmationInput noop'), require('../../../../../../utils/dialogFocus').dialogFocusBehavior],
   options: {
     styleIsolation: 'apply-shared'
   },

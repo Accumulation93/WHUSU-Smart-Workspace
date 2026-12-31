@@ -1,7 +1,7 @@
 const venueManagementBehavior = require('./venueManagementBehavior');
 
 Page({
-  behaviors: [venueManagementBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('onLoad'), venueManagementBehavior],
   onLoad(options) { this.managementLoad(options); },
   onShow() { this.managementShow(); },
   onHide() { this.managementHide(); },

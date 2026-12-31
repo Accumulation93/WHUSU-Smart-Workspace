@@ -170,7 +170,15 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(taskStatus.status, 'success', JSON.stringify(taskStatus));
   assert.equal(taskStatus.scorers.length, 1);
   assert.equal(taskStatus.scorers[0].submittedCount, 1);
+  const taskDetails = async () => {
+    const result = await post('getScoreResults', { ...request, dataType: 'scorerTargets', scorerKey: 'audit-assignment' });
+    assert.equal(result.status, 'success', JSON.stringify(result));
+    assert.deepEqual(result.scorerTargetRows.map(row => [row.targetId, row.status, row.recordId]),
+      [['audit-assignment', 'submitted', saved.recordId]]);
+  };
+  await taskDetails();
   await revoke(selected);
+  await taskDetails();
   assert.deepEqual(await personRows(), []);
   assert.equal((await post('getScoreResults', request)).overviewRows.length, 0);
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: saved.recordId })).status, 'not_found');

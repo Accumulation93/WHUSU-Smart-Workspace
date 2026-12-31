@@ -31,6 +31,7 @@ function presentCard(value) {
   });
 }
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('changePolicy goPortal load loadPolicy onLoad savePolicy showOriginal switchCode')],
   data: { copy, common, saveLabel: authorizationCopy.save, policyDeniedLabel: authorizationCopy.forbidden, navigationTitle: copy.navigationTitle, navTopPx: 0, publicView: false, card: null, valid: false, loading: false, qrLoading: false, image: '', verificationImage: '', miniProgramImage: '', codeMode: 'verification', notice: '',
     backToPortal, policyDenied: false, policyAllowed: false, policy: null, canUpdatePolicy: false, policyLoading: false, policySaving: false, policyDirty: false, policyNotice: '' },
   onLoad(options) {

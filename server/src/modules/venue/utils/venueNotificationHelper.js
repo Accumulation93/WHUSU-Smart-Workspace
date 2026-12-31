@@ -11,12 +11,17 @@ function buildVenueBookingTargetUrl(bookingId) {
     : MY_VENUE_BOOKINGS_ROUTE;
 }
 
-/**
- * 待办改为实时按业务状态计算，不再为每个审批人持久化 pending_approval 通知。
- * 此兼容函数只清理旧记录，保留现有调用链而不制造重复消息。
- */
-async function createVenueApprovalNotifications(bookingId) {
-  await notificationModel.deleteByTarget('booking', bookingId);
+// 待办实时计算。业务已提交后仅清理旧记录，清理失败不改变办理结果。
+async function clearPendingAfterCommit(bookingId, source, { retryOnce = false } = {}) {
+  const attempts = retryOnce ? 2 : 1;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await notificationModel.deleteByTarget('booking', bookingId);
+      return;
+    } catch (error) {
+      console.error('[' + source + '] pending notification cleanup failed:', error.message);
+    }
+  }
 }
 
 async function createVenueBookingStatusNotification(booking, type, title, description, conn) {
@@ -39,6 +44,6 @@ async function createVenueBookingStatusNotification(booking, type, title, descri
 
 module.exports = {
   buildVenueBookingTargetUrl,
-  createVenueApprovalNotifications,
+  clearPendingAfterCommit,
   createVenueBookingStatusNotification
 };

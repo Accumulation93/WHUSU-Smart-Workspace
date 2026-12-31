@@ -1,0 +1,7 @@
+{
+  "component": true,
+  "usingComponents": {
+    "list-filter-row": "/components/list-filter-row/list-filter-row",
+    "metric-board": "/components/metric-board/metric-board"
+  }
+}

@@ -74,6 +74,57 @@ function expectMessage(title, content) {
   assert.equal(message.content, content);
 }
 
+test('仅账号目录读取失败、超时和无权各提示一次，手动重读后恢复目录', async () => {
+  const directory = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
+  const accounts = require('../miniprogram/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
+  const page = {
+    ...directory.methods, ...accounts.methods, _pageVisible: true,
+    data: { canReadAuthGovernance: true, activeTab: 'hrInfo', hrInfoMode: 'profiles' },
+    setData(values) { Object.assign(this.data, values); },
+    setLoading(key, value) { this.data.loadingMap[key] = value; }
+  };
+  const failures = [
+    [({ fail }) => fail({ errMsg: 'request:fail disconnected' }), feedback.readFailed],
+    [({ fail }) => fail({ errMsg: 'request:fail timeout' }), feedback.readTimeout],
+    [({ success }) => success({ statusCode: 200, data: { status: 'error', message: 'private' } }), feedback.readFailed],
+    [({ success }) => success({ statusCode: 403, data: { status: 'forbidden' } }), feedback.forbidden]
+  ];
+  for (const [respond, expected] of failures) {
+    const before = requests.length;
+    reply = respond;
+    await page.loadHrGovernanceDirectory();
+    expectMessage('', expected);
+    assert.equal(dialogs.length, before + 1);
+    assert.equal(requests.length, before + 1);
+    assert.equal(page.data.loadingMap.profile, false);
+    assert.equal(page.data.hrDirectoryComplete, false);
+  }
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', rows: [{ id: 'member', name: 'Member', auth: { status: 'verified' } }]
+  } });
+  await page.loadHrGovernanceDirectory();
+  assert.equal(dialogs.length, failures.length);
+  assert.equal(requests.length, failures.length + 1);
+  assert.ok(requests.every(item => item.url.endsWith('/listHrGovernance')));
+  assert.equal(page.data.hrDirectoryComplete, true);
+  assert.deepEqual(page.data.hrProfileRows.map(row => row.id), ['member']);
+});
+
+test('人事目录与确认前检查只读，实际写入和留存导入预览的结果不明不能催促重发', async () => {
+  const api = require('../miniprogram/utils/api');
+  const reads = ['listHrInfo', 'listHrGovernance', 'previewHrMemberDeletion', 'previewPersonIdentityCorrection'];
+  const writes = ['previewHrTableImport', 'applyPersonIdentityCorrection', 'mergePersons',
+    'saveHrPersonFull', 'deleteHrMembershipPermanently', 'deletePersonPermanently'];
+  for (const reason of ['disconnected', 'timeout']) {
+    reply = ({ fail }) => fail({ errMsg: 'request:fail ' + reason });
+    for (const name of [...reads, ...writes]) {
+      const expected = reads.includes(name) ? (reason === 'timeout' ? feedback.readTimeout : feedback.readFailed) : feedback.writeResultUnknown;
+      await assert.rejects(api.callFunction({ name }), error => api.getErrorText(error) === expected, name);
+    }
+  }
+  assert.equal(requests.length, 2 * (reads.length + writes.length));
+});
+
 test('权限变化提示后不写入，不把输入带进弹框', async () => {
   const page = { data: { canWriteAdmins: true, authorizationEnforced: true, adminForm: { id: 'stale', name: 'private' } } };
   await admin.saveAdmin.call(page);
@@ -279,7 +330,7 @@ test('结果专用权限暂离后只用重新读取的候选，旧部门不能�
   assert.equal(requests.length, 2);
   assert.equal(requests[1].data.filters.department, all);
   assert.deepEqual(page.data.resultFilterOptions.departments, [all, 'E']);
-  assert.deepEqual(page.data.scoreResultsView.overviewRows.map(row => row.id), ['new']);
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows.map(row => row.id), ['new']);
 });
 
 test('导出交给系统预览后清空私有结果，保留活动和筛选，重新授权后可再次查询', async t => {
@@ -302,9 +353,9 @@ test('导出交给系统预览后清空私有结果，保留活动和筛选，�
     hasPermission: true, departmentList: [{ name: 'D' }], selectedResultTarget: { id: 'old' },
     targetRecordRows: [{ recordId: 'old' }], recordDetail: { recordId: 'old' }, recordDetailPopupVisible: true,
     selectedCompletionDepartment: 'D', departmentScorerRows: [{ id: 'old' }], scorerTargetPopupVisible: true,
-    scorerTargetPopupRows: [{ id: 'old' }], scoreResultsRaw: { overviewRows: [{ id: 'old' }] },
-    scoreResultsView: { overviewRows: [{ id: 'old' }] }
+    scorerTargetPopupRows: [{ id: 'old' }], scoreResultsView: { overviewVisibleRows: [{ id: 'old' }] }
   });
+  page._overview = { raw: [{ id: 'old' }], rows: [{ id: 'old' }] };
   page.data.resultFilters.department = 'D';
   reply = ({ success }) => success({ statusCode: 200, data: {
     status: 'success', fileName: 'test', fileContent: 'YQ==', extension: 'xlsx'
@@ -319,7 +370,8 @@ test('导出交给系统预览后清空私有结果，保留活动和筛选，�
   assert.equal(page.data.selectedResultTarget, null);
   assert.equal(page.data.scorerTargetPopupVisible, false);
   for (const rows of [page.data.targetRecordRows, page.data.departmentScorerRows, page.data.scorerTargetPopupRows,
-    page.data.scoreResultsRaw.overviewRows, page.data.scoreResultsView.overviewRows]) assert.deepEqual(rows, []);
+    page.data.scoreResultsView.overviewVisibleRows]) assert.deepEqual(rows, []);
+  assert.equal(page._overview, null);
   assert.equal(page.data.currentActivityId, 'activity');
   assert.equal(page.data.resultFilters.department, 'D');
   assert.equal(page.data.loadingMap.export_overview, false);
@@ -331,7 +383,7 @@ test('导出交给系统预览后清空私有结果，保留活动和筛选，�
   await page.loadScoreResults({ reuseExisting: true });
   assert.equal(requests.length, 2);
   assert.equal(requests[1].data.filters.department, 'D');
-  assert.deepEqual(page.data.scoreResultsView.overviewRows.map(row => row.id), ['new']);
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows.map(row => row.id), ['new']);
   assert.equal(dialogs.length, 0);
 });
 

@@ -25,14 +25,15 @@ function applies(change,date) {
 function expand(spec, changes, from, to) {
   const window = recurrence.normalizeWindow(from,to);
   const ordered = changes.slice().sort((a,b)=>a.version-b.version);
-  let maxShift = 0;
+  const duration = spec.endAt - spec.startAt;
+  let left = window.start, right = window.end;
   for (const change of ordered) {
     if (change.action !== 'update') continue;
     const original = recurrence.dateParts(change.occurrenceDate).time + spec.startMinute*60000 - spec.timezoneOffset*60000;
-    maxShift = Math.max(maxShift,Math.abs(change.spec.startAt-original),change.spec.endAt-change.spec.startAt);
+    // 原场次按时间相交筛选。结束推迟多少就向前回查多少，开始提前多少就向后查多少。
+    left = Math.min(left, window.start - (change.spec.endAt - (original + duration)));
+    right = Math.max(right, window.end + (original - change.spec.startAt));
   }
-  // 修改后的事件可能移入查询窗口，因此把原始日期候选扩展后再按实际时刻过滤。
-  const left = window.start - maxShift - DAY, right = window.end + maxShift + DAY;
   const candidates = new Map();
   for (let start=left; start<right; start+=365*DAY) {
     for (const item of recurrence.expand(spec,new Date(start).toISOString(),new Date(Math.min(right,start+365*DAY)).toISOString())) candidates.set(item.occurrenceDate,item);

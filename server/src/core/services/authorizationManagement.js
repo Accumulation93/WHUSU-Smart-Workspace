@@ -12,7 +12,7 @@ const grants = require('../models/authorizationGrantSources');
 const { candidateActor } = require('./authorizationImpact');
 const { allocationDenied, allocationFullyDenied } = require('./authorizationAllocation');
 
-function forbidden() { throw Object.assign(new Error('authorization_forbidden'), { code: 'authorization_forbidden' }); }
+const { forbidden } = require('./authorizationError');
 
 function specialCapabilities(keys, unified) {
   return unified === true ? keys.filter(key => CATALOG.get(key)?.classification === 'special') : [];

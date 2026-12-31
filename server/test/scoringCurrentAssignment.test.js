@@ -35,23 +35,19 @@ let currentActivity = { id: 'activity-1', name: '岗位评分', participant_gran
 const mocks = {
   '../../../config/db': {
     async query(sql) {
-      if (sql.includes('FROM membership_assignments ma')) return [rows];
+      if (sql.includes('FROM membership_assignments ma')) {
+        assert.match(sql, /d\.name AS department, i\.name AS identity, wg\.name AS work_group/);
+        return [rows.map(row => ({
+          ...row,
+          department: row.department_id === 'department-a' ? '部门甲' : '部门乙',
+          identity: row.identity_id === 'identity-target' ? '被评身份'
+            : row.identity_id === 'identity-scorer-a' ? '评分身份甲' : '评分身份乙',
+          work_group: null
+        }))];
+      }
       throw new Error('Unexpected SQL: ' + sql);
     }
   },
-  '../../../core/models/department': {
-    async getAll() { return [{ id: 'department-a', name: '部门甲' }, { id: 'department-b', name: '部门乙' }]; }
-  },
-  '../../../core/models/identity': {
-    async getAll() {
-      return [
-        { id: 'identity-scorer-a', name: '评分身份甲' },
-        { id: 'identity-scorer-b', name: '评分身份乙' },
-        { id: 'identity-target', name: '被评身份' }
-      ];
-    }
-  },
-  '../../../core/models/workGroup': { async getAll() { return []; } },
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../utils/pubCache': { async invalidate() {} },
   '../models/scoreActivity': {

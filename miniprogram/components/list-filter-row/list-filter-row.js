@@ -6,6 +6,7 @@ const picker = require('../../locales/zh-CN/personnelPicker');
 let nextChoiceToken = 0;
 
 Component({
+  behaviors: [require('../../utils/operationEvents').use('!')],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     label: String,
@@ -14,6 +15,7 @@ Component({
     rangeKey: String,
     departmentContext: String,
     scopeVersion: Number,
+    ownerTracksChoice: Boolean,
     value: Number,
     multiple: Boolean
   },

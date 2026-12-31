@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { lockOrganizationDictionaryWrites } = require('../services/dictionaryUsage');
+const { emptyReferences } = require('./organizationCopyReferences');
 
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 const DEFINITIONS = Object.freeze({
@@ -38,6 +39,34 @@ function createAdapter(kind) {
   }
   return Object.freeze({
     normalize,
+    // 仅供已逐项授权的来源目录使用。单项分享仍在自己的事务中重新读取原件和版本。
+    async sourcePage(connection, orgId, ids) {
+      if (!ids.length) return new Map();
+      const [rows] = definition.department
+        ? await connection.query(`SELECT g.id,g.name,g.description,d.id AS sourceDepartmentId,d.name AS sourceDepartmentName
+            FROM work_groups g LEFT JOIN departments d ON d.org_id=g.org_id AND d.id=g.department_id
+            WHERE g.org_id=? AND g.id IN (?) ORDER BY g.id FOR SHARE`, [orgId, ids])
+        : await connection.query(`SELECT id,name,description FROM ${definition.table}
+            WHERE org_id=? AND id IN (?) ORDER BY id FOR SHARE`, [orgId, ids]);
+      const byId = new Map(rows.map(row => [row.id, row]));
+      if (definition.identity) {
+        // 与单条读取相同，按性质编号排序，无关联时保留空数组。
+        const [links] = await connection.query(`SELECT i.id AS identityId,n.id,n.name
+          FROM identities i JOIN identity_nature_links l ON l.org_id=i.org_id AND l.identity_id=i.id
+          JOIN assignment_natures n ON n.org_id=l.org_id AND n.id=l.nature_id
+          WHERE i.org_id=? AND i.id IN (?) ORDER BY i.id,n.id`, [orgId, ids]);
+        for (const row of rows) row.natureReferences = [];
+        for (const link of links) byId.get(link.identityId)?.natureReferences.push({ id: link.id, name: link.name });
+      }
+      for (const id of ids) {
+        const row = byId.get(id);
+        if (!row) fail('config_copy_missing');
+        if (definition.department && row.sourceDepartmentId == null) fail('config_copy_reference');
+        row.description = row.description || '';
+        byId.set(id, normalize(row));
+      }
+      return byId;
+    },
     references(raw) {
       if (definition.identity) {
         if (!raw || typeof raw !== 'object' || !Array.isArray(raw.natureIds)) fail('config_copy_reference');
@@ -47,10 +76,7 @@ function createAdapter(kind) {
         return { natureIds, natureMapping, impactToken: typeof raw.impactToken === 'string' ? raw.impactToken : '',
           descriptionChoice: raw.descriptionChoice === 'incoming' ? 'incoming' : raw.descriptionChoice === 'existing' ? 'existing' : '' };
       }
-      if (!definition.department) {
-        if (raw != null && (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length)) fail('config_copy_reference');
-        return {};
-      }
+      if (!definition.department) return emptyReferences(raw);
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== 1
         || typeof raw.departmentId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(raw.departmentId)) fail('config_copy_reference');
       return { departmentId: raw.departmentId };

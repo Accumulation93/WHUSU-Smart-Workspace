@@ -10,9 +10,11 @@
     <VenueNav active="myBookings" :blocked="busy" @enter="load">
 
     <section ref="bookingPanel" class="card stack">
-      <div class="panel-head">
+      <MetricBoard v-if="bookingBoard" :model="bookingBoard" />
+      <div v-else class="panel-head">
         <span class="section-title">{{ venueCopy.copy_decce2c059 }}</span>
       </div>
+      <InsightBoard v-if="bookingBoard" :title="insightCopy.venue.title" :model="insights" @change="insightSelection = $event" />
 
       <p v-if="loadNotice" class="notice-line" role="alert">{{ loadNotice }}</p>
       <button v-if="loadNotice" type="button" class="btn btn-secondary" @click="load">{{ copy.common.retry }}</button>
@@ -49,7 +51,7 @@
     </section>
     </VenueNav>
     <footer class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
-    <GlassDialog v-if="detail" :title="copy.venue.detailTitle" @close="detail = null"><VenueBookingDetail :booking="detail" :label-of="labelOf" /></GlassDialog>
+    <GlassDialog v-if="detail" :title="copy.venue.detailTitle" @close="detail = null"><VenueBookingDetail :booking="detail" :label-of="statusLabel" /></GlassDialog>
   </div>
 </template>
 
@@ -57,15 +59,22 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import VenueNav from '@/components/VenueNav.vue';
+import MetricBoard from '@/components/MetricBoard.vue';
+import InsightBoard from '@/components/InsightBoard.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import GlassDialog from '@/components/GlassDialog.vue';
 import VenueBookingDetail from '@/components/VenueBookingDetail.vue';
 import copy from '@/locales/zh-CN/index.js';
 import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import mineCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js';
+import detailCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/utils/venueBookingDetail.js';
+import boardCopy from '@/locales/zh-CN/shared/workflowBoard.js';
+import insightCopy from '@/locales/zh-CN/shared/workspaceInsights.js';
+import { bookingInsightSource, buildVenueBoard, venueStatusLabels } from '@/shared/workflowBoard.js';
+import { buildInsights } from '@/shared/workspaceInsights.js';
 import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 import { callApi, createLocalError, errorText, requireSuccess } from '@/runtime/api.js';
-import { formatTimeRange } from '@/runtime/dateTime.js';
+import { formatAbsoluteDate, formatTimeRange } from '@/runtime/dateTime.js';
 import { useVenueStatuses, venueStatus } from '@/runtime/venuePresentation.js';
 import { confirmAction, showToast } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
@@ -75,12 +84,24 @@ const route = useRoute();
 let openedBookingId = '';
 const bookings = ref([]);
 const bookingPanel = ref(null);
-const { statusOf: displayStatus, labelOf } = useVenueStatuses(() => bookingPanel.value ? bookings.value : []);
+const { statusOf } = useVenueStatuses(() => bookingPanel.value ? bookings.value : []);
+const statusLabels = venueStatusLabels(detailCopy);
 const detail = ref(null);
 const busy = ref(false);
 let generation = 0;
 const loading = ref(true);
 const loadNotice = ref('');
+const bookingBoard = computed(() => loading.value || loadNotice.value ? null
+  : buildVenueBoard(bookings.value, boardCopy.venue, statusLabels, displayStatus));
+const insightSelection = ref(null);
+const insights = computed(() => !bookingBoard.value || !insightSelection.value ? null
+  : buildInsights(bookingInsightSource(bookings.value, insightCopy, formatAbsoluteDate, statusLabels, displayStatus),
+    insightSelection.value, insightCopy));
+watch(insights, model => {
+  if (model && Object.keys(insightSelection.value).some(key => model.selection[key] !== insightSelection.value[key])) {
+    insightSelection.value = model.selection;
+  }
+});
 
 const displayName = computed(() => {
   const context = session.context || {};
@@ -93,14 +114,12 @@ const roleLine = computed(() => {
   return context.assignmentLabel || context.identityName || roleLabelOf(context);
 });
 
+function displayStatus(booking) {
+  return booking.status ? statusOf(booking) : '';
+}
+
 function statusLabel(booking) {
-  const status = displayStatus(booking);
-  if (status === 'cancelled') return copy.venue.statusCancelled;
-  if (status === 'rejected') return copy.venue.statusRejected;
-  if (status === 'inUse') return copy.venue.statusInUse;
-  if (status === 'completed') return venueCopy.copy_2220286f1c;
-  if (status === 'approved') return copy.venue.statusApproved;
-  return copy.venue.statusPending;
+  return statusLabels[displayStatus(booking)] || statusLabels.other;
 }
 
 function statusTone(booking) {
@@ -148,6 +167,7 @@ async function load() {
       throw createLocalError(mineCopy.copy_e52119b17e);
     }
     bookings.value = result.bookings;
+    if (!bookings.value.length) insightSelection.value = null;
     const bookingId = String(route.query.bookingId || '');
     if (bookingId && openedBookingId !== bookingId) {
       const booking = bookings.value.find(item => String(item.id) === bookingId);
@@ -160,6 +180,7 @@ async function load() {
   } catch (error) {
     if (request !== generation) return;
     bookings.value = [];
+    insightSelection.value = null;
     detail.value = null;
     loadNotice.value = errorText(error, mineCopy.copy_e52119b17e);
   } finally {
@@ -211,8 +232,8 @@ async function endBooking(booking) {
   } finally { busy.value = false; }
 }
 
-watch(() => route.query.bookingId, () => { openedBookingId = ''; bookings.value = []; detail.value = null; load(); });
-watch(() => session.context?.contextId, () => { generation++; openedBookingId = ''; bookings.value = []; detail.value = null; });
+watch(() => route.query.bookingId, () => { openedBookingId = ''; bookings.value = []; insightSelection.value = null; detail.value = null; load(); });
+watch(() => session.context?.contextId, () => { generation++; openedBookingId = ''; bookings.value = []; insightSelection.value = null; detail.value = null; });
 onBeforeUnmount(() => { generation++; });
 </script>
 

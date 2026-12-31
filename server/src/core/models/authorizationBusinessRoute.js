@@ -25,7 +25,7 @@ const ADAPTED = new Set(['/saveVenueBookingPurpose', '/deleteVenueBookingPurpose
   '/admin/auth/security/passphrase', '/admin/auth/security/passphrase/revoke',
   '/admin/auth/policy', '/admin/auth/audit',
   '/previewPersonIdentityCorrection', '/applyPersonIdentityCorrection', '/mergePersons', '/unbindHrWechat',
-  '/listHrInfo', '/listHrProfileAdminData', '/getHrPersonDetail', '/saveHrPersonFull', '/reviewHrProfileChange',
+  '/listHrInfo', '/listHrProfileAdminData', '/getOrganizationPeopleOverview', '/getHrPersonDetail', '/saveHrPersonFull', '/reviewHrProfileChange',
   '/getHrImportPreview', '/getHrImportResult', '/exportHrImportIssues', '/getHrImportMetadata', '/previewHrTableImport', '/importHrTable',
   '/exportHrAssignmentTable',
   '/saveHrInfo', '/deleteHrInfo', '/reactivateHrMembership',

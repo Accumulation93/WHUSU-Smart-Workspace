@@ -66,6 +66,7 @@ function makeSnapshot() {
 }
 
 const queryLog = [];
+let firstIndex = 1;
 const records = [{
   id: 'historical-record',
   activity_id: 'activity-1',
@@ -96,8 +97,8 @@ const pool = {
     if (sql.includes('FROM score_records')) return [records];
     if (sql.includes('FROM score_answers')) {
       return [[
-        { record_id: 'historical-record', question_index: 1, score: 10 },
-        { record_id: 'historical-record', question_index: 2, score: 20 }
+        { record_id: 'historical-record', question_index: firstIndex, score: 10 },
+        { record_id: 'historical-record', question_index: firstIndex + 1, score: 20 }
       ]];
     }
     throw new Error('结果计算不得读取当前岗位、规则或模板: ' + sql);
@@ -117,6 +118,10 @@ Module._load = originalLoad;
   const result = await computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
   assert.strictEqual(result.finalScoreMap.get('left-target-assignment').finalScore, 90,
     '题目与答案仍按提交时内容计算，权重使用当前活动评分规则的配置');
+  firstIndex = 0;
+  const old = await computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.deepEqual(old.finalScoreMap, result.finalScoreMap, '旧版 0 起点答卷须与同内容的 1 起点答卷同分');
+  assert.deepEqual(old.diagnostics, result.diagnostics);
   assert.strictEqual(result.targetSnapshots.get('left-target-assignment').assignmentId, 'left-target-assignment',
     '已离任目标必须随结果返回提交时目标快照，不能因当前成员目录缺失而从结果或导出消失');
   assert.strictEqual(result.diagnostics.reasons.missing_calculation_snapshot, 1,

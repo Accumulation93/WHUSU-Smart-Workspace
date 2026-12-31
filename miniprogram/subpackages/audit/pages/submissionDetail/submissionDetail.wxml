@@ -52,8 +52,8 @@
     </view>
     <view wx:if="{{!expanded && node.type === 'lifecycle' && node.comment && (node.event === 'approve' || node.event === 'reject')}}" class="flow-collapsed-comment"><text class="flow-detail-label">{{node.event === 'approve' ? localeCopy.copy_4161e513f6 : localeCopy.copy_e1af2c13f5}}</text>{{node.comment}}</view>
     <view class="flow-actions" wx:if="{{canApprove && node.flowNodeClass === 'flow-node-active'}}">
-      <text class="flow-action-btn ui-motion-chip ui-action-compact" data-step-id="{{node.id}}" catchtap="openApprove" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✓ {{localeCopy.copy_1bb7eb3e1a}}</text>
-      <text class="flow-action-btn flow-action-danger ui-motion-chip ui-action-compact ui-action-danger" data-step-id="{{node.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✗ {{localeCopy.copy_0c90eb0204}}</text>
+      <text class="flow-action-btn ui-motion-chip ui-action-compact" role="button" data-step-id="{{node.id}}" catchtap="openApprove" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7bc6908a17}}</text>
+      <text class="flow-action-btn flow-action-danger ui-motion-chip ui-action-compact ui-action-danger" role="button" data-step-id="{{node.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_47a12cc974}}</text>
     </view>
   </view>
 </template>
@@ -255,7 +255,11 @@
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{action === 'create' ? localeCopy.copy_67587e6612 : localeCopy.copy_2d40e10806}}"></workspace-hero>
 
   <!-- ═══════════ Create Mode ═══════════ -->
-  <view class="section-stack" wx:if="{{action === 'create'}}">
+  <view class="card detail-read-error" wx:if="{{createResultUnknown}}">
+    <view class="audit-empty-text">{{localeCopy.createResultUnknown}}</view>
+    <button class="secondary-btn ui-motion-button" bindtap="checkMySubmissions" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{mySubmissionsLabel}}</button>
+  </view>
+  <view class="section-stack" wx:elif="{{action === 'create'}}">
     <view class="card work-context-guard" wx:if="{{!hasActiveAssignment}}">
       <view class="work-context-guard-icon"><ui-icon name="user" tone="muted" size="34" ariaLabel="{{localeCopy.workContextRequiredTitle}}" /></view>
       <view class="work-context-guard-copy">
@@ -517,7 +521,7 @@
                 <template is="auditFlowNode" data="{{node, localeCopy, signingCopy, directApprovalCopy, expanded: expandedNodeKey === node._key}}" />
               </view>
               <view wx:else class="flow-node {{node.flowNodeClass}}">
-                <template is="auditFlowNode" data="{{node, localeCopy, signingCopy, directApprovalCopy, expanded: false, canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep}}" />
+                <template is="auditFlowNode" data="{{node, localeCopy, signingCopy, directApprovalCopy, expanded: false, canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep && node.id === activeApprovalStepId && !editMode && submission.status === 'in_progress'}}" />
               </view>
             </block>
           </view>

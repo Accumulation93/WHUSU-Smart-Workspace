@@ -35,12 +35,18 @@ function rulesOf(field) {
   return normalizeRules(typeof value === 'string' ? JSON.parse(value) : value);
 }
 
-function applicableFields(fields, assignments) {
-  return fields.filter(field => {
-    const rules = rulesOf(field);
+// 同一份目录在请求内复用模板条件，逐人逐岗判断，保留模板顺序。
+function prepareFieldSelector(fields) {
+  const conditions = fields.map(field => rulesOf(field)?.map(Object.entries));
+  return assignments => fields.filter((field, index) => {
+    const rules = conditions[index];
     return rules && (!rules.length || assignments.some(assignment => !assignment.historical && assignment.configurationStatus === 'ready'
-      && rules.some(rule => Object.entries(rule).every(([dimension, values]) => values.includes(assignment[DIMENSIONS[dimension]])))));
+      && rules.some(rule => rule.every(([dimension, values]) => values.includes(assignment[DIMENSIONS[dimension]])))));
   });
+}
+
+function applicableFields(fields, assignments) {
+  return prepareFieldSelector(fields)(assignments);
 }
 
 async function forMember(fields, hrId, orgId, connection = pool) {
@@ -100,4 +106,4 @@ async function save(orgId, input, authorize) {
   });
 }
 
-module.exports = { applicableFields, forMember, list, normalizeRules, rulesOf, save };
+module.exports = { applicableFields, prepareFieldSelector, forMember, list, normalizeRules, rulesOf, save };

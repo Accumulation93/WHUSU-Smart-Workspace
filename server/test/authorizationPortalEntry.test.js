@@ -74,7 +74,7 @@ test('原生门户权限卡真实页面定义直达新版，普通岗位不出�
     if (name.endsWith('/orgSession')) return { getSnapshot: () => ({ role }) };
     if (name.endsWith('/authContext')) return { getRuntimeProfile: () => ({ name: 'Admin', adminLevel: 'super_admin' }) };
     if (name.endsWith('/adminPermissions')) return permission;
-    if (name.includes('/locales/') || name.endsWith('/authorizationEntryView')) return localRequire(name);
+    if (name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/authorizationEntryView')) return localRequire(name);
     return {};
   } }, { filename: file });
   const page = Object.assign({}, definition, { setData() {}, _applyAppFilter() {} });

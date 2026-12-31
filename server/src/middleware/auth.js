@@ -1,5 +1,6 @@
 const localeCopy = require('../locales/zh-CN/generated/middleware/auth');
 const jwt = require('jsonwebtoken');
+const audit = require('../utils/operationContext');
 const { logger } = require('../utils/logger');
 const unifiedIdentityModel = require('../core/models/unifiedIdentity');
 const webSessionCookie = require('../core/services/webSessionCookie');
@@ -42,7 +43,10 @@ async function resolveUnifiedSession(token) {
   if (!raw) return null;
   try {
     const decoded = jwt.verify(raw, JWT_SECRET, { algorithms: ['HS256'] });
-    if (decoded.kind !== 'unified_access') return null;
+    if (decoded.kind !== 'unified_access') {
+      audit.markReason('credential_type');
+      return null;
+    }
     jwt.verify(raw, JWT_SECRET, {
       algorithms: ['HS256'],
       audience: 'whusu-smart-workspace-api',
@@ -53,6 +57,7 @@ async function resolveUnifiedSession(token) {
       || loaded.session.account_id !== decoded.accountId
       || Number(loaded.session.token_version) !== Number(decoded.tokenVersion)
       || loaded.context.contextId !== decoded.contextId) {
+      audit.markReason(loaded ? 'session_binding_changed' : 'session_unavailable');
       return null;
     }
     return {
@@ -66,7 +71,9 @@ async function resolveUnifiedSession(token) {
         studentId: loaded.session.student_id
       }
     };
-  } catch (_) {
+  } catch (error) {
+    audit.markReason(error?.name === 'TokenExpiredError' ? 'credential_expired' :
+      ['JsonWebTokenError','NotBeforeError'].includes(error?.name) ? 'credential_invalid' : 'session_check_failed');
     return null;
   }
 }
@@ -75,6 +82,7 @@ function applyResolvedSession(req, resolved) {
   req.authSession = resolved.session;
   req.authAccount = resolved.account;
   req.authContext = resolved.context;
+  audit.identify(resolved.account, resolved.context);
   // 统一身份令牌中的服务端上下文是唯一授权来源。请求头仅保留给旧客户端兼容。
   req.headers['x-active-org'] = resolved.context.organizationId;
   req.headers['x-role'] = resolved.context.role;
@@ -104,17 +112,19 @@ async function authMiddleware(req, res, next) {
   const { token, source } = readRequestToken(req);
 
   if (!token) {
+    audit.markReason('credential_missing');
     req.openid = '';
-    logger.warn('Missing auth token', { requestId: req.requestId, path: req.path });
+    logger.warn('Missing auth token', { requestId: req.requestId, path: req.operation || '/api/unknown' });
     return res.status(401).json({ status: 'auth_failed', message: localeCopy.copy_20ca49e5e7 });
   }
 
   const resolved = await resolveUnifiedSession(token);
   if (!resolved) {
+    if (!audit.currentAudit()?.reason) audit.markReason('session_unavailable');
     req.openid = '';
     logger.warn('Unified auth session unavailable', {
       requestId: req.requestId,
-      path: req.path,
+      path: req.operation || '/api/unknown',
       tokenSource: source
     });
     return res.status(401).json({ status: 'auth_failed', message: localeCopy.copy_b10d64a68c });

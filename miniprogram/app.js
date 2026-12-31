@@ -1,6 +1,7 @@
 require('./utils/runtimeCompat');
 const copy = require('./locales/zh-CN/app');
-const { callFunction } = require('./utils/api');
+const { callFunction, sendOperations } = require('./utils/api');
+const operations = require('./utils/operationEvents');
 const eventBus = require('./utils/eventBus');
 const appToast = require('./utils/appToast');
 
@@ -12,6 +13,7 @@ App({
     const that = this;
     // 所有状态提示统一走自绘弹框，避免微信自带提示截断较长文案。
     appToast.installAppToast();
+    this._operations = operations.create(require('./utils/orgSession'), sendOperations);
     this._timeConfigChangedHandler = function(config) { that._notifyTimeConfigChanged(config); };
     eventBus.on('time:configChanged', this._timeConfigChangedHandler);
     if (!wx.getUpdateManager) return;
@@ -31,6 +33,10 @@ App({
     updateManager.onUpdateFailed(function () {
       appToast.showToast({ title: copy.updateFailed, icon: 'none' });
     });
+  },
+
+  onHide() {
+    operations.flush();
   },
 
   onShow: function () {

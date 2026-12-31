@@ -373,7 +373,6 @@ module.exports = Object.freeze({
   copy_7badfe9830: '设置首次认证和账号恢复的可用方式。',
   copy_7c22a48e84: "条记录有误。",
   copy_7c4117217c: "条被评分人规则",
-  copy_7cab7f5321: '资料模板',
   copy_7cf822347d: '去除最高分和最低分后取平均',
   copy_7dce1d98a1: "得分",
   copy_7e4100d002: '保存',

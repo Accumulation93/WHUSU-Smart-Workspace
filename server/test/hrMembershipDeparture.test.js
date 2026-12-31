@@ -74,9 +74,10 @@ async function testDepartureUsesOneExplicitBatch() {
   assert.strictEqual(auditInsert.params[2], 'actor-1');
   assert.strictEqual(auditInsert.params[3], 'person-1');
   assert.strictEqual(auditInsert.params[5], 'org-1');
-  assert.strictEqual(auditInsert.params[6], 'context-1');
-  assert.strictEqual(auditInsert.params[7], 'request-1');
-  assert(auditInsert.params[8]);
+  assert.strictEqual(auditInsert.params[6], null);
+  assert.strictEqual(auditInsert.params[7], null);
+  assert.strictEqual(auditInsert.params[8], null);
+  assert.strictEqual(auditInsert.params[10], null);
 }
 
 async function testReactivationDoesNotRestoreAssignments() {

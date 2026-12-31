@@ -7,8 +7,11 @@ const resultsSource = fs.readFileSync(
   'utf8'
 );
 
-assert.match(resultsSource, /resolveHistoricalParticipant\(record, 'scorer', members\)/);
-assert.match(resultsSource, /resolveHistoricalParticipant\(record, 'target', members\)/);
+// 展示历史双方资料必须先取得已校验的计分快照，不能从现成员目录或未校验的副本补造。
+assert.match(resultsSource, /const snapshot = validation\.snapshot;\s+const scorerContext = snapshot\.scorer\.context/);
+assert.match(resultsSource, /const targetContext = snapshot\.target\.context/);
+assert.match(resultsSource, /scorerName: safeString\(scorerContext\.name\)/);
+assert.match(resultsSource, /targetName: safeString\(targetContext\.name\)/);
 assert.doesNotMatch(
   resultsSource,
   /const rule = ruleById\.get\(safeString\(record\.ruleId\)\) \|\| null;\s*if \(!rule\) return;/,

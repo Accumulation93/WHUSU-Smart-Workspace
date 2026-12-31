@@ -15,10 +15,15 @@ Module._load = function(name, parent, main) {
   if (name.endsWith('/config/db')) return { withTransaction: work => work(connection) };
   if (name === '../../../core/models/authorizationIdentity') return { loadActor: async () => actor };
   if (name === '../../../core/models/systemConfig') return { get: async () => ({ timezone: 8 }) };
-  if (name === '../../../core/services/authorizationSession') return { createAuthorizationSession: async () => ({
-    check: input => ({ allowed: purpose !== 'rules' || input.capability.startsWith('scoring.rules.'), fields: purpose === 'activities' ? ['name'] : null }),
-    project: projectFields
-  }) };
+  if (name === '../../../core/services/authorizationSession') return { async createActorAuthorizationSession(conn, lockedActor, options) {
+    assert.equal(conn, connection);
+    assert.equal(lockedActor, actor);
+    assert.equal(options.lock, true);
+    return {
+      check: input => ({ allowed: purpose !== 'rules' || input.capability.startsWith('scoring.rules.'), fields: purpose === 'activities' ? ['name'] : null }),
+      project: projectFields
+    };
+  } };
   return original.call(this, name, parent, main);
 };
 const directory = require('../src/modules/scoring/models/activityDirectory');
@@ -38,6 +43,8 @@ const directory = require('../src/modules/scoring/models/activityDirectory');
     assert.equal(rows[0].requiresLocation, true);
     activity.visibility_json = { mode: 'specified', assignmentIds: [] };
     assert.deepEqual(await directory.list({ organizationId: 'org' }), []);
+    actor = null;
+    await assert.rejects(directory.list({ organizationId: 'org' }, 'results'), { code: 'authorization_forbidden' });
     console.log('活动目录字段限制、独立规则选择器和普通端隐藏/定位提示通过');
   } finally { Module._load = original; }
 })().catch(error => { console.error(error); process.exitCode = 1; });

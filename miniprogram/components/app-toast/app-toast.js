@@ -4,7 +4,7 @@ const appToast = require('../../utils/appToast');
 const dialogFocus = require('../../utils/dialogFocus');
 
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../utils/operationEvents').use('edit'), dialogFocus.dialogFocusBehavior],
   options: {
     styleIsolation: 'apply-shared',
     multipleSlots: false

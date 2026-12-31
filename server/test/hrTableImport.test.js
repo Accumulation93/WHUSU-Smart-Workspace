@@ -262,9 +262,11 @@ async function main() {
       WHERE org_id=? AND record_id=? ORDER BY field_id`, [orgId, 'record']);
     assert.deepEqual(stored.map(row => [row.field_id, row.is_pending, row.field_value]),
       [['college', 0, fixture.rows[0][5]], ['phone', 1, '123456']]);
-    const [[audit]] = await pool.query(`SELECT JSON_UNQUOTE(JSON_EXTRACT(pending_values_snapshot,'$.phone')) AS phone
+    const [[audit]] = await pool.query(`SELECT action,effective_values_snapshot,pending_values_snapshot
       FROM hr_profile_review_events WHERE org_id=? AND record_id=?`, [orgId, 'record']);
-    assert.equal(audit.phone, '123456');
+    assert.equal(audit.action, 'maintained');
+    assert.equal(audit.effective_values_snapshot, null);
+    assert.equal(audit.pending_values_snapshot, null);
 
     const invalidRows = [fixture.rows[0].slice()];
     invalidRows[0][1] = 'T2026999';

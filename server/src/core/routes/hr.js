@@ -1,5 +1,5 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/hr');
-const retiredCopy = require('../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../middleware/retiredEndpoint');
 const personnelCopy = require('../../locales/zh-CN/core/personnel');
 const { format: localeFormat } = require('../../locales/runtime');
 const express = require('express');
@@ -264,12 +264,7 @@ router.post('/listHrGovernance', async (req, res) => {
   }
 });
 
-router.post('/listMembershipAssignments', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/listMembershipAssignments', retiredEndpoint);
 
 router.post('/listPersonIdentities', async (req, res) => {
   try {
@@ -563,12 +558,7 @@ router.post('/deleteHrInfo', async (req, res) => {
   }
 });
 
-router.post('/listFormerHrMembers', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/listFormerHrMembers', retiredEndpoint);
 
 router.post('/reactivateHrMembership', async (req, res) => {
   try {
@@ -839,12 +829,7 @@ router.post('/importHrTable', async (req, res) => {
   await handleStructuredHrImport(req, res, false);
 });
 
-router.post('/importHrCsv', (req, res) => {
-  return res.status(410).json({
-    status: 'legacy_api_retired',
-    message: retiredCopy.copy_0429e2ed3a
-  });
-});
+router.post('/importHrCsv', retiredEndpoint);
 
 // batchMaintainFromHrInfo
 router.post('/batchMaintainFromHrInfo', async (req, res) => {

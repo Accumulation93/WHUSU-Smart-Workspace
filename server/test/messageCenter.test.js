@@ -226,7 +226,10 @@ function testMigrationAndFrontendContract() {
   );
   assert.match(portal, /markAllNotificationsRead/);
   assert.match(portal, /activateOrganization/);
-  assert.match(portal, /shouldReload && this\._isPageVisible && this\.data\.hasUser/);
+  assert.match(portal, /if \(this\._isPageVisible && this\.data\.hasUser && shouldPollPortalMessages\(\+\+tick\)\)/);
+  const panelRequests = fs.readFileSync(path.join(root, '../miniprogram/utils/messagePageRequests.js'), 'utf8');
+  assert.match(panelRequests, /page\._isPageVisible !== false/);
+  assert.match(panelRequests, /session\.isRequestCurrent\(page, request\)/);
   assert.strictEqual(
     (portal.match(/key:\s*['"]messages['"],\s*label:\s*['"]消息中心['"],\s*iconName:\s*['"]bell['"],\s*url:\s*['"]\/subpackages\/message\/pages\/messageCenter\/messageCenter['"]/g) || []).length,
     2,

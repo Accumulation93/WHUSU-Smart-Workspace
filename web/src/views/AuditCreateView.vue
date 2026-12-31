@@ -11,10 +11,13 @@
     <section class="card stack">
       <div class="panel-head">
         <span class="section-title">{{ copy.audit.createTitle }}</span>
-        <button type="button" class="btn-quiet" :disabled="submitting" @click="goBack">{{ copy.audit.actionBackToList }}</button>
+        <button type="button" class="btn-quiet" :disabled="submitting" @click="goBack">{{ closed ? copy.audit.tabMySubmissions : copy.audit.actionBackToList }}</button>
       </div>
 
-      <p v-if="loadNotice" ref="notice" class="notice-line" role="alert">{{ loadNotice }}</p>
+      <p v-if="loadNotice" ref="notice" class="notice-line" role="alert">
+        <template v-if="uploadFailed"><strong>{{ nativeCopy.copy_c363ddef77 }}</strong><br /></template>
+        {{ loadNotice }}
+      </p>
 
       <div v-if="loadingTemplates" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <button v-else-if="!templates.length && loadNotice" type="button" class="btn-quiet" @click="loadTemplates">{{ signing.retry }}</button>
@@ -102,11 +105,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import AuditStepPreview from '@/components/AuditStepPreview.vue';
 import nativeCopy from '@/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
+import feedbackCopy from '@/locales/zh-CN/shared/requestFeedback.js';
 import signing from '@/locales/zh-CN/shared/auditSigning.js';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
-import { callApi, createResultError, errorText, requireSuccess } from '@/runtime/api.js';
-import { MAX_AUDIT_FILE_BYTES, auditResultUnknown, readFileAsBase64 } from '@/runtime/audit.js';
+import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
+import { MAX_AUDIT_FILE_BYTES, readFileAsBase64 } from '@/runtime/audit.js';
+import { auditUploadReady, classifyAuditCreateResult } from '@/shared/auditStepView.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
@@ -122,6 +127,7 @@ const title = ref('');
 const description = ref('');
 const files = ref([]);
 const submitting = ref(false);
+const uploadFailed = ref(false);
 const loadNotice = ref('');
 const notice = ref(null);
 const closed = ref(false);
@@ -189,6 +195,7 @@ function onFilesPicked(event) {
   const accepted = [];
   for (const file of picked) {
     if (file.size > MAX_AUDIT_FILE_BYTES) {
+      uploadFailed.value = false;
       loadNotice.value = copy.audit.createFileTooLarge;
       continue;
     }
@@ -219,6 +226,7 @@ async function loadTemplates() {
 
 async function submit() {
   if (!ready.value) return;
+  uploadFailed.value = false;
   if (!title.value.trim()) {
     showIssue(copy.audit.createTitleRequired);
     return;
@@ -229,10 +237,8 @@ async function submit() {
   }
   loadNotice.value = '';
   submitting.value = true;
-  let sent = false;
+  const serverFiles = [];
   try {
-    // 先逐个上传附件拿到服务端标识，再随申请一起提交，这条链路与小程序一致。
-    const serverFiles = [];
     for (const item of files.value) {
       const base64 = await readFileAsBase64(item.file);
       const uploadResult = await callApi('uploadAuditFile', {
@@ -240,9 +246,7 @@ async function submit() {
         fileName: item.name,
         mimeType: item.file.type || ''
       });
-      if (uploadResult.status !== 'success') {
-        throw createResultError(uploadResult, copy.audit.actionFailed);
-      }
+      if (!auditUploadReady(uploadResult)) throw new Error('audit_upload_incomplete');
       serverFiles.push({
         fileId: uploadResult.fileId,
         fileName: uploadResult.fileName,
@@ -252,33 +256,50 @@ async function submit() {
         fileToken: uploadResult.fileToken
       });
     }
-    sent = true;
-    const created = await callApi('startAuditSubmission', {
+  } catch (error) {
+    submitting.value = false;
+    if (!error?.silent) {
+      uploadFailed.value = true;
+      showIssue(nativeCopy.copy_060a64d6e7);
+    }
+    return;
+  }
+
+  let created;
+  try {
+    created = await callApi('startAuditSubmission', {
       templateId: templateId.value,
       title: title.value.trim(),
       description: description.value,
       files: serverFiles,
       stepOverrides: []
     });
-    if (created.status !== 'success') {
-      throw createResultError(created, copy.audit.actionFailed);
-    }
-    closed.value = true;
-    await router.replace({ name: 'auditMySubmissions' });
   } catch (error) {
-    if (sent && auditResultUnknown(error)) {
-      closed.value = true;
-      showIssue(nativeCopy.copy_8831c65b75);
-    } else {
-      showIssue(errorText(error, copy.audit.actionFailed));
-    }
-  } finally {
-    submitting.value = false;
+    created = error;
+  }
+  const outcome = classifyAuditCreateResult(created);
+  closed.value = outcome !== 'rejected';
+  submitting.value = false;
+  if (outcome === 'rejected') {
+    if (!created.silent) showIssue(created.status === 'not_found'
+      ? feedbackCopy.referenceChanged : errorText(created, feedbackCopy.writeRejected));
+    return;
+  }
+  if (outcome === 'unknown') {
+    showIssue(nativeCopy.createResultUnknown);
+    return;
+  }
+  try {
+    const navigationFailure = await router.replace({ name: 'auditMySubmissions' });
+    if (navigationFailure) showIssue(copy.audit.createDone);
+  } catch {
+    showIssue(copy.audit.createDone);
   }
 }
 
 function goBack() {
-  router.push({ name: 'auditMySubmissions' });
+  if (closed.value) router.replace({ name: 'auditMySubmissions' });
+  else router.push({ name: 'auditMySubmissions' });
 }
 
 onMounted(loadTemplates);

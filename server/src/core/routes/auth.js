@@ -1,5 +1,5 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/auth');
-const retiredCopy = require('../../locales/zh-CN/generated/core/routes/admin');
+const retiredEndpoint = require('../../middleware/retiredEndpoint');
 const express = require('express');
 const router = express.Router();
 const { safeString } = require('../../utils/helpers');
@@ -39,10 +39,7 @@ async function listOrganizationsForRole(req, res, role) {
 router.post('/listMyOrganizations', (req, res) => listOrganizationsForRole(req, res, 'user'));
 router.post('/admin/listMyOrganizations', (req, res) => listOrganizationsForRole(req, res, 'admin'));
 
-router.post('/confirmAutoBind', (req, res) => res.status(410).json({
-  status: 'legacy_api_retired',
-  message: retiredCopy.copy_0429e2ed3a
-}));
+router.post('/confirmAutoBind', retiredEndpoint);
 
 router.post('/bindUserInfo', requireUnifiedClient);
 router.post('/bindAdminInfo', (req, res) => res.status(426).json({

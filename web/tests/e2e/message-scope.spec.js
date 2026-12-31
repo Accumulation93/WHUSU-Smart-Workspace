@@ -369,3 +369,37 @@ test('notification cards isolate the delete button and support opening from the 
   await expect.poll(() => callsOf(api.calls, 'markNotificationRead').length).toBe(1);
   expect(callsOf(api.calls, 'getSubmissionDetail')).toHaveLength(1);
 });
+
+test('portal reduces idle reads, keeps permission checks and restarts on visibility', async ({ page }) => {
+  await page.clock.install();
+  const api = await mockApi(page);
+  const count = name => callsOf(api.calls, name).length;
+  await page.goto('/web/portal');
+  await expect.poll(() => count('listNotifications')).toBe(1);
+  await expect.poll(() => count('listTodos')).toBe(1);
+  const access = count('getCurrentAuthorizationAccess');
+  for (let i = 0; i < 6; i++) {
+    const response = page.waitForResponse('**/api/getCurrentAuthorizationAccess');
+    await page.clock.fastForward(30000);
+    await response;
+    if (i !== 4) await expect.poll(() => count('listTodos')).toBe(i === 5 ? 6 : i + 2);
+  }
+  await expect.poll(() => count('listNotifications')).toBe(6);
+  expect(count('getCurrentAuthorizationAccess')).toBeGreaterThanOrEqual(access + 6);
+  const visibility = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await visibility(true);
+  await page.clock.fastForward(300000);
+  expect(count('listTodos')).toBe(6);
+  const resumed = ['listTodos', 'listNotifications', 'getCurrentAuthorizationAccess']
+    .map(name => page.waitForResponse('**/api/' + name));
+  await visibility(false);
+  const responses = await Promise.all(resumed);
+  expect(responses.every(response => response.ok())).toBe(true);
+  await Promise.all(responses.map(response => response.finished()));
+  await page.evaluate(() => { delete document.hidden; });
+  await expect.poll(() => count('listTodos')).toBe(7);
+  await expect.poll(() => count('listNotifications')).toBe(7);
+});

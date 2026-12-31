@@ -2,8 +2,9 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { buildScoreDashboard, buildScoreComparisons, dashboardGradient } = require('../shared/scoreDashboard');
+const { buildScoreDashboard, buildScoreComparisons, dashboardGradient, overviewRowsComplete } = require('../shared/scoreDashboard');
 const copy = require('../shared/locales/zh-CN/scoreDashboard');
+const ratio = require('../shared/locales/zh-CN/scoringExtension').unknownRatio;
 
 test('各档数值颜色与原有评分进度一致，起止色可辨，超出范围不溢出', () => {
   const { getProgressColor } = require('../miniprogram/subpackages/scoring/pages/admin/modules/adminUtils');
@@ -11,6 +12,89 @@ test('各档数值颜色与原有评分进度一致，起止色可辨，超出�
     const { start, end } = dashboardGradient(rate);
     assert.equal(end, getProgressColor(rate));
     assert.notEqual(start, end);
+  }
+});
+
+test('收评和客观录入的颜色只表示状态，人数只决定长度，分布不暗示合格', () => {
+  const color = bar => dashboardGradient(bar.percent, bar.tone).end;
+  const rows = [row(60, 2, 2, [0, 1]), row(35, 2, 1, [0, null]), row(35, 2, 0, [null, null])];
+  const panels = overview(rows);
+  for (const key of ['progress', 'objective']) {
+    const series = panels.find(p => p.key === key).bars;
+    assert.deepEqual(series.map(bar => bar.percent), [33.33, 33.33, 33.33]);
+    for (const [i, hue] of [152, 216, 28].entries()) {
+      const only = overview([rows[i]]).find(p => p.key === key).bars[i];
+      assert.equal(only.percent, 100);
+      assert(color(only).startsWith('hsl(' + hue + ','));
+      assert.equal(color(only), color(series[i]));
+    }
+  }
+  for (const bar of [...panels[1].bins, ...panels[2].bars]) {
+    assert(color(bar).startsWith('hsl(216,'));
+  }
+});
+
+test('小程序分组对比仅多项显示选择器，单项保留静态原标签', () => {
+  const { walkElements } = require('./lib/wxmlElements');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const source = require('node:fs').readFileSync(path.resolve(__dirname,
+    '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+  const items = [];
+  walkElements(source, (node, stack) => {
+    const start = stack.findIndex(parent => parent.classes.includes('score-comparison'));
+    if (start < 0 || stack.some(parent => parent.name === 'scroll-view')) return;
+    if (node.name === 'text' || node.name === 'list-filter-row') items.push([node, stack.slice(start + 1)]);
+  });
+  for (const dimensions of [[copy.comparison.department], [copy.comparison.department, copy.comparison.identity]]) {
+    for (const metrics of [[copy.mean], [copy.mean, copy.progressRate]]) {
+      const context = { resultDashboard: { panel: { dimensions, metrics } } };
+      const evaluate = value => vm.runInNewContext(value.slice(2, -2), context);
+      const visible = item => !item.attrs['wx:if'] || evaluate(item.attrs['wx:if']);
+      const rendered = items.filter(([node, parents]) => visible(node) && parents.every(visible)).map(([node]) => {
+        if (node.name === 'list-filter-row') return node.attrs['data-field'];
+        assert.ok(!node.attrs.bindtap && !node.attrs.catchtap);
+        return evaluate(source.slice(node.end, source.indexOf('</text>', node.end)).trim());
+      });
+      assert.deepEqual(rendered, [dimensions.length === 1 ? dimensions[0] : 'dimension',
+        metrics.length === 1 ? metrics[0] : 'metric']);
+    }
+  }
+});
+
+test('只按视图或对比指标重播图形，数字、滚动层与空轨不参与动画', () => {
+  const { walkElements } = require('./lib/wxmlElements');
+  const vm = require('node:vm');
+  const source = require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+  const marks = {};
+  walkElements(source, (node, stack) => {
+    if (!stack.some(parent => parent.classes.includes('score-dash'))) return;
+    const css = node.attrs.class || '';
+    if (!css.includes('ui-metric-')) return;
+    const key = css.includes('score-dash-arc') ? 'ring'
+      : stack.some(parent => parent.classes.includes('score-comparison')) ? 'comparison' : 'bar';
+    assert(css.includes('progress-fill') || key === 'ring');
+    assert.equal(node.attrs['wx:key'], '*this');
+    marks[key] = node.attrs;
+  });
+  const motionKey = (key, panel, index = 0) => {
+    const attrs = marks[key];
+    const list = vm.runInNewContext(attrs['wx:for'].slice(2, -2), { resultDashboard: { panel }, index });
+    assert.equal(list.length, 1);
+    return list[0];
+  };
+  for (const shape of ['bar', 'ring']) {
+    assert.notEqual(motionKey(shape, { key: 'progress' }), motionKey(shape, { key: 'objective' }));
+  }
+  assert.equal(new Set([[0, 0], [0, 1], [1, 1]].map(([dimension, metric]) =>
+    motionKey('comparison', { dimension, metric }))).size, 3);
+  for (const shape of ['bar', 'comparison']) {
+    const condition = marks[shape].class.split('{{')[1].split('}}')[0];
+    const animate = (percent, index) => vm.runInNewContext(condition, { item: { percent }, index });
+    assert.equal(animate(0, 0), '');
+    assert.equal(animate(25, 0), 'ui-metric-rise');
+    assert.equal(animate(25, 6), '');
   }
 });
 
@@ -27,7 +111,7 @@ function overview(rows, objectMode = false, overrides = {}) {
     recordCount: rows.reduce((sum, item) => sum + item.submittedScorerCount, 0),
     ...overrides
   };
-  return buildScoreDashboard({ mode: 'overview', objectMode, stats, rows }, copy);
+  return buildScoreDashboard({ mode: 'overview', objectMode, stats, rows }, copy, ratio);
 }
 
 function completion(departments, totalMembers, completedMembers) {
@@ -39,6 +123,96 @@ function completion(departments, totalMembers, completedMembers) {
 
 const keys = panels => panels.map(panel => panel.key);
 const values = metrics => metrics.map(item => item.value);
+
+test('只允许完整名单用于排名、统计和本地排序，分页字段可省略但提供后必须一致', () => {
+  const result = { overviewRows: [row(10), row(20)], stats: { totalMembers: 2 } };
+  const page = { offset: 0, nextOffset: 2, returnedCount: 2, total: 2, hasMore: false };
+  assert.equal(overviewRowsComplete(result), true);
+  assert.equal(overviewRowsComplete({ ...result, pagination: page }), true);
+  assert.equal(overviewRowsComplete({ ...result, stats: {} }), false);
+  assert.equal(overviewRowsComplete({ ...result, stats: { totalMembers: 1 } }), false);
+  for (const change of [{ hasMore: true }, { total: 3 }, { offset: 1 }, { nextOffset: 1 }, { returnedCount: 1 }]) {
+    assert.equal(overviewRowsComplete({ ...result, pagination: { ...page, ...change } }), false);
+  }
+});
+
+test('按模板累计题次，活动的待交题数不改变问卷总占比，0% 上限与无上限分开', () => {
+  const unknownRatio = {
+    templates: [
+      { templateId: 'a', templateName: 'A', unknownCount: 0, unknownEligibleCount: 20 },
+      { templateId: 'b', templateName: 'A', unknownCount: 1, unknownEligibleCount: 4,
+        scopes: [{ scopeType: 'record', maxPercent: '0' }], recordsAboveRecordLimit: 1 },
+      { templateId: 'a', templateName: 'A', unknownCount: 2, unknownEligibleCount: 6 },
+      { templateId: 'c', templateName: 'C', unknownCount: 0, unknownEligibleCount: 0 }
+    ],
+    policies: [
+      { scopeType: 'scorer_activity_total', maxPercent: 15, unknownCount: 9, unknownEligibleCount: 100,
+        violatingScorerCount: 2, scorerCount: 8 },
+      { scopeType: 'clause_templates', recordsAboveLimit: 3 }
+    ]
+  };
+  const original = structuredClone(unknownRatio);
+  const panels = overview([row(42, 1, 1, [0])], true, { unknownRatio });
+  assert.deepEqual(keys(panels), ['progress', 'scores', 'records', 'objective', 'unknown']);
+  const panel = panels.at(-1);
+  assert.equal(panel.value, '10%');
+  assert.deepEqual(values(panel.metrics), ['3', '30', '6']);
+  assert.deepEqual(values(panel.details), ['9%', '7.69%', '25%']);
+  assert.equal(panel.templateCount, 2);
+  assert.deepEqual(panel.details.map(item => item.position), [undefined, 1, 2]);
+  assert.equal(panel.headline, copy.unknownTemplateTotal);
+  assert.deepEqual(panel.details.map(item => item.progressPercent), [9, 7.69, 25]);
+  assert.equal(panel.details[0].sample, copy.comparison.ratioSample(2, 8));
+  assert.equal(panel.details[0].sampleWarning, true);
+  assert.deepEqual(panel.details[1].limits, []);
+  assert.deepEqual(panel.details[2].limits, [copy.unknownLimit(ratio.scopes.record, 0)]);
+  assert.deepEqual(unknownRatio, original);
+});
+
+test('单个可统计模板的主图保留不同范围的上限及同范围不同上限，活动累计与超限人数独立显示', () => {
+  const template = { templateId: 'A', templateName: 'Alpha', unknownCount: 1, unknownEligibleCount: 4 };
+  const panel = overview([row(72)], false, { unknownRatio: {
+    templates: [
+      { ...template, scopes: [{ scopeType: 'record', maxPercent: 0 }, { scopeType: 'all_scorers', maxPercent: 20 }] },
+      { ...template, scopes: [{ scopeType: 'record', maxPercent: 0 }, { scopeType: 'all_scorers', maxPercent: 30 }] },
+      { templateId: 'B', unknownCount: 0, unknownEligibleCount: 0 }
+    ],
+    policies: [{ scopeType: 'scorer_activity_total', maxPercent: 15, unknownCount: 9, unknownEligibleCount: 100,
+      violatingScorerCount: 1, scorerCount: 8 }]
+  } }).at(-1);
+  assert.equal(panel.headline, 'Alpha');
+  assert.equal(panel.templateCount, 1);
+  assert.equal(panel.value, '25%');
+  assert.deepEqual(values(panel.metrics), ['2', '8', '1']);
+  assert.deepEqual(panel.limits, [
+    copy.unknownLimit(ratio.scopes.record, 0),
+    copy.unknownLimit(ratio.scopes.all_scorers, 20),
+    copy.unknownLimit(ratio.scopes.all_scorers, 30)
+  ]);
+  assert.deepEqual(values(panel.details), ['9%']);
+  assert.equal(panel.details[0].sample, copy.comparison.ratioSample(1, 8));
+  assert.equal(panel.details[0].sampleWarning, true);
+});
+
+test('仅有活动上限时不显示问卷总计，没有可选题时不造百分比，完成情况和残缺名单不显示该页签', () => {
+  const unknownRatio = { policies: [{ scopeType: 'scorer_activity_total', maxPercent: 0,
+    unknownCount: 0, unknownEligibleCount: 0, scorerCount: 0, violatingScorerCount: 0 }] };
+  const panel = overview([row(0)], false, { unknownRatio }).at(-1);
+  assert.equal(panel.key, 'unknown');
+  assert.equal(panel.percent, null);
+  assert.deepEqual(panel.metrics, []);
+  assert.equal(panel.details[0].value, copy.missing);
+  assert.equal(panel.details[0].sample, '');
+  assert.deepEqual(panel.details[0].limits, [ratio.policy.summary.scorerActivityTotal({ maxPercent: 0 })]);
+  assert.deepEqual(overview([row(null)], false, { unknownRatio, totalMembers: 2 }), []);
+  assert.deepEqual(keys(buildScoreDashboard({ mode: 'completion', stats: { totalMembers: 1,
+    completedMembers: 0, unknownRatio }, departments: [{ groupName: 'D', memberCount: 1, completedCount: 0 }]
+  }, copy, ratio)), ['scorers']);
+  for (const invalid of [null, {}, { templates: [] }, { templates: [
+    { templateId: 't', unknownCount: 0, unknownEligibleCount: 0 },
+    { templateId: 't', unknownCount: 12, unknownEligibleCount: 10 }
+  ] }]) assert.ok(!keys(overview([row(0)], false, { unknownRatio: invalid })).includes('unknown'));
+});
 
 test('收评进度按应收份数加权，记录分布按被评岗位分组，同一人不同岗位不合并', () => {
   const rows = [
@@ -84,7 +258,7 @@ test('分数段容纳千分之一的分差，同分只建一柱，无总分保�
   assert.equal(narrow.metrics[1].value, '21.963');
   assert.equal(new Set(narrow.bins.map(bin => bin.label)).size, 5);
   const zero = overview([row(0), row('0')])[1];
-  assert.deepEqual(zero.bins, [{ label: '0', value: '2', percent: 100 }]);
+  assert.deepEqual(zero.bins, [{ label: '0', value: '2', percent: 100, tone: 'count' }]);
   const empty = overview([row(null, 1, 1), row(null)])[1];
   assert.deepEqual(values(empty.counts), ['0', '2']);
   assert.equal(empty.value, copy.missing);
@@ -137,6 +311,17 @@ test('评分岗位和任务分开计算，部门按剩余量排序，各取前�
   assert.deepEqual(values(tasks.metrics), ['65', '100', '35']);
   assert.deepEqual(values(tasks.bars), ['9', '8', '7', '6']);
   assert.equal(tasks.caption, copy.taskDepartments(5));
+  for (const panel of [scorers, tasks]) {
+    const shades = panel.bars.map(bar => {
+      const { start, end } = dashboardGradient(bar.percent, bar.tone);
+      assert.match(start, /^hsl\(216, 90%, \d+%\)$/);
+      assert.match(end, /^hsl\(216, 90%, \d+%\)$/);
+      return [start, end].map(color => Number(color.match(/(\d+)%\)$/)[1]));
+    });
+    for (let i = 1; i < shades.length; i++) {
+      assert.ok(shades[i][0] > shades[i - 1][0] && shades[i][1] > shades[i - 1][1]);
+    }
+  }
   assert.deepEqual(departments.map(row => row.groupName), ['1', '2', '3', '4', '5']);
 });
 
@@ -196,6 +381,8 @@ test('部门、同名职能组和身份分别对比，样本随指标变化，�
   assert.deepEqual(keys(groups), ['department', 'workGroup', 'identity']);
   assert.deepEqual(keys(groups[0].metrics), ['mean', 'progress', 'records', 'objective']);
   const [mean, progress, records, objective] = groups[0].metrics;
+  assert([...mean.rows, ...records.rows].every(item => item.tone === 'count'));
+  assert([...progress.rows, ...objective.rows].every(item => !item.tone));
   assert.equal(mean.zero, 25);
   assert.deepEqual(values(mean.rows), ['30', '0', '-10', copy.missing]);
   assert.deepEqual(mean.rows.map(r => [r.offset, r.percent]), [[25, 75], [25, 0], [0, 25], [25, 0]]);

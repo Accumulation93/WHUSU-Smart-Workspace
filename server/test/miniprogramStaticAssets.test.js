@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { templateReferences, styleReferences } = require('../../scripts/miniprogram-static-assets');
+const { compactWorkbenchTemplate } = require('../../scripts/miniprogram-package-resources');
 const { walkElements } = require('../../scripts/lib/wxmlElements');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -89,7 +90,10 @@ test('工作台及审核片段就地声明 WXS，两个入口共用同一份等�
     const generated = read(fragment);
     const [copyFormat] = templateReferences(generated);
     const [original] = templateReferences(source);
-    assert.equal(generated.slice(0, copyFormat.start) + original.value + generated.slice(copyFormat.end), source);
+    // 业务源保留原缩进。还原 WXS 相对地址后，只允许生成器选定的布局缩进发生变化。
+    const restored = generated.slice(0, copyFormat.start) + original.value + generated.slice(copyFormat.end);
+    const sourcePath = path.join(base, directory, 'adminWorkbenchAudit.wxml');
+    assert.equal(restored, fragment === sourcePath ? source : compactWorkbenchTemplate(source));
   }
   for (const tab of ['auditTemplates', 'auditStamps', 'auditSubmissions', 'auditVerification']) {
     assert(source.includes("activeTab === '" + tab + "'"));

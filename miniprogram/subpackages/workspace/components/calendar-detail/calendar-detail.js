@@ -9,6 +9,7 @@ const { callFunction, createResultError, getErrorText } = require('../../../../u
 const orgSession = require('../../../../utils/orgSession');
 const scopes = ['instance', 'following', 'series'];
 Component({
+  behaviors: [require('../../../../utils/operationEvents').use('!initialize noop resume suspend')],
   options: { styleIsolation: 'apply-shared' },
   properties: { options: { type: Object, value: {} } },
   lifetimes: {

@@ -11,6 +11,14 @@ const pool = require('../../config/db');
 const { resolveRequestAdmin } = require('../services/adminRequestContext');
 const { referenceFromRequest } = require('../services/authorizationReference');
 
+// 并发保存可能同时通过查重。只认组织名称唯一索引，不把主键或初始化数据冲突误报为重名。
+function isDuplicateOrganizationName(error) {
+  return error.code === 'ER_DUP_ENTRY' && /'(?:organizations\.)?idx_org_name'$/.test(error.sqlMessage || '');
+}
+
+function duplicateOrganization(res) {
+  return res.json({ status: 'duplicate', code: 'organization_duplicate', message: localeCopy.copy_674b57afda });
+}
 
 // listOrganizations — admin only
 router.post('/listOrganizations', async (req, res) => {
@@ -47,7 +55,7 @@ router.post('/saveOrganization', async (req, res) => {
 
     const [dups] = await pool.query('SELECT id FROM organizations WHERE name = ?', [name]);
     if (dups.some((r) => String(r.id) !== id)) {
-      return res.json({ status: 'duplicate', code: 'organization_duplicate', message: localeCopy.copy_674b57afda });
+      return duplicateOrganization(res);
     }
 
     if (id) {
@@ -60,6 +68,7 @@ router.post('/saveOrganization', async (req, res) => {
       res.json({ status: 'success', organization: { id: newId, name }, message: localeCopy.copy_1974dee798 });
     }
   } catch (e) {
+    if (isDuplicateOrganizationName(e)) return duplicateOrganization(res);
     if (e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -187,6 +196,7 @@ router.post('/switchOrganization', async (req, res) => {
         : localeFormat(localeCopy.copy_ab11e098b6, [targetOrgName])
     });
   } catch (e) {
+    if (isDuplicateOrganizationName(e)) return duplicateOrganization(res);
     res.json({ status: 'error', message: safeString(e.message) || localeCopy.copy_53d5e0a0c8 });
   }
 });

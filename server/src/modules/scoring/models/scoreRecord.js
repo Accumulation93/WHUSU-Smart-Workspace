@@ -2,7 +2,6 @@ const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/mod
 const { format: localeFormat } = require('../../../locales/runtime');
 const pool = require('../../../config/db');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
-const { nowMysqlUtc } = require('../../../utils/dateTime');
 const CONDITION_COLUMNS = Object.freeze({
   activityId: 'activity_id',
   ruleId: 'rule_id',
@@ -10,19 +9,27 @@ const CONDITION_COLUMNS = Object.freeze({
   targetId: 'target_id'
 });
 
-async function getAll() {
+async function getByActivity(activityId, recordIds) {
+  if (recordIds && !recordIds.length) return [];
   const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query('SELECT * FROM score_records WHERE org_id = ? ORDER BY submitted_at DESC', [orgId]);
-  return rows;
-}
-
-async function getByActivity(activityId) {
-  const orgId = await getCurrentOrgId();
-  // 不再 ORDER BY：结果集会带三份 JSON 快照，排序会在 MySQL 侧对大字段做 filesort，
+  // 不再 ORDER BY：结果集会带计分 JSON 快照，排序会在 MySQL 侧对大字段做 filesort，
   // 超过会话 15 秒语句上限就会被中断（线上表现为“评分记录加载失败”）。
   // 需要在页面上按提交时间排序的调用方，在拿到行之后自行按 submitted_at 排序。
   const [rows] = await pool.query(
-    'SELECT * FROM score_records WHERE activity_id = ? AND org_id = ?',
+    `SELECT id, submitted_at, template_config_signature, calculation_context_snapshot
+       FROM score_records WHERE activity_id = ? AND org_id = ?${recordIds ? ' AND id IN (?)' : ''}`,
+    recordIds ? [activityId, orgId, recordIds] : [activityId, orgId]
+  );
+  return rows;
+}
+
+// 人员任务只按历史任职核销；对象任务还要用已校验的计分快照识别目标。
+async function getTaskRecords(activityId, objectActivity) {
+  const orgId = await getCurrentOrgId();
+  const columns = objectActivity ? 'id, template_config_signature, calculation_context_snapshot'
+    : 'scorer_assignment_id, scorer_subject_key, target_assignment_id, target_subject_key';
+  const [rows] = await pool.query(
+    `SELECT ${columns} FROM score_records WHERE activity_id = ? AND org_id = ?`,
     [activityId, orgId]
   );
   return rows;
@@ -30,7 +37,11 @@ async function getByActivity(activityId) {
 
 async function getById(id) {
   const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query('SELECT * FROM score_records WHERE id = ? AND org_id = ?', [id, orgId]);
+  const [rows] = await pool.query(
+    `SELECT id, activity_id, submitted_at, template_config_signature, calculation_context_snapshot
+       FROM score_records WHERE id = ? AND org_id = ?`,
+    [id, orgId]
+  );
   return rows[0] || null;
 }
 
@@ -52,31 +63,10 @@ async function getByScorerTarget(scorerId, targetId, activityId) {
   return rows;
 }
 
-async function getBySubjects(scorerSubjectKey, targetSubjectKey, activityId) {
-  const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query(
-    `SELECT * FROM score_records
-      WHERE scorer_subject_key = ? AND target_subject_key = ?
-        AND activity_id = ? AND org_id = ?
-      ORDER BY submitted_at DESC`,
-    [scorerSubjectKey, targetSubjectKey, activityId, orgId]
-  );
-  return rows;
-}
-
 async function getByScorer(scorerId, activityId) {
   const orgId = await getCurrentOrgId();
   let sql = 'SELECT * FROM score_records WHERE scorer_id = ? AND org_id = ?';
   const params = [scorerId, orgId];
-  if (activityId) { sql += ' AND activity_id = ?'; params.push(activityId); }
-  const [rows] = await pool.query(sql + ' ORDER BY submitted_at DESC', params);
-  return rows;
-}
-
-async function getByScorerSubject(scorerSubjectKey, activityId) {
-  const orgId = await getCurrentOrgId();
-  let sql = 'SELECT * FROM score_records WHERE scorer_subject_key = ? AND org_id = ?';
-  const params = [scorerSubjectKey, orgId];
   if (activityId) { sql += ' AND activity_id = ?'; params.push(activityId); }
   const [rows] = await pool.query(sql + ' ORDER BY submitted_at DESC', params);
   return rows;
@@ -99,39 +89,6 @@ async function getByScorerSubjects(scorerSubjectKeys, activityId) {
     rows.push(...part);
   }
   return rows;
-}
-
-/**
- * 查找“同一评分人对同一被评分人”的记录，兼容两种岗位键口径：
- * 新建记录用 `assignment:<岗位ID>`，统一身份迁移后的历史记录可能是 `person:<自然人ID>`。
- * 只按其中一种查会漏掉另一种，提交时就会误判成“第一次评分”，进而报“评分问题已更新”。
- */
-async function getBySubjectsOrPersons(activityId, options) {
-  const orgId = await getCurrentOrgId();
-  const settings = options || {};
-  const scorerSubjectKey = String(settings.scorerSubjectKey || '');
-  const targetSubjectKey = String(settings.targetSubjectKey || '');
-  const scorerPersonId = String(settings.scorerPersonId || '');
-  const targetPersonId = String(settings.targetPersonId || '');
-  if (!activityId || !scorerSubjectKey || !targetSubjectKey) return [];
-  const scorerPersonKey = scorerPersonId ? 'person:' + scorerPersonId : '';
-  const targetPersonKey = targetPersonId ? 'person:' + targetPersonId : '';
-  const [rows] = await pool.query(
-    `SELECT * FROM score_records
-      WHERE org_id = ? AND activity_id = ?
-        AND (scorer_subject_key = ? OR scorer_subject_key = ? OR (scorer_person_id <> '' AND scorer_person_id = ?))
-        AND (target_subject_key = ? OR target_subject_key = ? OR (target_person_id <> '' AND target_person_id = ?))
-      ORDER BY submitted_at DESC`,
-    [
-      orgId, activityId,
-      scorerSubjectKey, scorerPersonKey, scorerPersonId,
-      targetSubjectKey, targetPersonKey, targetPersonId
-    ]
-  );
-  // 岗位键完全一致的最优先，其次才是按自然人匹配到的历史记录。
-  const exact = rows.filter((row) => String(row.scorer_subject_key || '') === scorerSubjectKey
-    && String(row.target_subject_key || '') === targetSubjectKey);
-  return exact.length ? exact : rows;
 }
 
 // 权限检查和明细读取匹配相同的记录。三个入口分别走索引，只对主键去重，
@@ -158,9 +115,7 @@ async function selectTargetRows(connection, orgId, activityId, targetId, fields)
 
 async function getByTarget(activityId, targetId) {
   return selectTargetRows(pool, await getCurrentOrgId(), activityId, targetId,
-    `sr.id, sr.activity_id, sr.rule_id, sr.scorer_id, sr.scorer_person_id, sr.scorer_assignment_id,
-     sr.target_id, sr.target_person_id, sr.target_assignment_id, sr.template_config_signature,
-     sr.submitted_at, sr.calculation_context_snapshot`);
+    'sr.id, sr.submitted_at, sr.template_config_signature, sr.calculation_context_snapshot');
 }
 
 async function getTargetAuthorizationRecords(connection, orgId, activityId, targetId) {
@@ -211,6 +166,36 @@ async function getCompletionTargets(participant, activityId, includeHistory = fa
     [orgId, activityId, assignmentId, orgId, activityId, 'assignment:' + assignmentId]
   );
   return rows;
+}
+
+// 群发和单人待办采用相同的两种任职关联。按收件任职和目标共同去重，兼任不能合并。
+async function getBatchCompletionTargets(activityId, assignmentIds) {
+  const byAssignment = new Map();
+  if (!assignmentIds.length) return byAssignment;
+  const orgId = await getCurrentOrgId();
+  const subjectKeys = assignmentIds.map(id => 'assignment:' + id);
+  // 先在两个索引内限定本批评分人，合并后才取规范任职编号。
+  // 把 CONCAT 放在任职表的关联条件上，优化器可能为每个任职扫描整场记录。
+  const [rows] = await pool.query(
+    `SELECT ma.id AS recipient_assignment_id, matched.target_assignment_id, matched.target_subject_key
+       FROM (
+         SELECT sr.scorer_assignment_id AS assignment_id, sr.target_assignment_id, sr.target_subject_key
+           FROM score_records sr
+          WHERE sr.org_id = ? AND sr.activity_id = ? AND sr.scorer_assignment_id IN (?)
+         UNION
+         SELECT SUBSTRING(sr.scorer_subject_key, CHAR_LENGTH('assignment:') + 1), sr.target_assignment_id, sr.target_subject_key
+           FROM score_records sr
+          WHERE sr.org_id = ? AND sr.activity_id = ? AND sr.scorer_subject_key IN (?)
+       ) matched
+       JOIN membership_assignments ma ON ma.id = matched.assignment_id AND ma.org_id = ?`,
+    [orgId, activityId, assignmentIds, orgId, activityId, subjectKeys, orgId]
+  );
+  for (const row of rows) {
+    const id = row.recipient_assignment_id;
+    if (!byAssignment.has(id)) byAssignment.set(id, []);
+    byAssignment.get(id).push(row);
+  }
+  return byAssignment;
 }
 
 async function getCalculationBatch(activityId, orgId, cursor, limit, { connection = pool, includeTargetContext = false } = {}) {
@@ -291,55 +276,19 @@ async function query(conditions = {}) {
   return rows;
 }
 
-async function create(id, data) {
-  const {
-    activityId, ruleId, scorerId, scorerPersonId, scorerAssignmentId, scorerContextSnapshot, scorerSubjectKey,
-    targetId, targetPersonId, targetAssignmentId, targetContextSnapshot, targetSubjectKey,
-    templateConfigSignature, submittedAt
-  } = data;
-  const orgId = await getCurrentOrgId();
-  const storedSubmittedAt = submittedAt || nowMysqlUtc();
-  await pool.query(
-    `INSERT INTO score_records
-       (id, activity_id, rule_id, scorer_id, scorer_person_id, scorer_assignment_id,
-        scorer_context_snapshot, scorer_subject_key, target_id, target_person_id, target_assignment_id,
-        target_context_snapshot, target_subject_key, template_config_signature,
-        submitted_at, revision_number, updated_at, org_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id, activityId, ruleId, scorerId, scorerPersonId || null, scorerAssignmentId || null,
-      scorerContextSnapshot ? JSON.stringify(scorerContextSnapshot) : null,
-      scorerSubjectKey, targetId, targetPersonId || null, targetAssignmentId || null,
-      targetContextSnapshot ? JSON.stringify(targetContextSnapshot) : null,
-      targetSubjectKey, templateConfigSignature || '', storedSubmittedAt, 1, storedSubmittedAt, orgId
-    ]
-  );
-}
-
-async function remove(id) {
-  const orgId = await getCurrentOrgId();
-  await pool.query('DELETE FROM score_records WHERE id = ? AND org_id = ?', [id, orgId]);
-}
-
 module.exports = {
-  getAll,
   getByActivity,
+  getTaskRecords,
   getCalculationBatch,
   getScorerActivityCalculationBatch,
   getById,
   lockReplayRecordId,
   getByTarget,
   getTargetAuthorizationRecords,
-  getByScorerTarget,
-  getBySubjects,
-  getBySubjectsOrPersons,
-  getByScorer,
-  getByScorerSubject,
   getByScorerSubjects,
   getByScorerParticipant,
   getCompletionTargets,
+  getBatchCompletionTargets,
   getByParticipantPair,
-  query,
-  create,
-  remove
+  query
 };

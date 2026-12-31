@@ -1,6 +1,8 @@
 {
   "navigationBarTitleText": "",
   "usingComponents": {
+    "metric-board": "/components/metric-board/metric-board",
+    "insight-board": "/components/insight-board/insight-board",
     "venue-booking-detail": "/subpackages/venue/components/venueBookingDetail/venueBookingDetail",
     "ui-navbar": "/components/ui-navbar/ui-navbar"
   },

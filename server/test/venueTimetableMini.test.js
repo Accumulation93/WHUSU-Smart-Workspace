@@ -20,7 +20,7 @@ function fixture(admin, checkAvailability, now) {
   const calls = [], alerts = [], forms = [];
   const wx = { nextTick() {}, showLoading() {}, hideLoading() { hidden++; }, showModal(options) { alerts.push(options.content); } };
   const environment = { wx, Page(value) { page = value; }, require(name) {
-    if (name.includes('/locales/')) return load(name);
+    if (name.endsWith('/operationEvents') || name.includes('/locales/')) return load(name);
     if (name.endsWith('/dateTime')) return now === undefined ? dates : {
       ...dates, getSystemDate: () => dates.getSystemDate(now, 8), getSystemMinuteOfDay: () => dates.getSystemMinuteOfDay(now, 8)
     };

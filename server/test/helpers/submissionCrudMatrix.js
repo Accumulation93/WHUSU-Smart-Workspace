@@ -50,7 +50,7 @@ module.exports = async function submissionCrudMatrix(orgStorage) {
       require(name) {
         if (name.endsWith('/appToast')) return { showToast: value => { notices.push(value); } };
         if (name.endsWith('/adminUtils')) return { emptyDepartmentForm: () => ({}), emptyIdentityForm: () => ({}), showShortToast() {}, getErrorText: error => error.message };
-        if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+        if (name.endsWith('/operationEvents') || name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
         if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
         if (name.endsWith('/api')) return { createResultError: result => Object.assign(new Error(JSON.stringify(result)), result), getErrorText: error => error.message };
         return {};

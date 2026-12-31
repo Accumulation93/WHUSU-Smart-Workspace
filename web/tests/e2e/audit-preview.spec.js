@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import labels from '../../src/locales/zh-CN/shared/auditConditions.js';
 import signing from '../../src/locales/zh-CN/shared/auditSigning.js';
+import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import detailCopy from '../../src/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import { CURRENT_CONTEXT, mockApi, submissionDetail } from './fixtures.js';
 
@@ -116,13 +117,88 @@ test('a rejected application remains editable but a lost response closes submiss
     ? route.fulfill({ json: { status: 'invalid_params' } }) : route.abort());
   const submit = await fill(page);
   await submit.click();
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText(feedback.invalidInput);
   await expect(page.getByLabel(copy.audit.createTitleLabel)).toHaveValue('Demo');
+  await page.getByLabel(copy.audit.createTitleLabel).fill('Corrected');
   await submit.click();
-  await expect(page.getByRole('alert')).toHaveText(detailCopy.copy_8831c65b75);
+  await expect(page.getByRole('alert')).toHaveText(detailCopy.createResultUnknown);
   await expect(submit).toHaveCount(0);
   await expect(page.getByLabel(copy.audit.createTitleLabel)).toHaveCount(0);
   expect(attempts).toBe(2);
+});
+
+test('incomplete uploads preserve both files and allow one creation after retry', async ({ page }, info) => {
+  const { calls } = await mockApi(page);
+  let uploads = 0;
+  const writes = [];
+  await page.route('**/api/uploadAuditFile', route => {
+    uploads++;
+    if (uploads === 2) return route.abort();
+    if (uploads === 3) return route.fulfill({ json: { status: 'success', fileId: 'missing-ticket' } });
+    return route.fallback();
+  });
+  await page.route('**/api/startAuditSubmission', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success', id: 'saved' } });
+  });
+  await page.route('**/api/listMySubmissions', route => route.fulfill({ json: {
+    status: 'success', submissions: writes.map(row => ({ id: 'saved', title: row.title, status: 'in_progress' }))
+  } }));
+  const submit = await fill(page);
+  await page.setInputFiles('input[type="file"]', {
+    name: 'second.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 second')
+  });
+  for (const count of [2, 3]) {
+    await submit.click();
+    await expect.poll(() => uploads).toBe(count);
+    await expect(page.getByRole('alert')).toContainText(detailCopy.copy_c363ddef77);
+    await expect(page.getByRole('alert')).toContainText(detailCopy.copy_060a64d6e7);
+    await expect(submit).toBeEnabled();
+    await expect(page.getByLabel(copy.audit.createTitleLabel)).toHaveValue('Demo');
+    await expect(page.getByText('application.pdf')).toBeVisible();
+    await expect(page.getByText('second.pdf')).toBeVisible();
+    expect(writes).toHaveLength(0);
+    expect(calls.some(row => row.name === 'listMySubmissions')).toBe(false);
+  }
+  await page.screenshot({ path: info.outputPath('create-upload.png'), animations: 'disabled' });
+  await submit.click();
+  await expect(page.locator('.audit-row-open').getByText('Demo')).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].files.map(file => file.fileName)).toEqual(['application.pdf', 'second.pdf']);
+});
+
+test('unknown create results close the form and only read the unfiltered submissions', async ({ page }, info) => {
+  const { calls } = await mockApi(page);
+  const variants = [
+    [408, 'timeout'], [503, 'invalid_params'], [200, 'error'], [200, 'request_in_progress'],
+    [200, 'unrecognized_response'], [200, 'success'], [200, 'unexpected']
+  ];
+  const writes = [];
+  let response;
+  await page.route('**/api/startAuditSubmission', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: response[0], json: { status: response[1], message: 'raw-error' } });
+  });
+  for (const variant of variants) {
+    response = variant;
+    const submit = await fill(page);
+    const before = writes.length;
+    const listBefore = calls.filter(call => call.name === 'listMySubmissions').length;
+    await submit.evaluate(el => { el.click(); el.click(); });
+    await expect(page.getByRole('alert')).toHaveText(detailCopy.createResultUnknown);
+    await expect(page.getByLabel(copy.audit.createTitleLabel)).toHaveCount(0);
+    await expect(submit).toHaveCount(0);
+    const list = page.getByRole('button', { name: copy.audit.tabMySubmissions, exact: true });
+    await expect(list).toBeEnabled();
+    if (response[0] === 408) await page.screenshot({ path: info.outputPath('create-unknown.png'), animations: 'disabled' });
+    await list.click();
+    await expect(page.locator('.audit-row-open').first()).toBeVisible();
+    const reads = calls.filter(call => call.name === 'listMySubmissions');
+    expect(reads).toHaveLength(listBefore + 1);
+    expect(reads.at(-1).body.status || '').toBe('');
+    expect(writes).toHaveLength(before + 1);
+    expect(writes.at(-1).clientRequestId).toBeTruthy();
+  }
 });
 
 test('withdrawal with a lost response requires a fresh read, never a second write', async ({ page }) => {

@@ -18,6 +18,7 @@ async function scenario(page, view, records = [booking]) {
   const events = { reads: 0, writes: [] };
   const reply = (name, read) => page.route('**/api/' + name, route =>
     route.fulfill({ json: { status: 'success', ...read(route.request().postDataJSON()) } }));
+  await reply('getCalendarParticipants', () => ({ participants: [], canEdit: false }));
   await reply('getMyAdminPermissions', () => ({ organizationId: 'org-1', adminLevel: 'admin', permissions: { 'venue.bookings': true } }));
   await reply('listVenues', () => ({ venues: [{ id: 'room', name: 'Hall' }] }));
   await reply('listAllVenueBookings', body => { events.reads++; return { bookings: body.status === 'pending' ? [] : records }; });
@@ -35,9 +36,13 @@ async function scenario(page, view, records = [booking]) {
 }
 
 test('personal list, actions and open detail change together without new reads', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   const events = await scenario(page, 'mine', [booking, { ...booking, id: 'restricted', title: 'Training', canEnd: false, canCancel: false }]);
   const row = page.locator('.booking-card').first();
   const restricted = page.locator('.booking-card').last();
+  const summary = page.locator('.metric-board .metric-label');
+  await expect(summary).toHaveText(labels.copy_ce171a2581);
   await expect(row.locator('.booking-actions button')).toHaveText(copy.venue.cancelAction);
   await expect(restricted.locator('.booking-actions')).toHaveCount(0);
   await row.click();
@@ -47,13 +52,17 @@ test('personal list, actions and open detail change together without new reads',
   await expect(row.locator('.chip')).toHaveText(copy.venue.statusApproved);
   await page.clock.runFor(1);
   await expect(detail).toHaveText(labels.copy_ad310c8780);
+  await expect(summary).toHaveText(labels.copy_ad310c8780);
   await expect(row.locator('.booking-actions button')).toHaveText(copy.venue.endAction);
   await expect(restricted.locator('.booking-actions')).toHaveCount(0);
   await page.clock.fastForward(hour);
   await expect(detail).toHaveText(labels.copy_2220286f1c);
+  await expect(summary).toHaveCount(0);
+  await expect(page.locator('.metric-board .metric-number')).toHaveText('2');
   await expect(row.locator('.chip')).toHaveText(labels.copy_2220286f1c);
   await expect(row.locator('.booking-actions')).toHaveCount(0);
   expect(events).toEqual({ reads: 1, writes: [] });
+  expect(errors).toEqual([]);
 });
 
 test('a confirmation that outlives its action cannot cancel or end a booking', async ({ page }) => {

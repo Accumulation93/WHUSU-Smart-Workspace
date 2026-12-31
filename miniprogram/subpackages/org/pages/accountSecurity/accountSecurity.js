@@ -3,6 +3,7 @@ const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 
 Page({
+  behaviors: [require('../../../../utils/operationEvents').use('onLoad')],
   data: { localeCopy, navigationTitle: localeCopy.navigationTitle, navTopPx: 0 },
   onLoad() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });

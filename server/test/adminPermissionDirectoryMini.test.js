@@ -50,7 +50,7 @@ function fixture() {
     },
     wx: { navigateBack() { state.backs++; } },
     require(id) {
-      if (id.includes('/locales/') || id.endsWith('/legacyPermissionView')) return require(path.resolve(pageDir, id));
+      if (id.endsWith('/operationEvents') || id.includes('/locales/') || id.endsWith('/legacyPermissionView')) return require(path.resolve(pageDir, id));
       if (id.endsWith('/pageKeyboard')) return require('../../miniprogram/utils/pageKeyboard');
       if (id.endsWith('/api')) return api;
       if (id.endsWith('/appToast')) return { showModal: settings => state.notices.push(settings) };

@@ -110,6 +110,7 @@ router.post('/getAdminPermissionDetail', async (req, res) => {
     const targetEffective = await loadEffectivePermissions(target, orgId);
     const readOnly = await adminPermissionModel.isLegacyReadOnly(orgId);
     const editableKeys = readOnly ? [] : editablePermissionKeys(operator, effective, target, orgId, targetEffective);
+    require('../../utils/operationContext').markReadTarget(target.id);
     res.json({
       status: 'success',
       admin: {
@@ -182,9 +183,8 @@ router.post('/saveAdminPermissions', async (req, res) => {
       id: crypto.randomUUID(),
       orgId,
       operatorId: operator.id,
-      targetAdminId: adminId,
-      action: 'partial_update',
-      snapshot: submitted
+      targetAdminId: target.id,
+      action: 'partial_update'
     });
     await connection.commit();
     const saved = await loadEffectivePermissions(target, orgId);

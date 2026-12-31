@@ -49,10 +49,11 @@ async function authorizationRows(connection, orgId, activityId, scope) {
   if (scope?.targetId) {
     return require('./scoreRecord').getTargetAuthorizationRecords(connection, orgId, activityId, scope.targetId);
   }
+  const scorerColumns = scope?.scorerKey ? ',scorer_assignment_id,scorer_subject_key' : '';
   const [rows] = scope?.recordId
     ? await connection.query(`SELECT id,revision_number,target_assignment_id,target_person_id,target_context_snapshot
         FROM score_records WHERE org_id=? AND activity_id=? AND id=?`, [orgId, activityId, scope.recordId])
-    : await connection.query(`SELECT id,revision_number,target_assignment_id,target_person_id,target_context_snapshot
+    : await connection.query(`SELECT id,revision_number,target_assignment_id,target_person_id,target_context_snapshot${scorerColumns}
         FROM score_records WHERE org_id=? AND activity_id=?`, [orgId, activityId]);
   return rows;
 }
@@ -68,7 +69,9 @@ async function read(reference, activityId, action, scope) {
     const organizationId = reference.organizationId;
     const inputs = await getRevision(connection, organizationId);
     const useRevision = versioned && inputs.org !== '0';
-    const records = await authorizationRows(connection, organizationId, activityId, useRevision && action === 'read' ? scope : null);
+    const detailScope = useRevision && action === 'read' ? scope : null;
+    const records = await authorizationRows(connection, organizationId, activityId, detailScope);
+    let scorerRecordIds = detailScope?.scorerKey ? [] : null;
     const allowedRecords = new Set(), targets = new Map();
     const versions = useRevision ? null : new Map(records.map(row => [row.id, Number(row.revision_number)]));
     const decisions = [];
@@ -80,14 +83,28 @@ async function read(reference, activityId, action, scope) {
       return allowed;
     }
     for (const record of records) {
-      const allowed = permitted({ id: record.id, type: 'scoring.results', organizationId,
-        ownerPersonId: record.target_person_id, assignment: assignment(record.target_context_snapshot, organizationId) }, 'scoring.results.' + action);
-      if (allowed) allowedRecords.add(record.id);
+      // 只有统一按任职保存的整场记录才可按任职缩小业务读取。旧人事键或缺失关联仍逐份核对。
+      if (scorerRecordIds) {
+        if (!record.scorer_assignment_id || record.scorer_subject_key !== 'assignment:' + record.scorer_assignment_id) {
+          scorerRecordIds = null;
+        } else if (record.scorer_assignment_id === detailScope.scorerKey) {
+          scorerRecordIds.push(record.id);
+        }
+      }
       const frozen = object(record.target_context_snapshot);
+      const allowed = permitted({ id: record.id, type: 'scoring.results', organizationId,
+        ownerPersonId: record.target_person_id, assignment: assignment(frozen, organizationId) }, 'scoring.results.' + action);
+      if (allowed) allowedRecords.add(record.id);
       const key = frozen.targetKind === 'object' ? frozen.objectId : record.target_assignment_id;
       if (key) targets.set(key, (targets.has(key) ? targets.get(key) : true) && allowed);
     }
+    // 未提交时仍要区分「无记录」与「整场可见答卷都不可用」。抽取一份可见答卷，
+    // 若它不能证明有有效记录，由结果路由恢复全场诊断。该记录不属于这名评分人的任务。
+    if (scorerRecordIds && allowedRecords.size && !scorerRecordIds.some(id => allowedRecords.has(id))) {
+      scorerRecordIds.push(allowedRecords.values().next().value);
+    }
     return {
+      scorerRecordIds,
       revision: session.revision,
       inputRevision: inputs,
       waitForWrites: () => waitForWrites(organizationId),

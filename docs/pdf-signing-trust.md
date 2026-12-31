@@ -70,6 +70,60 @@ CMS 拒绝异常 ByteRange、非唯一签名对象、缺失/重复属性、非�
 
 官方依据：[Adobe AATL](https://helpx.adobe.com/acrobat/kb/approved-trust-list1.html)、[Acrobat 受信任身份管理](https://helpx.adobe.com/acrobat/using/trusted-identities.html)。
 
+## 外部密码机、可信时间与公共证书核验（2026-12-17）
+
+密钥清单的活动版本可以在不保存私钥文件的情况下使用 `externalSigner`：
+
+- 类型固定为 `https-json-v1`，地址必须为 HTTPS，超时为 1 至 15 秒。
+- 可配置独立的 TLS CA、客户端证书和客户端私钥，服务端必须完成双向 TLS。
+- 应用只发送 SignedAttributes 的 SHA-256 摘要、用途、密钥版本和算法。远程签名器使用 RSA PKCS#1 v1.5 对该摘要签名，不再哈希摘要。
+- 返回必须包含相同版本、算法、证书指纹和签名。应用逐次使用登记证书公钥验证签名，不能只看服务端返回成功。
+- 远程签署证书必须为 RSA 3072 位以上，私钥不进入应用配置、数据库、日志或响应。
+- `documentExternalSigner` 可单独指定最终 PDF 证书对应的密码机；不配置独立文档证书时沿用签署器。
+
+密钥清单中的一个版本可按下例描述远程签署器和时间戳服务，文件路径仍须位于权限受限目录：
+
+```json
+{
+  "externalSigner": {
+    "type": "https-json-v1",
+    "url": "https://hsm-gateway.example/sign",
+    "caPath": "/protected/hsm-ca.pem",
+    "clientCertificatePath": "/protected/client-cert.pem",
+    "clientPrivateKeyPath": "/protected/client-key.pem",
+    "certificateFingerprint": "签署证书的 SHA-256",
+    "timeoutMs": 5000
+  },
+  "timestampAuthority": {
+    "type": "https-rfc3161-v1",
+    "url": "https://tsa.example/rfc3161",
+    "rootPath": "/protected/tsa-root.pem",
+    "chainPath": "/protected/tsa-chain.pem",
+    "tlsCaPath": "/protected/tsa-tls-ca.pem",
+    "timeoutMs": 5000
+  }
+}
+```
+
+可选的 `timestampAuthority` 使用 `https-rfc3161-v1`：
+
+- 应用用 OpenSSL 生成 SHA-256 RFC 3161 请求，提交当前 CMS 的签名值。
+- 响应必须由配置的 TSA 信任根验证，提取出来的时间戳凭证还会再独立验证一次。
+- 时间戳凭证作为 CMS `signatureTimeStampToken` 未签名属性随凭证和最终 PDF 保存；它不改变已签的 SignedAttributes。
+- 验签会核对时间戳所覆盖的签名值、TSA 证书链和时间戳凭证。没有配置 TSA 时不生成时间戳，页面继续明确说明处理时间只有平台记录。
+
+`AUDIT_EXTERNAL_TRUST_ROOTS_PATH` 启用外部证书信任核验。`externalTrust` 只有在以下条件全部成立时才为 `passed`：
+
+1. 证书链能验证到指定公共根证书。
+2. 叶证书的扩展密钥用途包含文档签名 `1.3.6.1.5.5.7.3.36`。
+3. `AUDIT_EXTERNAL_TRUST_REVOCATION_MODE` 指定的 OCSP、CRL 或两者取得可信的未吊销结果。
+
+OCSP 响应和 CRL 都由已配置的签发证书核对，吊销状态为 revoked 时直接失败。`AUDIT_EXTERNAL_TRUST_ALLOWED_HOSTS` 可把访问限制到指定吊销服务主机。未配置根证书时仍返回“未评估”，不会因证书链随文件携带或浏览器 TLS 信任而认定文档签名公共可信。
+
+当前会在线取得吊销状态并验证随 CMS 保存的可信时间戳，但尚未把 OCSP/CRL 响应写入 PDF 的 DSS/VRI。证书过期后的长期离线验证仍依赖可归档的 TSA 与吊销材料，不能把当前在线查询描述为完整 PAdES-LTA。
+
+部署可按实际接入进度逐项启用 `AUDIT_REQUIRE_EXTERNAL_SIGNER=true`、`AUDIT_REQUIRE_TRUSTED_TIMESTAMP=true` 和 `AUDIT_REQUIRE_EXTERNAL_TRUST=true`。启用后，签署预检会在以下任一情况阻断发布：活动签署仍引用本地私钥、缺少可信时间服务、没有配置有效外部根证书。默认值均为 `false`，避免没有 CA／密码机凭据的环境生成伪配置或中断现有历史验签。
+
 ### Adobe 顶部警告的诊断边界
 
 Acrobat 的“至少一个签名有问题”是汇总提示，也可能对应“签名有效性未知 / 文档未被修改 / 签名者身份未知”，不能只看顶部文案就认定内容被篡改。必须展开签名面板核对内容完整性和证书信任；如果明确显示内容被修改或签名无效，不得把它解释为仅缺少信任。

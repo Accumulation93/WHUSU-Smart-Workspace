@@ -4,8 +4,8 @@ const orgSession = require('../../../../../utils/orgSession');
 const valueValidation = require('../../../../../utils/hrValueValidation');
 const validationCopy = require('../../../../../locales/zh-CN/hrValueValidation');
 const copy = require('../../../../../locales/zh-CN/hrProfileMigration');
-const { showShortToast, getErrorText } = require('./adminUtils');
-const { formatDateTextOnly } = require('../../../../../utils/hrProfileDate');
+const feedback = require('../../../../../locales/zh-CN/requestFeedback');
+const { showShortToast, getErrorText, formatHrProfileValue } = require('./adminUtils');
 
 function sameNameMatch(source, targetFields) {
   const label = String(source.label || '').trim().toLowerCase();
@@ -34,12 +34,15 @@ function buildFieldPlan(sourceFields, targetFields) {
   });
 }
 
-function formatFieldValue(field) {
-  const value = field && field.value == null ? '' : String(field.value);
-  return formatDateTextOnly(value);
+function detailPersonId(data) {
+  const profile = data.detailHrProfile || {};
+  if (profile.personId) return profile.personId;
+  const row = (data.hrProfileRows || []).find(item => item.id === data.detailHrId);
+  return row && row.personId || '';
 }
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('toggleOrgProfileGroup')],
   methods: {
     onCrossOrgSourceChangeEvent(e) {
       this.onCrossOrgSourceChange({ detail: { value: e.detail.index } });
@@ -370,29 +373,46 @@ module.exports = Behavior({
       }
     },
 
-    async loadPersonOrgProfiles(personId) {
-      if (!personId) return;
-      this.setData({ personOrgProfilesLoading: true, personOrgProfiles: [], personOrgProfilesPersonId: personId });
+    async loadPersonOrgProfiles(personId = detailPersonId(this.data)) {
+      const hrId = this.data.detailHrId;
+      const detailId = this._hrPersonDetailRequestId;
+      const sameDetail = () => this._pageVisible !== false && this.data.hasPermission !== false
+        && this.data.showHrPersonDetail && !this.data.loadingDetailHr
+        && this.data.isSuperAdmin && this.data.canBrowseHrInfo && this._hrPersonDetailRequestId === detailId
+        && this.data.detailHrId === hrId && detailPersonId(this.data) === personId;
+      if (!hrId || !personId || !sameDetail()) return;
+      const request = orgSession.beginRequest(this, 'hrPersonOrgProfiles');
+      const current = () => sameDetail() && orgSession.isRequestCurrent(this, request);
+      this.setData({ personOrgProfilesLoading: true, personOrgProfilesPersonId: personId });
       try {
         const result = await this.callCloud('getPersonOrgProfiles', { personId });
-        if (result.status !== 'success') return;
-        const groups = (result.groups || []).map((group) => Object.assign({}, group, {
+        if (!current()) return;
+        if (!result || result.status !== 'success' || result.personId !== personId || !Array.isArray(result.groups)) throw result;
+        const groups = result.groups.map((group) => Object.assign({}, group, {
           fields: (group.fields || []).map((field) => Object.assign({}, field, {
-            value: formatFieldValue(field)
+            value: formatHrProfileValue(field.type, field.value),
+            pendingValue: formatHrProfileValue(field.type, field.pendingValue)
           }))
         }));
-        const current = groups.filter((group) => group.isCurrent)[0] || null;
+        const local = groups.find(group => group.isCurrent);
         this.setData({
+          personOrgProfilesLoading: false,
           personOrgProfiles: groups,
-          currentOrgName: current ? current.orgName : '',
-          orgProfileCurrentExpanded: true,
+          currentOrgName: local ? local.orgName : '',
           otherOrgProfileGroups: groups.filter((group) => !group.isCurrent).map((group) => Object.assign({}, group, {
             expanded: false
           }))
         });
-      } catch (_) {
-      } finally {
+      } catch (error) {
+        if (!current()) return;
         this.setData({ personOrgProfilesLoading: false });
+        if (error && error.silent) return;
+        appToast.showModal({
+          title: copy.orgProfilesTitle, content: feedback.partialRead, confirmText: feedback.retryAction,
+          success: answer => {
+            if (answer.confirm && current()) this.loadPersonOrgProfiles(personId);
+          }
+        });
       }
     },
 
@@ -409,16 +429,9 @@ module.exports = Behavior({
     },
 
     openPersonOrgProfiles() {
-      let personId = '';
-      const profile = this.data.detailHrProfile || {};
-      if (profile.personId) personId = profile.personId;
-      if (!personId) {
-        const rows = this.data.hrProfileRows || [];
-        const row = rows.find((item) => item.id === this.data.detailHrId);
-        if (row && row.personId) personId = row.personId;
-      }
+      const personId = detailPersonId(this.data);
       if (!personId) return showShortToast(copy.failed);
-      this.loadPersonOrgProfiles(personId);
+      return this.loadPersonOrgProfiles(personId);
     },
 
     togglePersonOrgProfile(e) {

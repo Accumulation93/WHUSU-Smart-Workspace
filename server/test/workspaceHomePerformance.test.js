@@ -50,7 +50,7 @@ function fixture(options = {}) {
         return { mode: 'enforced', role: 'user', capabilities, grantedCapabilities };
       } };
       if (name.endsWith('/workGroupScope') || name.endsWith('/scoringPublicationView') || name.endsWith('/scoringPublicationStats') || name.endsWith('/objectiveDirectory')
-        || name.includes('/locales/') || name.endsWith('/authorizationAccessView') || name.endsWith('/hrProfileStatusView')) {
+        || name.endsWith('/operationEvents') || name.includes('/locales/') || name.endsWith('/authorizationAccessView') || name.endsWith('/hrProfileStatusView')) {
         return fromHome(name);
       }
       return {};
@@ -119,6 +119,26 @@ test('切换工作角色清空旧计数，迟到回应不能覆盖新岗位的�
   await flush();
   assert.equal(page.data.auditPendingCount, 9);
   assert.equal(page.data.auditCanVerify, false);
+});
+
+test('人事页首次恢复工作角色后加载个人资料和账号，两项都只读取一次', async () => {
+  for (const cold of [true, false]) {
+    const { page, count, pick } = fixture({ cold, respond(input) {
+      const result = { status: 'success', account: { id: 'test' } };
+      if (input.success) input.success({ result });
+      return Promise.resolve(result);
+    } });
+    page.onLoad({ subApp: 'hr' });
+    page.onShow();
+    await flush();
+    assert.equal(page.data.hasUser, true);
+    assert.equal(page.data.activeTab, 'profile');
+    assert.equal(page.data.hrProfile.loaded, true);
+    assert.equal(page.data.accountSecurity.account.id, 'test');
+    await pick('profile');
+    assert.equal(count('getUserHrProfile'), 1);
+    assert.equal(count('auth/security'), 1);
+  }
 });
 
 test('从通讯录手动切回个人资料优先于迟到的默认值，在途请求不重发，回到页面仍刷新', async () => {

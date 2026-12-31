@@ -70,11 +70,12 @@ vm.runInNewContext(read('login', 'js'), {
   Page(value) { definition = value; },
   wx: { hideKeyboard() { hideCalls++; } },
   require(name) {
+    if (name.endsWith('/operationEvents')) return require('../miniprogram/utils/operationEvents');
     if (name.endsWith('/main') || name.endsWith('/dialogKeyboard') || name.endsWith('/dialogFocus')) return local(name);
     return {};
   }
 });
-const behavior = definition.behaviors[0];
+const behavior = definition.behaviors.find(item => item.methods && item.methods.unbindDialogKeyboard);
 const page = Object.assign({}, definition, behavior.methods, {
   data: Object.assign({}, behavior.data, definition.data),
   bindDialogKeyboard() {},

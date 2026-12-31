@@ -3,7 +3,7 @@ const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetr
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 
 Page({
-  behaviors: [dialogKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('onLoad'), dialogKeyboardBehavior],
   data: {
     localeCopy,
     navigationTitle: localeCopy.navigationTitle,

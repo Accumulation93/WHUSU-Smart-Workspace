@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const pool = require('../../config/db');
+const operationContext = require('../../utils/operationContext');
 const { normalizePolicy, normalizeSubjects } = require('../services/authorizationPolicy');
 const { CATALOG } = require('../services/authorizationCatalog');
 const candidates = require('./authorizationCandidates');
@@ -66,12 +67,19 @@ async function setBasicCapability(input, orgId, guard) {
   fail('authorization_upgrade_required');
 }
 
-async function recordChange(connection, actor, orgId, action, targetId, before, after) {
+// 业务规则和版本由专表保存，变更记录只关联经办人、动作和目标。
+async function recordChange(connection, actor, orgId, action, targetId) {
   if (!actor || !actor.contextId || actor.organizationId !== orgId) fail('authorization_actor_missing');
   await connection.query(`INSERT INTO authorization_changes
-    (id, org_id, actor_context_id, action, target_id, before_json, after_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`, [crypto.randomUUID(), orgId, actor.contextId, action, targetId,
-    before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after)]);
+    (id, org_id, actor_context_id, action, target_id)
+    VALUES (?, ?, ?, ?, ?)`, [crypto.randomUUID(), orgId, actor.contextId, action, targetId]);
+  if (!operationContext.currentAudit()) return;
+  let entity;
+  if (action === 'scheme_draft') entity = 'authorization_scheme';
+  else if (['delegation_create', 'delegation_update', 'delegation_delete'].includes(action)) entity = 'authorization_delegation';
+  else if (['rule_create', 'rule_update', 'rule_delete', 'scheme_rule_update'].includes(action)) entity = 'authorization_rule';
+  else return;
+  operationContext.recordChange({ entity, id: targetId, action }, connection);
 }
 
 async function publishedCapabilities(connection, orgId, schemeId) {
@@ -207,7 +215,7 @@ async function saveRule(input, orgId, guard) {
     }
     await grants.persistSource(connection, orgId, 'rule', id, source);
     if (before) await allocationCompatibility.sync(connection, orgId, before, policy, ruleName);
-    await recordChange(connection, actor, orgId, before ? 'rule_update' : 'rule_create', id, before, after);
+    await recordChange(connection, actor, orgId, before ? 'rule_update' : 'rule_create', id);
     return after;
   });
 }
@@ -260,7 +268,7 @@ async function deleteRules(input, orgId, guard) {
       await retireLegacyVerificationLink(connection, orgId, before);
       await allocationCompatibility.remove(connection, orgId, before);
       await connection.query('DELETE FROM authorization_rules WHERE org_id = ? AND id = ?', [orgId, before.id]);
-      await recordChange(connection, actor, orgId, 'rule_delete', before.id, before, null);
+      await recordChange(connection, actor, orgId, 'rule_delete', before.id);
     }
     return { count: selected.length };
   });
@@ -299,7 +307,7 @@ async function saveScheme(input, orgId, guard, transactionConnection = null) {
     }
     const after = { id, name: schemeName, capabilities, version: before ? Number(before.version) + 1 : 1,
       publishedVersion: before ? Number(before.published_version) : 0 };
-    await recordChange(connection, actor, orgId, 'scheme_draft', id, before, after);
+    await recordChange(connection, actor, orgId, 'scheme_draft', id);
     return after;
   };
   return transactionConnection ? write(transactionConnection) : pool.withTransaction(write);
@@ -411,6 +419,11 @@ async function publishScheme(input, orgId, guard) {
     const { actor, scheme, capabilities, next, relationship } = await prepareSchemePublication(connection, input, orgId, guard);
     // 全部引用通过后才更新，任一失败整批回滚，发布历史只追加。
     const version = await writePublishedScheme(connection, orgId, actor, scheme, capabilities);
+    // 大批量联动规则可能超出单次操作的明细上限，先记录发布动作和方案编号。
+    const action = input.restoreVersion == null ? 'scheme_publish' : 'scheme_restore';
+    if (operationContext.currentAudit()) operationContext.recordChange({
+      entity: 'authorization_scheme', id: scheme.id, action
+    }, connection);
     if (relationship) await relationshipRole.syncExclusions(connection, orgId, relationship.enabled ? capabilities : []);
     for (const item of next) {
       const encoded = policyStorage.encode(item.storedPolicy);
@@ -419,10 +432,9 @@ async function publishScheme(input, orgId, guard) {
         ${usesAllocationColumn ? ', allocation_policy_json = ?' : ''} WHERE org_id = ? AND id = ?`,
       [encoded.legacy, ...(usesAllocationColumn ? [encoded.allocation] : []), orgId, item.before.id]);
       await allocationCompatibility.sync(connection, orgId, item.before, item.storedPolicy);
-      await recordChange(connection, actor, orgId, 'scheme_rule_update', item.before.id, item.before, item.policy);
+      await recordChange(connection, actor, orgId, 'scheme_rule_update', item.before.id);
     }
-    await recordChange(connection, actor, orgId, input.restoreVersion == null ? 'scheme_publish' : 'scheme_restore', scheme.id,
-      { publishedVersion: Number(scheme.published_version) }, { publishedVersion: version, capabilities, affectedRules: next.length });
+    await recordChange(connection, actor, orgId, action, scheme.id);
     return { id: scheme.id, version: Number(scheme.version) + 1, publishedVersion: version, affectedRules: next.length };
   });
 }
@@ -489,7 +501,7 @@ async function saveDelegation(input, orgId, guard) {
         VALUES (?, ?, ?, ?, ?, ?)`, [id, orgId, delegationName, JSON.stringify(subjects), JSON.stringify(envelope), enabled ? 1 : 0]);
     }
     await grants.persistSource(connection, orgId, 'delegation', id, source);
-    await recordChange(connection, actor, orgId, before ? 'delegation_update' : 'delegation_create', id, before || null, after);
+    await recordChange(connection, actor, orgId, before ? 'delegation_update' : 'delegation_create', id);
     return after;
   });
 }
@@ -526,7 +538,7 @@ async function deleteDelegation(input, orgId, guard) {
   return pool.withTransaction(async connection => {
     const { actor, before } = await prepareDelegationDeletion(connection, input, orgId, guard);
     await connection.query('DELETE FROM authorization_delegations WHERE org_id = ? AND id = ?', [orgId, input.id]);
-    await recordChange(connection, actor, orgId, 'delegation_delete', input.id, before, null);
+    await recordChange(connection, actor, orgId, 'delegation_delete', before.id);
     return { id: input.id };
   });
 }

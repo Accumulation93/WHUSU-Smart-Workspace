@@ -7,6 +7,7 @@ const { inputFile } = require('../../package-resources/utils/fileIO');
 const signingAssets = require('../../../../utils/auditSigningAssets');
 const inkHistory = require('../../../../utils/auditInk');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/submissionDetail/submissionDetail');
+const mySubmissionsCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/mySubmissions/mySubmissions');
 const { callFunction, createRequestId, getErrorText, showShortToast, formatAuditTime, formatAuditDetailTime } = require('../../../../utils/api');
 const { openAuditFile } = require('../../package-resources/utils/filePreview');
 const orgSession = require('../../../../utils/orgSession');
@@ -19,7 +20,7 @@ const { calculateWorkflowProgress, currentWorkflowSteps } = require('../../utils
 const signingDrafts = require('../../../../utils/auditSigningDrafts');
 const signingCopy = require('../../package-resources/locales/zh-CN/auditSigning');
 const directApprovalCopy = require('../../package-resources/locales/zh-CN/approvalDirect');
-const { presentAuditSubmitter, presentAuditStep, groupAuditRounds, isRevisionDraft, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial } = require('../../utils/auditStepView');
+const { auditUploadReady, classifyAuditCreateResult, presentAuditSubmitter, presentAuditStep, groupAuditRounds, isRevisionDraft, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial, reviewRejectedDecision, reviewedStepTitle } = require('../../utils/auditStepView');
 const { buildConditions } = require('../../package-resources/utils/auditConditionView');
 const conditionCopy = require('../../package-resources/locales/zh-CN/auditConditions');
 
@@ -270,7 +271,7 @@ Page({
     this.applyNavigationBarMetrics();
   },
 
-  behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('addPlacementCopy addSignatureForFile addStampForFile cancelEdit checkMySubmissions chooseFile chooseImage closeAdHocStepEditor closeApproval closeEditStepEditor closePlacement closeSigSourcePicker closeStampPicker confirmAdHocStep confirmApproval confirmApprovalDirect confirmEditIdentityStep confirmPlacement directSignForFile discardConflictDraft editChooseFile editChooseImage enterEditMode goWorkContextSwitch loadAvailableStamps loadDetail loadFlowTemplates loadMySignatures nudgePlacementRotation onAdHocActionTypeChange onCreateModeChange onEditActionTypeChange onEditIdentityDeptChange onEditIdentityIdentChange onEditIdentityScopeChange onEditIdentityWgChange onEditPersonPickerActionTypeChange onEditTypeChange onIdentityDeptChange onIdentityIdentChange onIdentityScopeChange onIdentityWgChange onLoad onOpenNewSignaturePad onPersonPickerActionTypeChange onPlacementItemTap onPlacementPageChange onPlacementRotationChange onPlacementSizeChange onPlacementTap onSelectSavedSignature onStampSelect onTemplateSelect openAdHocStepEditor openApprove openDesignateNextPersonPicker openEditPersonPicker openEditStepEditor openPersonPicker openPlacement openReject openTemplateStepPersonPicker previewFile removeAdHocStep removeDesignatedNextPerson removeEditFile removeEditNewFile removeEditStep removePendingSign removeTemplateStepOverridePerson removeUploadedFile resetPlacementTransform resubmit saveEdit selectDirectApprovalStep submitAudit submitDirectApproval toggleFlowNode toggleFlowRound withdraw'), dialogKeyboardBehavior, pageKeyboardBehavior],
   data: {
     navigationTitle: localeCopy.navigationTitle,
     navTopPx: 0,
@@ -305,6 +306,8 @@ Page({
     flowProgressText: localeCopy.copy_cbacf49da2,
 
     // Create mode
+    createResultUnknown: false,
+    mySubmissionsLabel: mySubmissionsCopy.copy_fb0dc97a1d,
     createMode: 'template', // 'template' or 'ad_hoc'
     flowTemplates: [],
     flowTemplatesState: 'idle',
@@ -542,6 +545,17 @@ Page({
     if (!organizationState.changed) {
       this.refreshActiveWorkContext();
       if (this._createdSubmissionId && this.data.action === 'create') return this.openCreatedDetail();
+      if (this._pendingCreateFeedback) {
+        const feedback = this._pendingCreateFeedback;
+        this._pendingCreateFeedback = null;
+        this.showCreateFeedback(feedback);
+      }
+      if (this.data.createResultUnknown) return;
+      if (this._pendingDetailOpened) {
+        const opened = this._pendingDetailOpened;
+        this._pendingDetailOpened = null;
+        opened();
+      }
       if (this._retryReferenceData) this.loadReferenceData();
       this._resumeTemplateReads(false);
       if (this._signingDraft) this.restoreSigningMaterials();
@@ -570,6 +584,8 @@ Page({
     this.unbindDialogKeyboard();
     this.releaseDialogScrollLock();
     this._attachmentContents = null;
+    this._pendingCreateFeedback = null;
+    this._pendingDetailOpened = null;
     this._pageActive = false;
     orgSession.invalidateRequests(this);
     if (this._actionTimer) {
@@ -1433,8 +1449,23 @@ Page({
     return !message;
   },
 
+  showCreateFeedback(feedback) {
+    if (this._pageActive === false) {
+      this._pendingCreateFeedback = feedback;
+      return;
+    }
+    if (feedback.contextFailure) return this.showWorkContextGuide(localeCopy.workContextMismatchDescription);
+    appToast.showModal({ title: feedback.title, content: feedback.content, showCancel: false });
+  },
+
+  checkMySubmissions() {
+    if (!this.data.createResultUnknown || this._pageActive === false) return;
+    // 打开未筛选的本人申请列表，不沿用进入表单前的状态筛选。
+    navigateToTrustedRoute('/subpackages/audit/pages/mySubmissions/mySubmissions');
+  },
+
   async submitAudit() {
-    if (this.data.loading || this.data.uploading || this._createdSubmissionId || this._pageActive === false) return;
+    if (this.data.loading || this.data.uploading || this.data.createResultUnknown || this._createdSubmissionId || this._pageActive === false) return;
     if (this.data.personPickerVisible || this.data.adHocStepEditorVisible) return;
     if (!this.ensureActiveAssignment()) return;
     const { createMode, selectedTemplateId, createTitle, createDesc, uploadedFiles, adHocSteps, templateStepOverrides } = this.data;
@@ -1475,47 +1506,48 @@ Page({
       for (const data of uploads) {
         const uploadRes = await callFunction({ name: 'uploadAuditFile', data });
         if (!current()) return;
-        if (uploadRes.status === 'success') {
-          payload.files.push({
-            fileId: uploadRes.fileId,
-            fileName: uploadRes.fileName,
-            mimeType: uploadRes.mimeType,
-            fileSize: uploadRes.fileSize,
-            fileHash: uploadRes.fileHash,
-            fileToken: uploadRes.fileToken
-          });
-        } else {
-          throw new Error(uploadRes.message || localeCopy.copy_060a64d6e7);
-        }
+        if (!auditUploadReady(uploadRes)) throw new Error('audit_upload_incomplete');
+        payload.files.push({
+          fileId: uploadRes.fileId,
+          fileName: uploadRes.fileName,
+          mimeType: uploadRes.mimeType,
+          fileSize: uploadRes.fileSize,
+          fileHash: uploadRes.fileHash,
+          fileToken: uploadRes.fileToken
+        });
       }
     } catch (e) {
       if (!current()) return;
       this.setData({ loading: false });
-      showShortToast(getErrorText(e, localeCopy.copy_060a64d6e7));
+      if (!e || !e.silent) this.showCreateFeedback({ title: localeCopy.copy_c363ddef77, content: localeCopy.copy_060a64d6e7 });
       return;
     }
 
+    let result;
     try {
-      const res = createMode === 'template'
+      result = createMode === 'template'
         ? await callFunction({ name: 'startAuditSubmission', data: payload })
         : await callFunction({ name: 'startAdHocAudit', data: payload });
-
-      if (!current()) return;
-      if (res.status === 'success' && res.id) {
-        this._createdSubmissionId = res.id;
-        this.openCreatedDetail();
-      } else {
-        if (!this.handleWorkContextFailure(res)) {
-          showShortToast(res.message || localeCopy.copy_8831c65b75);
-        }
-      }
-    } catch (e) {
-      if (current() && !this.handleWorkContextFailure(e)) {
-        showShortToast(getErrorText(e, localeCopy.copy_8831c65b75));
-      }
-    } finally {
-      if (current() && !this._createdSubmissionId) this.setData({ loading: false });
+    } catch (error) {
+      result = error;
     }
+    if (!current()) return;
+    const outcome = classifyAuditCreateResult(result);
+    if (outcome === 'created') {
+      this._createdSubmissionId = result.id;
+      return this.openCreatedDetail();
+    }
+    this.setData({ loading: false, createResultUnknown: outcome === 'unknown' });
+    if (result && result.silent) return;
+    if (outcome === 'unknown') {
+      return this.showCreateFeedback({ title: feedbackCopy.unknownTitle, content: localeCopy.createResultUnknown });
+    }
+    this.showCreateFeedback({
+      title: localeCopy.copy_c363ddef77,
+      contextFailure: workContextView.isContextFailure(result),
+      content: createMode === 'template' && result.status === 'not_found'
+        ? feedbackCopy.referenceChanged : getErrorText(result, feedbackCopy.writeRejected)
+    });
   },
 
   // ═══════════════════════════════════════════════
@@ -1523,8 +1555,44 @@ Page({
   // ═══════════════════════════════════════════════
 
   async loadDetail() {
+    const decision = this._rejectedDecision;
+    if (decision && !decision.current()) return;
     const request = orgSession.beginRequest(this, 'submissionDetail');
     const submissionId = this.data.submissionId;
+    this._pendingDetailOpened = null;
+    const opened = () => {
+      const { submission, userIsSubmitter } = this.data;
+      if (!orgSession.isRequestCurrent(this, request) || this.data.loading || this.data.signingReadFailed
+        || this.data.detailReadError || !submission || submission.id !== submissionId || this.data.submissionId !== submissionId) return;
+      if (this._pageActive === false) {
+        this._pendingDetailOpened = opened;
+        return;
+      }
+      // 每次实际展示详情后独立记录本人所见的进度。不等已读返回，也不以通知是否确认过为条件。
+      const { status, currentStepIndex } = submission;
+      if (userIsSubmitter === true && status && Number.isInteger(currentStepIndex) && currentStepIndex >= 0) {
+        const { updatedAt } = submission;
+        callFunction({ name: 'markSubmissionRead', data: { submissionId, readState: { status, currentStepIndex } } }).then(result => {
+          // 快速返回时详情已经卸载，但同一会话的申请列表仍需要这次回执。
+          if (!orgSession.isCurrent(request.snapshot)) return;
+          if (result && result.status === 'success') {
+            require('../../../../utils/eventBus').emit('audit:submissionRead', { id: submissionId, status, currentStepIndex, updatedAt });
+          } else if (result && result.status === 'state_changed') {
+            // 已有新进度，保留未读并让下一次消息查询取最新结果。
+            require('../../../../utils/messageQueries').invalidate();
+          }
+        }, () => {
+          // 网络中断时服务端可能已写入。按成功写入的规则清除本次会话的消息缓存，不重发。
+          if (orgSession.isRequestCurrent(this, request)) require('../../../../utils/messageQueries').invalidate();
+        });
+      }
+      if (this._submissionOpened) return;
+      const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
+      if (channel && typeof channel.emit === 'function') {
+        this._submissionOpened = true;
+        channel.emit('auditSubmissionOpened', submissionId);
+      }
+    };
     const check = this._editCheck;
     const data = { submissionId };
     if (check && !check.rejected && check.editRequestId) {
@@ -1534,8 +1602,17 @@ Page({
     this.setData({ loading: true, signingReadFailed: true, detailReadError: '' });
     try {
       const res = await callFunction({ name: 'getSubmissionDetail', data });
-      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (!orgSession.isRequestCurrent(this, request) || (decision && !decision.current())) return;
       if (submissionId && res && res.status === 'success' && res.submission && res.submission.id === submissionId) {
+        const decisionState = decision && reviewRejectedDecision(res, decision);
+        if (decisionState === 'incomplete') throw new Error(feedbackCopy.readFailed);
+        if (decisionState === 'editable') {
+          // 保留原来的弹窗及取消前草稿，避免复核把驳回理由、签章和下一级指定人清空。
+          this._rejectedDecision = null;
+          this.setData({ loading: false, signingReadFailed: false });
+          if (this._pageActive !== false) showShortToast(decision.message || feedbackCopy.writeRejected);
+          return;
+        }
         const submitter = presentAuditSubmitter(res.submission, res.events, localeCopy.legacySubmitterNamePlaceholder);
         const assignment = workContextView.normalizeSnapshot(submitter.snapshot);
         const submissionView = Object.assign({}, res.submission, {
@@ -2022,6 +2099,9 @@ Page({
           this._signingDraft = this.openStepDraft(activeApprovalStep, res.files || [], !!selectedDirect);
           this._signingStepId = activeApprovalStep.id;
           this._signingDraft.pendingRead = false;
+        } else if (decision) {
+          this._signingDraft = null;
+          this._signingStepId = '';
         } else if (this._signingDraft) { this._signingDraft.locked = true; this._signingDraft.pendingRead = false; }
         flowTimeline.forEach(prepareFlowNode);
         const flowRounds = groupAuditRounds(submissionView, rawSteps, serverEvents).map(group => {
@@ -2054,7 +2134,7 @@ Page({
         this.setData({
           ...review.patch,
           hasSavedRevision, latestRevision,
-          signingReadFailed: false, pendingActionRead: false,
+          loading: false, signingReadFailed: false, pendingActionRead: false,
           submission: submissionView,
           rejectedStepText: Number.isInteger(Number(submissionView.previousRejectStepIndex)) && Number(submissionView.previousRejectStepIndex) > 0 ? localeCopy.rejectedAtStep(submissionView.previousRejectStepIndex) : localeCopy.rejectedStepUnknown,
           flowTimeline: flowTimeline,
@@ -2089,45 +2169,45 @@ Page({
             && (submissionStatus === 'in_progress' || submissionStatus === 'rejected')),
           userIsAdmin: res.userIsAdmin || false,
           expandedNodeKey: ''
-        });
+        }, opened);
         this._unverifiedDecision = null;
+        this._rejectedDecision = null;
+        if (decisionState === 'handled') {
+          this._approvalReplay = true;
+          this._approvalReplayTitle = reviewedStepTitle(decision.step, this.data.canApproveCurrentStep && activeApprovalStep, localeCopy);
+          require('../../../../utils/eventBus').emit('approval:done');
+        }
         if (this._approvalReplay) this.showApprovalReplay();
+        else if (decisionState === 'denied' && this._pageActive !== false) showShortToast(feedbackCopy.forbidden);
+        else if (decisionState === 'replaced' && this._pageActive !== false) showShortToast(feedbackCopy.writeRejected);
         else if (review.notice && this._pageActive !== false) showShortToast(review.notice);
 
-        // 阅读游标只属于当前岗位发起的申请；审批人和管理员查看详情时不写入。
         if ((res.canApproveCurrentStep || selectedDirect) && activeApprovalStep) {
           const draft = this._signingDraft, files = res.files || [];
           wx.nextTick(() => { if (this._pageActive && draft === this._signingDraft && !draft.locked) signingAssets.warm(draft, files, []); });
           if (!selectedDirect && ['stamp', 'estamp', 'both', 'either'].includes(activeApprovalStep.actionType)) this.loadAvailableStamps();
-        }
-        if (res.userIsSubmitter && orgSession.isRequestCurrent(this, request)) {
-          try {
-            await callFunction({ name: 'markSubmissionRead', data: { submissionId: res.submission.id } });
-          } catch (_) {}
         }
       } else {
         throw res;
       }
     } catch (e) {
       if (!orgSession.isRequestCurrent(this, request)) return;
+      if (decision) {
+        if (!decision.current()) return;
+        const detailReadError = e && ['forbidden', 'not_found'].includes(e.status) ? feedbackCopy.resourceUnavailable
+          : e && e.timedOut ? feedbackCopy.readTimeout : feedbackCopy.readFailed;
+        this._rejectionEditor = null;
+        this.setData({ loading: false, detailReadError, approvalVisible: false, approvalStepId: '', approvalAction: '' });
+        if (this._pageActive !== false) showShortToast(detailReadError);
+        return;
+      }
       const detailReadError = this._submitterReadError || (this._approvalReplay ? localeCopy.approvalAlreadyHandled
         : this.data.pendingActionRead ? signingCopy.pendingRead
         : this._unverifiedDecision ? localeCopy.copy_0531ed9e78
         : e && e.status === 'not_found' ? feedbackCopy.resourceUnavailable
           : getErrorText(e, feedbackCopy.readFailed) || feedbackCopy.readFailed);
-      this.setData({ detailReadError });
+      this.setData({ loading: false, detailReadError });
       if (this._pageActive !== false) showShortToast(detailReadError);
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false }, () => {
-        if (this._submissionOpened || !this._pageActive || !orgSession.isRequestCurrent(this, request)
-          || this.data.signingReadFailed || this.data.detailReadError || !this.data.submission
-          || this.data.submission.id !== submissionId || this.data.submissionId !== submissionId) return;
-        const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
-        if (channel && typeof channel.emit === 'function') {
-          this._submissionOpened = true;
-          channel.emit('auditSubmissionOpened', submissionId);
-        }
-      });
     }
   },
 
@@ -2136,15 +2216,17 @@ Page({
   // ═══════════════════════════════════════════════
 
   openApprove(e) {
-    if (this.data.approvalVisible || this.data.directApproving || this.data.loading) return;
     const stepId = e.currentTarget.dataset.stepId;
-    this.setData({
-      approvalVisible: false,
-      approvalStepId: stepId,
-      approvalAction: ''
-    });
-    wx.nextTick(function() {
-      wx.pageScrollTo({ selector: '#active-approval-card', duration: 300 });
+    const current = () => this._pageActive && !this.data.approvalVisible && !this.approvalInputsLocked()
+      && this.data.canApproveCurrentStep && !this.data.directStepId && stepId === this.data.activeApprovalStepId;
+    if (!stepId || !current()) return;
+    const query = this.createSelectorQuery();
+    query.select('#active-approval-card').boundingClientRect();
+    query.selectViewport().scrollOffset();
+    query.exec(([card, viewport]) => {
+      if (!card || !viewport || !current()) return;
+      const scrollTop = Math.max(0, viewport.scrollTop + card.top - this.data.navTopPx - 8);
+      wx.pageScrollTo({ scrollTop, duration: 300 });
     });
   },
 
@@ -3118,6 +3200,7 @@ Page({
   async submitStepDecision(action) {
     if (this._pageActive === false || !this.ensureActiveAssignment()) return;
     if (this.approvalInputsLocked() || this.data.directStepId || (this._signingDraft && this._signingDraft.locked)) return;
+    if (this.data.submission && !this.data.canApproveCurrentStep) return showActionIssue('forbidden');
     if (action !== 'approve' && action !== 'reject') return showActionIssue('invalid');
     const submissionId = this.data.submissionId;
     let stepId = this.data.activeApprovalStepId;
@@ -3214,6 +3297,10 @@ Page({
       if (!current()) return;
       if (res && res.status === 'success') {
         await this.readAfterDecision(res);
+      } else if (!uncertainAuditWrite(res) && ['forbidden', 'invalid_state', 'state_changed'].includes(res.status)) {
+        this._rejectedDecision = { current, submissionId, step: this.data.steps.find(step => step.id === stepId),
+          files: this.data.files, message: res.code && res.code !== res.status ? getErrorText(res, feedbackCopy.writeRejected) : '' };
+        await this.loadDetail();
       } else {
         this.handleDecisionFailure(res, { request, submissionId, stepId, reason: action === 'reject' ? reason : '' });
       }
@@ -3239,6 +3326,11 @@ Page({
   showApprovalReplay() {
     if (this._pageActive === false) return;
     this._approvalReplay = false;
+    if (this._approvalReplayTitle) {
+      const title = this._approvalReplayTitle;
+      this._approvalReplayTitle = '';
+      return appToast.showModal({ title, content: localeCopy.approvalAlreadyHandled, showCancel: false });
+    }
     showShortToast(localeCopy.approvalAlreadyHandled);
   },
 

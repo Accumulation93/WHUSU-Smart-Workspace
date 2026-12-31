@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { sync, graph, requires, ignored } = require('../../scripts/miniprogram-package-resources');
+const { sync, graph, requires, ignored, compactWorkbenchTemplate } = require('../../scripts/miniprogram-package-resources');
+const { styleReferences } = require('../../scripts/miniprogram-static-assets');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whusu-package-resources-'));
 function put(file, value) {
   const full = path.join(root, file);
@@ -141,10 +142,82 @@ try {
   assert.ok(small.includes('appToast.label'));
   assert.ok(!small.includes('inputValue') && small.includes('localNumber:11') && small.includes('sharedName'));
   assert.equal(read('miniprogram/' + moduleSource), example);
+  // 只剩一个单字母可用，声明靠后的高频变量应优先获得它。多字符别名也不能占用已有名称。
+  const occupied = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY', '_0', '_1'];
+  const crowded = [
+    'const ' + occupied.map((name, index) => name + '=' + index).join(',') + ';',
+    'function example(inputValue) {',
+    '  const rarelyRead = inputValue + 2;',
+    '  const frequentValue = inputValue + 3;',
+    '  return [rarelyRead, frequentValue, frequentValue, frequentValue, ' + occupied.join(',') + '];',
+    '}'
+  ].join('\n');
+  put('miniprogram/' + moduleSource, crowded);
+  sync(root, true);
+  const crowdedOutput = read(outputPath);
+  assert.equal(runModule(crowdedOutput), runModule(crowded));
+  assert.match(crowdedOutput, /const Z=\w+\+3;/);
+  assert.equal(crowdedOutput.split('\n').length, crowded.split('\n').length);
+  assert.equal(read('miniprogram/' + moduleSource), crowded);
+  assert.equal(sync(root).unusedJs, 0);
+  // 只有工作台副本缩短局部名，其他分包保留原脚本和相同的导出值。
+  const viewModules = ['utils/calendarView', 'utils/scoreDashboard', 'utils/scoringPublicationView',
+    'components/personnel-picker/personnelPickerModel'];
+  for (const source of viewModules) put('miniprogram/' + source + '.js', example);
+  for (const pkg of ['workspace', 'b']) {
+    const page = 'miniprogram/subpackages/' + pkg + '/page.js';
+    put(page, read(page) + viewModules.map(source => "\nrequire('../../" + source + "');").join(''));
+  }
+  sync(root, true);
+  for (const source of viewModules) {
+    const output = read('miniprogram/subpackages/workspace/package-resources/' + source + '.js');
+    assert.equal(runModule(output), runModule(example));
+    assert(!output.includes('inputValue') && output.includes('localNumber:11'), source);
+    assert.equal(read('miniprogram/subpackages/b/package-resources/' + source + '.js'), example);
+    assert.equal(read('miniprogram/' + source + '.js'), example);
+  }
   // 同名标识符在其他作用域来自宿主时，整个文件保留这个名称。
   put('miniprogram/' + moduleSource, 'function example(inputValue){return inputValue} function other(){return inputValue}');
   sync(root, true);
   assert.equal(read(outputPath), 'function example(inputValue){return inputValue}function other(){return inputValue}');
+  // 仅指定副本可省去布局标签间的缩进，不能碰属性、正文、脚本、注释或表达式里的标签形文本。
+  const admin = 'subpackages/scoring/pages/admin/';
+  const markup = [
+    '<view wx:if="{{count > 0}}">',
+    '    <block>',
+    '      <view data-note="line >',
+    '        <view>">',
+    '        <text>head',
+    '          <text>nested</text>',
+    '        </text>',
+    '      </view>',
+    '    </block>',
+    '    <view>value >',
+    '      <text>tail</text></view>',
+    '    <!-- <view>',
+    '      <view/> -->',
+    '    <wxs module="format">/* <view>',
+    '      <view/> */</wxs>',
+    '    <view>{{show ? "<view>',
+    '      <view/>" : ""}}</view>',
+    '\t<view bindtap="save"/>',
+    '</view>'
+  ];
+  const raw = markup.join('\n');
+  const reduced = markup.map((line, index) => [1, 2, 4, 7, 8, 9, 15, 17].includes(index) ? line.trimStart() : line).join('\n');
+  const names = ['adminWorkbenchContent.wxml', 'adminWorkbenchAudit.wxml', 'unlisted.wxml'];
+  put('miniprogram/subpackages/workspace/page.wxml', names.map(name =>
+    '<include src="../scoring/pages/admin/' + name + '"/>').join('\n'));
+  for (const name of names) put('miniprogram/' + admin + name, raw);
+  sync(root, true);
+  for (const name of names) {
+    assert.equal(read('miniprogram/' + admin + name), raw);
+    const shared = name !== 'unlisted.wxml';
+    const prefix = shared ? 'subpackages/main/templates/' : 'subpackages/workspace/';
+    const result = read('miniprogram/' + prefix + 'package-resources/' + admin + name);
+    assert.equal(result, shared ? reduced : raw);
+  }
+  assert.equal(sync(root).unusedJs, 0);
   put('miniprogram/subpackages/a/page.js', "require('../b/page'); Page({});");
   assert.throws(() => sync(root, true), /跨分包/);
   console.log('资源分包：真实入口、无效引用、共享副本、单一语言源、篡改拒绝及主包归属变化通过');
@@ -154,11 +227,32 @@ try {
 
 // 微信手动扫描按开发包检查。按实际上传清单逐包预警，正式大小仍以微信预览为准。
 const project = graph(path.resolve(__dirname, '../..'), true);
+// 单一消费方的样式回到组件目录。只允许 @import 的相对写法变化，校验依赖位置与其余每个字符。
+for (const style of ['components/contact-directory/contact-directory.wxss',
+  'subpackages/scoring/pages/admin/components/hrTemplateEditor/hrTemplateEditor.wxss',
+  'subpackages/scoring/pages/admin/components/hrImportIssueList/hrImportIssueList.wxss']) {
+  const target = 'subpackages/workspace/package-resources/' + style;
+  assert.deepEqual([...project.owners.get(target)], ['subpackages/workspace']);
+  assert(!fs.existsSync(path.join(project.mini, 'subpackages/main/styles/package-resources', style)));
+  const readStyle = name => fs.readFileSync(path.join(project.mini, name), 'utf8').replaceAll('\r\n', '\n');
+  const original = readStyle(style);
+  const refs = styleReferences(original);
+  let output = readStyle(target);
+  const actual = styleReferences(output);
+  assert.equal(actual.length, refs.length);
+  for (let i = refs.length - 1; i >= 0; i--) {
+    const ref = actual[i];
+    assert.equal(project.resolve(target, ref.value), project.resolve(style, refs[i].value));
+    output = output.slice(0, ref.start) + refs[i].value + output.slice(ref.end);
+  }
+  assert.equal(output, original);
+}
 // 静态布局由主包提供，脚本与组件注册留在各使用分包。带本地模板的日程组件只共享样式。
-function checkSharedLayout(picker, suffix, dir, packages) {
+function checkSharedLayout(picker, suffix, dir, packages, compact = false) {
   const shared = 'subpackages/main/' + dir + '/package-resources/' + picker + suffix;
   const uploaded = file => fs.readFileSync(path.join(project.mini, file), 'utf8').replace(/\r\n/g, '\n');
-  assert.equal(uploaded(shared), uploaded(picker + suffix));
+  const original = uploaded(picker + suffix);
+  assert.equal(uploaded(shared), compact ? compactWorkbenchTemplate(original) : original);
   for (const pkg of packages) {
     const base = pkg + '/package-resources/' + picker;
     const host = base + suffix;
@@ -178,6 +272,11 @@ for (const [suffix, dir] of [['.wxml', 'templates'], ['.wxss', 'styles']]) {
     'auditConditionChips', 'publicationRuleDetails']) {
     checkSharedLayout('subpackages/scoring/pages/admin/components/' + name + '/' + name, suffix, dir, ['subpackages/workspace']);
   }
+}
+for (const component of ['components/objective-panel/objective-panel',
+  'subpackages/scoring/pages/admin/components/activityPanel/activityPanel',
+  'subpackages/scoring/pages/admin/components/hrTemplateEditor/hrTemplateEditor']) {
+  checkSharedLayout(component, '.wxml', 'templates', ['subpackages/workspace'], true);
 }
 checkSharedLayout('components/calendar-conditions/calendar-conditions', '.wxss', 'styles', workspaces);
 for (const pkg of workspaces) {

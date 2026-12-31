@@ -101,6 +101,61 @@ async function confirmAction(page, action) {
   assert.equal(page.data.authActionLoadingKey, '');
 }
 
+test('仅账号目录未返回任职和资料时，不能判作无岗位、资料待补充或未提交', async t => {
+  const { page, rows } = await fixture(t, 62, 'verified', { read: true });
+  const {applyHrProfileFilters} = require('../modules/adminUtils');
+  const data = page.data;
+  for (const row of rows) {
+    delete row.assignments;
+    delete row.assignmentCount;
+  }
+  const stale = { positionStates: ['without_position'], completenessStates: ['incomplete'], profileStatuses: ['none'] };
+  Object.assign(data.hrProfileFilters, stale, {searchField: 'profileStatus', sortMode: 'assignment_count_desc'});
+  await page.loadHrGovernanceDirectory();
+  assert.equal(data.hrProfileResultCount, 62);
+  assert.equal(data.hrProfileFilters.searchField, 'all');
+  assert.equal(data.hrProfileFilters.sortMode, 'name_asc');
+  assert.deepEqual(data.hrProfileActiveFilterChips, []);
+  assert.equal(data.hrProfileFilterOptions.sortModes.some(item => item.value === 'profile_status'), false);
+  assert.ok(data.hrProfileRows.every(row => row.assignmentCount === null && row.isComplete === null));
+  for (const [field, value] of Object.entries(stale)) {
+    assert.deepEqual(data.hrProfileFilterOptions[field], []);
+    page.onHrProfileFilterGroupChange({detail: {field, value}});
+    assert.deepEqual(data.hrProfileFilters[field], []);
+    assert.equal(applyHrProfileFilters(page._hrProfileRawRows, {[field]: value}).length, 0);
+  }
+  assert.equal(data.hrProfileResultCount, 62);
+  rows[0].assignmentCount = 0;
+  rows[1].assignmentCount = 2;
+  await page.loadHrGovernanceDirectory();
+  assert.deepEqual(data.hrProfileFilterOptions.positionStates, []);
+  assert.deepEqual(applyHrProfileFilters(page._hrProfileRawRows, {positionStates: ['without_position']}).map(row => row.id), ['000']);
+  for (const row of rows.slice(2)) row.assignments = [];
+  await page.loadHrGovernanceDirectory();
+  page.onHrProfileFilterGroupChange({detail: {field: 'positionStates', value: ['with_position']}});
+  assert.deepEqual(data.hrProfileRows.map(row => row.id), ['001']);
+});
+
+test('资料审核状态和完整度按各自可见范围启用，单行未知值不参与状态判断', async t => {
+  const {page, rows} = await fixture(t, 3);
+  const {applyHrProfileFilters} = require('../modules/adminUtils');
+  Object.assign(rows[0], {reviewStatus:'none', isComplete:false});
+  Object.assign(rows[1], {reviewStatus:'approved', isComplete:true});
+  Object.assign(rows[2], {reviewStatus:'pending', isComplete:null});
+  await page.loadHrProfileAdminData();
+  assert.equal(page.data.hrProfileFilterOptions.profileStatuses.length, 4);
+  assert.deepEqual(page.data.hrProfileFilterOptions.completenessStates, []);
+  assert.deepEqual(applyHrProfileFilters(page._hrProfileRawRows, {completenessStates:['incomplete']}).map(row => row.id), ['000']);
+  page.onHrProfileFilterGroupChange({detail:{field:'profileStatuses',value:['none']}});
+  assert.equal(page.data.hrProfileResultCount, 1);
+  delete rows[2].reviewStatus;
+  rows[2].isComplete = true;
+  await page.loadHrProfileAdminData();
+  assert.equal(page.data.hrProfileResultCount, 3);
+  assert.deepEqual(page.data.hrProfileFilterOptions.profileStatuses, []);
+  assert.equal(page.data.hrProfileFilterOptions.completenessStates.length, 2);
+});
+
 test('微信绑定筛选只统计明确状态，权限变化后清除不可用条件并按当前名单导出', async t => {
   const hrInfoCopy = require('../../../../../../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
   const { page, rows, calls } = await fixture(t, 62);
@@ -326,6 +381,52 @@ test('关键词筛选保留已翻到的第二批，再次解冻按原排序补�
   page.loadMoreHrProfileRows();
   assert.equal(new Set(page.data.hrProfileRows.map(row => row.id)).size, 125);
   assert.equal(page.data.hrProfileHasMore, false);
+});
+
+test('1200 名成员逐批加载后，单选、取消和批量选择只发送改变的勾选状态及摘要', async t => {
+  const { page, patches, calls } = await fixture(t, 1200);
+  const data = page.data;
+  const tap = index => page.onHrMemberCardTap(event({ hrId: data.hrProfileRows[index].id }));
+  function check(action, changed, count) {
+    patches.length = 0;
+    const before = data.hrProfileRows.map(row => row.selected);
+    const raw = page._hrProfileRawRows.slice();
+    const filtered = page._hrProfileFilteredRows.slice();
+    action();
+    assert.equal(patches.length, 1);
+    const patch = patches[0];
+    const keys = Object.keys(patch).filter(key => key.startsWith('hrProfileRows'));
+    assert.equal(keys.length, changed);
+    assert.ok(keys.every(key => /^hrProfileRows\[\d+\]\.selected$/.test(key)));
+    assert.equal(before.filter((selected, i) => selected !== data.hrProfileRows[i].selected).length, changed);
+    assert.equal(data.hrMemberSelectionCount, count);
+    assert.equal(data.selectedHrMemberIds.length, count);
+    assert.equal(data.hrCanIssueRecovery, count > 0);
+    assert.equal(page.getSelectedHrGovernanceRows().length, count);
+    const ids = new Set(data.selectedHrMemberIds);
+    for (const rows of [data.hrProfileRows, page._hrProfileRawRows, page._hrProfileFilteredRows]) {
+      for (const row of rows) assert.equal(row.selected, ids.has(row.id));
+    }
+    if (changed === 1) {
+      assert.equal(raw.filter((row, index) => row !== page._hrProfileRawRows[index]).length, 1);
+      assert.equal(filtered.filter((row, index) => row !== page._hrProfileFilteredRows[index]).length, 1);
+      assert.ok(Buffer.byteLength(JSON.stringify(patch)) < 1024);
+    }
+  }
+  check(() => tap(49), 1, 1);
+  check(() => page.selectAllFilteredHrMembers(), 49, 1200);
+  while (data.hrProfileHasMore) {
+    page._hrProfileLoadMoreAt = 0;
+    page.loadMoreHrProfileRows();
+  }
+  assert.equal(data.hrProfileRows.length, 1200);
+  assert.equal(data.hrProfileRows[1199].selected, true);
+  check(() => page.invertFilteredHrMembers(), 1200, 0);
+  check(() => tap(1199), 1, 1);
+  check(() => tap(1199), 1, 0);
+  check(() => page.selectAllFilteredHrMembers(), 1200, 1200);
+  check(() => page.clearHrMemberSelection(), 1200, 0);
+  assert.equal(calls.length, 2);
 });
 
 test('未限制状态时冻结只更新所选一行，同时清除失效的选中状态', async t => {

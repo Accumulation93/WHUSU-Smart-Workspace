@@ -7,8 +7,9 @@ const submittedText = require('../../package-resources/locales/zh-CN/generated/s
 const localeCopy = require('../../../../locales/zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking');
 const pendingCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
-const { computeDisplayStatus, validBookingRows, prepareVenueBookingDetail, prepareMyBooking, nextBookingStatusDelay,
-  buildScheduleBooking, formatActivityTimeRange, watchScheduleBooking } = require('../../utils/venueBookingDetail');
+const insightCopy = require('../../../../locales/zh-CN/workspaceInsights');
+const { validBookingRows, prepareVenueBookingDetail, prepareMyBooking, myBookingBoard, myBookingInsights, myBookingStatusPatch, nextBookingStatusDelay,
+  buildScheduleBooking, formatActivityTimeRange, watchScheduleBooking, trackBookingWrite } = require('../../utils/venueBookingDetail');
 const { buildFlowTimeline } = require('../../utils/flowTimeline');
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
@@ -88,8 +89,15 @@ function emptyBookingFlow() {
 
 function emptyNextApprovers() {
   return {
-    nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
+    nextApproverLoading: false, nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
     nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
+  };
+}
+
+function closedApproval() {
+  return {
+    ...emptyNextApprovers(), approvalVisible: false, approvalTarget: null, approvalAction: '',
+    approvalComment: '', approvalSubmitting: false, expandedNodeKey: ''
   };
 }
 
@@ -343,7 +351,7 @@ Page({
     }
   },
 
-  behaviors: [dialogKeyboardBehavior],
+  behaviors: [require('../../../../utils/operationEvents').use('cancelMyBooking closeActivityDetail closeApproval closeBooking closeBookingDetail closeOccupiedPopup closeSchedule endMyBooking goApprovalHistory goWorkContextSwitch loadMyBookings loadPendingData loadVenues onBookingFlowSelect onDurationTap onKbClose onKbOpen onKbSwitchField onLoad onSelectPurpose onStartDateChange onTimeTargetTap onTimetableBlockTap onTimetableNextWeek onTimetableOpenTap onTimetablePrevWeek openApprove openBooking openFirstApproverPicker openNextApproverPicker openReject openSchedule retryBookingFlow retryBookingSchedule retryVenueAccess submitApproval submitBooking switchTab toggleFlowNode viewApprovalDetail viewMyBookingDetail'), dialogKeyboardBehavior],
   onLoad(options) {
     this._openManagementArea = !!(options && options.area === 'management');
     this.applyNavigationBarMetrics();
@@ -397,7 +405,9 @@ Page({
       { label: localeCopy.copy_d5973d50ff, minutes: 180 }
     ],
     purposes: [],
-    statusLabels: { pending:localeCopy.copy_8f73640107, approved:localeCopy.copy_ce171a2581, rejected:localeCopy.copy_5d5af942c5, cancelled:localeCopy.copy_fd4601c1f9, inUse:localeCopy.copy_ad310c8780, completed:localeCopy.copy_2220286f1c },
+    bookingBoard: null,
+    insightTitle: insightCopy.venue.title,
+    insights: null,
     HOUR_HEIGHT: HOUR_HEIGHT, HEADER_H: HEADER_H,
     myBookings: [], myBookingsLoading: false, myBookingsLoaded: false, myBookingsError: '', myBookingActionPending: false,
     pendingApprovalCount: 0, expandedNodeKey: '',
@@ -452,6 +462,7 @@ Page({
     if (organizationState.changed) {
       this._clearApprovalSyncTimer();
       this._myBookingAction = null;
+      this._bookingWrite = null;
       if (this._stopBookingStatusClock) this._stopBookingStatusClock();
       this._clearMyBookingTimer();
       this._venueTabAccess = null;
@@ -462,17 +473,16 @@ Page({
       this._timetableRequest = null;
       this._timetableDayData = [];
       this.setData({
-        ...emptyBookingFlow(), ...emptyNextApprovers(),
-        approvalAction: '', approvalComment: '', occupiedPopupVisible: false, _kbVisible: false,
-        venues: [], timetableColumns: [], purposes: [], myBookings: [], myBookingsLoading: false, myBookingsLoaded: false, myBookingsError: '', myBookingActionPending: false,
+        ...emptyBookingFlow(), ...closedApproval(),
+        occupiedPopupVisible: false, _kbVisible: false,
+        venues: [], timetableColumns: [], purposes: [], myBookings: [], bookingBoard: null, insights: null, myBookingsLoading: false, myBookingsLoaded: false, myBookingsError: '', myBookingActionPending: false,
         pending: [], pendingLoadFailed: false, pendingLoaded: false,
         pendingApprovalCount: 0, lastPendingCount: 0, lastPendingSignature: '',
         scheduleVisible: false, bookingDetailVisible: false, bookingDetail: null,
         activityDetailVisible: false, activityDetail: null,
         bookingVisible: false, bookingScheduleLoading: false, bookingScheduleError: '', bookingSaving: false, _dayData: null,
         bookingVenueId: '', bookingVenueName: '', bookingTitle: '', bookingDesc: '', bookingTimeStart: '', bookingTimeEnd: '',
-        approvalVisible: false, approvalTarget: null,
-        expandedNodeKey: '', loading: false, managementAvailable: false, historyAvailable: false,
+        loading: false, managementAvailable: false, historyAvailable: false,
         venueTabs: {}, showVenueTabs: false, activeTab: 'browse', venueAccessError: ''
       });
     } else if (this.data.bookingVisible) {
@@ -485,10 +495,12 @@ Page({
       if (pending && pending.venueId === this.data.bookingVenueId) {
         this._loadScheduleForDate(pending.dateStr, pending.presetTime, pending.options);
       } else if (this.data.timelineBlocks.length) {
+        this._refreshBookingTime(true);
         wx.nextTick(() => this._queryTimelineWidth());
       }
-    } else if (this.data.scheduleVisible && this._timetableRequest) {
-      // 隐藏页面会使未结束的周表请求失效，返回时只恢复原周的读取。
+    } else if (this.data.scheduleVisible && this.data.scheduleVenueId && (this._timetableRequest
+      || this.data.bookingDetailVisible || this._timetableMinute !== Math.floor(Date.now() / 60000))) {
+      // 恢复原周。短暂离开且没有打开详情时复用本分钟读完的周表。
       this.loadTimetable();
     }
     if (this.data.scheduleVisible && this.data.bookingDetailVisible && this.data.bookingDetail) {
@@ -517,7 +529,13 @@ Page({
     this._cancelTimelineWork();
     orgSession.invalidateRequests(this);
     if (this._bookingDayRequest || this._timetableRequest) appToast.hideLoading();
-    this.setData({ managementDialogVisible: false, loading: false, myBookingsLoading: false, myBookingActionPending: false, firstApproverLoading: false });
+    // 离开时保留尚未提交的意见。已发送的审批返回后由待办列表核对，不能沿用旧窗口再次提交。
+    const approval = this.data.approvalSubmitting
+      ? { ...closedApproval(), pending: [] }
+      : { nextApproverLoading: false, nextApproverPickerVisible: false, nextApproverCandidates: [] };
+    this.setData({ managementDialogVisible: false, loading: false, myBookingsLoading: false,
+      myBookingActionPending: false, firstApproverLoading: false, pendingLoaded: false, ...approval,
+      ...(this._bookingWrite ? { myBookingsLoaded: false } : {}) });
     this._clearApprovalSyncTimer();
     this.stopPolling();
     if (this._boundVenueChanged) {
@@ -550,7 +568,12 @@ Page({
     // 本页写入成功后已自行回读，仍需接收其他页面发来的变更。
     if (change && change === this._localVenueChange) return;
     if (this.data.activeTab === 'approvals') this.loadPendingData();
-    else if (this.data.canSubmitVenueBooking || orgSession.getSnapshot().role === 'admin') this.loadPendingCount();
+    else if (this.data.canSubmitVenueBooking || orgSession.getSnapshot().role === 'admin') {
+      if (this.data.activeTab === 'management' && change && Number.isSafeInteger(change.pendingCount) && change.pendingCount >= 0) {
+        orgSession.beginRequest(this, 'venuePendingCount');
+        this.setData(this._pendingCountPatch(change.pendingCount));
+      } else this.loadPendingCount();
+    }
     if (this.data.activeTab === 'bookings') this.loadMyBookings();
     if (this.data.scheduleVisible) this.loadTimetable();
   },
@@ -588,7 +611,7 @@ Page({
 
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab;
-    if (this.data.managementDialogVisible || this.data.venueTabs[tab] !== true) return;
+    if (this.data.managementDialogVisible || this.data.approvalVisible || this.data.venueTabs[tab] !== true) return;
     this._openManagementArea = false;
     if (tab === this.data.activeTab) return;
     this._clearMyBookingTimer();
@@ -628,14 +651,15 @@ Page({
       orgSession.beginRequest(this, 'venuePendingCount');
       orgSession.beginRequest(this, 'venuePendingApprovals');
       orgSession.beginRequest(this, 'pendingVenueCandidates');
+      orgSession.beginRequest(this, 'pendingVenueSubmit');
       Object.assign(patch, { pending: [], pendingLoaded: false, pendingApprovalCount: 0,
-        pendingLoadFailed: false, approvalVisible: false, approvalTarget: null, ...emptyNextApprovers() });
+        pendingLoadFailed: false, ...closedApproval() });
     }
     if (!patch.venueTabs.bookings && (this.data.myBookingsLoaded || this.data.myBookingsLoading)) {
       this._clearMyBookingTimer();
       this._myBookingAction = null;
       orgSession.beginRequest(this, 'venueMyBookings');
-      Object.assign(patch, { myBookingsLoaded: false, myBookingsLoading: false, myBookings: [], myBookingsError: '', myBookingActionPending: false });
+      Object.assign(patch, { myBookingsLoaded: false, myBookingsLoading: false, myBookings: [], bookingBoard: null, insights: null, myBookingsError: '', myBookingActionPending: false });
       if (this.data.activeTab === 'bookings') Object.assign(patch, { bookingDetailVisible: false, bookingDetail: null });
     }
     const changed = patch.activeTab !== this.data.activeTab;
@@ -707,6 +731,7 @@ Page({
             return Object.assign({}, item, { bookingWindowLabel: formatBookingWindow(item.bookingWindow) });
           })
         });
+        if (this.data.bookingVisible) this._refreshBookingTime(true);
       }
       else this._directoryReadFailure(res, 'venues', localeCopy.venueListLoadFailed);
     } catch (e) {
@@ -764,6 +789,7 @@ Page({
     this._timetableRequest = request;
     let _a = this.data, scheduleVenueId = _a.scheduleVenueId, scheduleWeekStart = _a.scheduleWeekStart;
     this._timetableDayData = [];
+    this._timetableMinute = null;
     this.setData({ scheduleWeekLabel: localeCopy.weekFrom(scheduleWeekStart), timetableColumns: [] });
     const dateTo = addDateDays(scheduleWeekStart, 6);
     appToast.showLoading({title:localeCopy.copy_fc99c4cc7b});
@@ -778,6 +804,7 @@ Page({
       if (this._timetableRequest === request && orgSession.isRequestCurrent(this, request)) {
         this._timetableRequest = null;
         appToast.hideLoading();
+        if (this.data.scheduleVisible && !this.data.timetableColumns.length && this.data.bookingDetailVisible) this.closeBookingDetail();
       }
     }
   },
@@ -787,6 +814,7 @@ Page({
     let columns = [];
     let venue = this.data.venues.find(function(item) { return sameRecordId(item.id, this.data.scheduleVenueId); }.bind(this));
     this._timetableDayData = dailySchedules || [];
+    this._timetableMinute = Math.floor(Date.now() / 60000);
     for(let i=0;i<7;i++) {
       const dateStr = addDateDays(this.data.scheduleWeekStart, i);
       const dateDisp = dateStr.slice(5).replace('-', '/');
@@ -794,6 +822,16 @@ Page({
       columns.push(this._buildDayColumn(dayData,dateStr,labels[i],dateDisp,venue ? venue.bookingWindow : null));
     }
     this.setData({timetableColumns:columns});
+    if (this.data.bookingDetailVisible && this.data.bookingDetail) {
+      const id = this.data.bookingDetail.id;
+      for (const day of columns) {
+        const block = day.eventBlocks.find(entry => entry.booking && sameRecordId(entry.booking.id, id));
+        if (block && block.booking.visibility !== 'occupancy_only') {
+          return this._watchScheduleDetail(prepareVenueBookingDetail(block.booking));
+        }
+      }
+      this.closeBookingDetail();
+    }
   },
 
   _loadWorkContextState() {
@@ -1113,6 +1151,8 @@ Page({
   },
 
   _cancelTimelineWork() {
+    if (this._bookingClock) clearTimeout(this._bookingClock);
+    this._bookingClock = null;
     this._timelineMeasure = null;
     if (this._timelineRetry) clearTimeout(this._timelineRetry);
     this._timelineRetry = null;
@@ -1196,6 +1236,7 @@ Page({
         }
         this.setData(patch);
         appToast.hideLoading();
+        this._refreshBookingTime();
       }
     }
     return false;
@@ -1296,6 +1337,31 @@ Page({
     };
   },
 
+  // 草稿只在截止时刻唤醒。保留原始输入与事由，不能悄悄换成另一个时段。
+  _refreshBookingTime(refreshDay) {
+    if (this._bookingClock) clearTimeout(this._bookingClock);
+    this._bookingClock = null;
+    const { bookingVisible, bookingVenueId, bookingStartDate: date, bookingTimeStart: start, _dayData: day } = this.data;
+    if (!bookingVisible || this._bookingSaveRequest || !day || !day.openSlots || !day.openSlots.length) return;
+    const window = this._getVenueBookingWindow(bookingVenueId);
+    const expired = start && !this._isScheduleStartAllowed(day, date, timeToMin(start), window);
+    if (expired || refreshDay) {
+      const { timelineBlocks, openHours } = buildBookingDay(day, date, window);
+      const patch = { timelineBlocks, startHours: openHours };
+      if (expired) {
+        const today = getSystemDate();
+        patch.bookingTimeIssue = date < today ? localeCopy.copy_902c3411f2
+          : date === today && timeToMin(start) <= getSystemMinuteOfDay() ? localeCopy.copy_10df33d76e : localeCopy.copy_6491116806;
+        Object.assign(patch, { bookingTimeStart: '', bookingTimeEnd: '', timeEndInput: '', timelineSelection: null, _activeDuration: 0 });
+      }
+      this.setData(patch);
+    }
+    if (!start || expired || !this._isPageVisible) return;
+    const deadline = systemDateTimeToTimestamp(date, start) - (bookingWindowAdvanceMinutes(window, 'deadline') || 0) * 60000;
+    const delay = deadline - Date.now();
+    if (delay <= 2147483000) this._bookingClock = setTimeout(() => this._refreshBookingTime(true), Math.max(0, delay));
+  },
+
   /**
    * Set start time. If end is still valid → keep it; otherwise auto-set end.
    * Returns true on success.
@@ -1325,6 +1391,7 @@ Page({
     };
     if (w0) upd0.startHandleX = Math.round(startMin / TOTAL_MIN * w0);
     this.setData(upd0);
+    this._refreshBookingTime();
 
     // Check if current end time is still valid
     let curEnd = this.data.bookingTimeEnd;
@@ -2033,12 +2100,12 @@ Page({
     if (!String(title || '').trim()) return showShortToast(localeCopy.copy_7db68605c6);
     if (dd && dd.date && dd.date !== sd) return showActionIssue('changed');
     if (this.data.allowUserSelectFlow && !this.data.selectedFlowId) { showShortToast(localeCopy.copy_29ea17e75c); return; }
-    const today = getSystemDate();
-    if (sd === today && timeToMin(st) < getSystemMinuteOfDay()) { showShortToast(localeCopy.copy_10df33d76e); return; }
     let ts = sd+'T'+st, te = sd+'T'+et;
     if(ts >= te) { showShortToast(localeCopy.copy_0b091cba77); return; }
     let err = this._validateRange(dd, sd, st, et);
     if(err) { showShortToast(err); return; }
+    this._refreshBookingTime();
+    if (!this.data.bookingTimeStart) return showShortToast(this.data.bookingTimeIssue);
     const request = orgSession.beginRequest(this, 'createVenueBooking');
     this._cancelTimelineWork();
     this._bookingSaveRequest = request;
@@ -2073,9 +2140,12 @@ Page({
     } finally {
       if (this._bookingSaveRequest === request) {
         this._bookingSaveRequest = null;
-        if (orgSession.isRequestCurrent(this, request)) this.setData({ bookingSaving: false });
-        else if (this._isPageVisible && this.data.bookingVisible && orgSession.isCurrent(request.snapshot)) {
+        if (orgSession.isRequestCurrent(this, request)) {
           this.setData({ bookingSaving: false });
+          if (this.data.bookingVisible) this._refreshBookingTime();
+        } else if (this._isPageVisible && this.data.bookingVisible && orgSession.isCurrent(request.snapshot)) {
+          this.setData({ bookingSaving: false });
+          this._refreshBookingTime(true);
           showActionIssue('unknown');
         }
       }
@@ -2099,17 +2169,27 @@ Page({
 
   // ═══════════════════ Bookings ═══════════════════
 
+  onInsightChange(e) {
+    if (this.data.activeTab !== 'bookings' || !this.data.myBookingsLoaded || this.data.myBookingsLoading || this.data.myBookingsError) return;
+    this.setData({ insights: myBookingInsights(this.data.myBookings, e.detail.value) });
+  },
+
   async loadMyBookings() {
     this._clearMyBookingTimer();
     const request = orgSession.beginRequest(this, 'venueMyBookings');
     this.setData({ myBookingsLoading: true, myBookingsError: '', myBookingsLoaded: false });
     try {
+      if (this._bookingWrite) {
+        await this._bookingWrite;
+        if (!orgSession.isRequestCurrent(this, request)) return;
+      }
       const res = await callFunction({ name: 'listMyVenueBookings', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res && (res.status === 'org_context_required' || res.status === 'request_cancelled')) return;
       if (!res || res.status !== 'success' || !validBookingRows(res.bookings)) return this._myBookingsFailure(res);
       const myBookings = res.bookings.map(prepareMyBooking);
-      const patch = { myBookings, myBookingsLoaded: true };
+      const patch = { myBookings, bookingBoard: myBookingBoard(myBookings), myBookingsLoaded: true, myBookingsLoading: false };
+      patch.insights = myBookingInsights(myBookings, this.data.insights && this.data.insights.selection);
       if (this.data.activeTab === 'bookings' && this.data.bookingDetailVisible && this.data.bookingDetail) {
         patch.bookingDetail = myBookings.find(row => sameRecordId(row.id, this.data.bookingDetail.id)) || null;
         patch.bookingDetailVisible = !!patch.bookingDetail;
@@ -2119,7 +2199,7 @@ Page({
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) this._myBookingsFailure(error);
     } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ myBookingsLoading: false });
+      if (this.data.myBookingsLoading && orgSession.isRequestCurrent(this, request)) this.setData({ myBookingsLoading: false });
     }
   },
 
@@ -2135,16 +2215,8 @@ Page({
     this._myBookingTimer = setTimeout(() => {
       this._myBookingTimer = null;
       if (this._activeOrgSnapshot && !orgSession.isCurrent(this._activeOrgSnapshot)) return;
-      const patch = {};
-      this.data.myBookings.forEach((row, index) => {
-        if (row.status !== 'approved' || row.displayStatus === computeDisplayStatus(row)) return;
-        const current = prepareMyBooking(row);
-        patch['myBookings[' + index + ']'] = current;
-        if (this.data.bookingDetailVisible && this.data.bookingDetail && sameRecordId(row.id, this.data.bookingDetail.id)) {
-          patch.bookingDetail = current;
-        }
-      });
-      if (Object.keys(patch).length) this.setData(patch);
+      const patch = myBookingStatusPatch(this.data.myBookings, 'myBookings', this.data.bookingDetailVisible && this.data.bookingDetail, this.data.insights);
+      if (patch) this.setData(patch);
       this._scheduleMyBookingRefresh();
     }, delay);
   },
@@ -2152,7 +2224,7 @@ Page({
   _myBookingsFailure(error) {
     const message = getErrorText(error, localeCopy.copy_e52119b17e);
     const denied = isVenueAccessDenied(error);
-    const patch = { myBookingsError: message || localeCopy.copy_e52119b17e, myBookingsLoaded: false };
+    const patch = { myBookingsError: message || localeCopy.copy_e52119b17e, myBookingsLoaded: false, myBookingsLoading: false, bookingBoard: null, insights: null };
     if (denied) patch.myBookings = [];
     if (this.data.activeTab === 'bookings') Object.assign(patch, { bookingDetailVisible: false, bookingDetail: null });
     this.setData(patch);
@@ -2176,7 +2248,7 @@ Page({
   },
 
   async _changeMyBooking(id, reason) {
-    if (this._isPageVisible === false || this._myBookingAction) return;
+    if (this._isPageVisible === false || this._myBookingAction || this._bookingWrite) return;
     const booking = this._myBookingById(id);
     if (!booking || (this._activeOrgSnapshot && !orgSession.isCurrent(this._activeOrgSnapshot))) return showActionIssue('changed');
     const cancel = reason === 'cancel';
@@ -2201,9 +2273,9 @@ Page({
       if (!answer.confirm || !current()) return;
       if (this._myBookingById(id) !== booking || !prepareMyBooking(booking)[allowed]) return showActionIssue('changed');
       this.setData({ myBookingActionPending: true });
-      const result = cancel
-        ? await callFunction({ name: 'cancelVenueBooking', data: { id } })
-        : await callFunction({ name: 'endVenueBooking', data: { id } });
+      const result = await trackBookingWrite(this, cancel
+        ? callFunction({ name: 'cancelVenueBooking', data: { id } })
+        : callFunction({ name: 'endVenueBooking', data: { id } }));
       if (!current()) return;
       if (!result || result.status !== 'success') throw result;
       const refresh = this.loadMyBookings();
@@ -2252,14 +2324,14 @@ Page({
     if (polling && !denied) return;
     const message = getErrorText(error, pendingCopy.copy_e52119b17e);
     const patch = { pendingLoadFailed: true, pendingErrorText: message };
+    if (this.data.activeTab === 'approvals' && !polling) patch.loading = false;
     if (denied) {
       orgSession.beginRequest(this, 'pendingVenueCandidates');
+      orgSession.beginRequest(this, 'pendingVenueSubmit');
       orgSession.beginRequest(this, 'venuePendingCount');
       Object.assign(patch, {
         pending: [], pendingLoaded: false, pendingApprovalCount: 0, lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '',
-        approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
-        nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
-        nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
+        ...closedApproval()
       });
     }
     const notify = this.data.activeTab === 'approvals' && (!polling || this.data.approvalVisible);
@@ -2267,14 +2339,26 @@ Page({
     if (message && notify) showShortToast(message);
   },
 
-  async loadPendingData() {
+  loadPendingData() {
+    return this._readPending(false);
+  },
+
+  async _readPending(polling) {
+    if (this._isPageVisible === false || this.data.approvalSubmitting) return;
     orgSession.beginRequest(this, 'venuePendingCount');
     const request = orgSession.beginRequest(this, 'venuePendingApprovals');
-    if (this.data.activeTab === 'approvals') this.setData({ loading: true, pendingLoadFailed: false, pendingErrorText: '' });
+    if (this.data.activeTab === 'approvals' && !polling) this.setData({ loading: true, pendingLoadFailed: false, pendingErrorText: '' });
     try {
-      let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
+      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success' && Array.isArray(res.pending)) {
+        const signature = this._buildPendingSignature(res.pending);
+        const viewing = this.data.approvalVisible && !this.data.approvalAction;
+        if (polling && !viewing && !this.data.pendingLoadFailed && this.data.pendingLoaded
+          && signature === this.data.lastPendingSignature && res.pending.length === this.data.pendingApprovalCount) {
+          this.setData({ lastUpdateTime: this._formatTime() });
+          return;
+        }
         const pending = res.pending.map(function(rawItem) {
           const item = decoratePendingBooking(rawItem);
           if (item.approvalTotalSteps > 0) {
@@ -2294,51 +2378,40 @@ Page({
           });
           return item;
         });
-        this.setData({
+        const patch = {
+          ...(this.data.activeTab === 'approvals' ? { loading: false } : {}),
           pending: pending,
           pendingErrorText: '',
           pendingLoadFailed: false,
           pendingLoaded: true,
           ...this._pendingCountPatch(pending.length),
           lastPendingCount: pending.length,
-          lastPendingSignature: this._buildPendingSignature(pending),
+          lastPendingSignature: signature,
           lastUpdateTime: this._formatTime()
-        });
-        if (this.data.approvalVisible && this.data.approvalAction && !this.data.approvalSubmitting
-          && venueApprovalOutdated(this.data.approvalTarget, pending)) {
-          this.closeApproval();
-          showShortToast(directApprovalCopy.directApproveChanged);
+        };
+        const target = this.data.approvalTarget;
+        // 只读详情允许查看其他岗位的待办，不能把不可办理误判为已撤回。
+        const latest = viewing && target && pending.find(item => sameRecordId(item.id, target.id));
+        const outdated = this.data.approvalVisible && (viewing
+          ? !latest || (latest.status && latest.status !== 'pending')
+          : venueApprovalOutdated(target, pending));
+        if (outdated) {
+          orgSession.beginRequest(this, 'pendingVenueCandidates');
+          Object.assign(patch, closedApproval());
+        } else if (viewing) {
+          patch.approvalTarget = latest;
         }
-      } else this._pendingReadFailure(res);
+        this.setData(patch);
+        if (outdated) showShortToast(directApprovalCopy.directApproveChanged);
+      } else this._pendingReadFailure(res, polling);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
-    } finally {
-      if (orgSession.isRequestCurrent(this, request) && this.data.activeTab === 'approvals') this.setData({ loading: false });
+      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, polling);
     }
   },
 
   async checkForUpdates() {
     if (!this._isPageVisible || this.data.activeTab !== 'approvals' || this.data.loading || this.data.approvalSubmitting) return;
-    const request = orgSession.beginRequest(this, 'venuePendingApprovals');
-    try {
-      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success' && Array.isArray(res.pending)) {
-        const pending = res.pending;
-        let count = pending.length;
-        let signature = this._buildPendingSignature(pending);
-        if (this.data.pendingLoadFailed || count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
-          this.loadPendingData();
-        } else if (count > 0) {
-          this.setData({ lastUpdateTime: this._formatTime() });
-        }
-        if (count !== this.data.pendingApprovalCount) {
-          this.setData({ pendingApprovalCount: count });
-        }
-      } else this._pendingReadFailure(res, true);
-    } catch (e) {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, true);
-    }
+    return this._readPending(true);
   },
 
   startPolling() {
@@ -2384,7 +2457,7 @@ Page({
   // ── Approval actions ──
 
   openApprove(e) {
-    if (this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
+    if (this._isPageVisible === false || this.data.approvalSubmitting || this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return sameRecordId(p.id, id); });
     if (!item) return;
@@ -2395,6 +2468,7 @@ Page({
     const canDesignateNext = flow
       && flow.allowDesignateNext
       && Number(flow.stepIndex) + 1 < Number(flow.totalSteps);
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     this.setData({
       approvalVisible: true, approvalTarget: item, approvalAction: 'approve', approvalComment: '',
       ...emptyNextApprovers(), canDesignateNext: Boolean(canDesignateNext)
@@ -2402,52 +2476,65 @@ Page({
   },
 
   openReject(e) {
-    if (this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
+    if (this._isPageVisible === false || this.data.approvalSubmitting || this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return sameRecordId(p.id, id); });
     if (!item) return;
     if (!this._guardApprovalContext(item)) return;
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     this.setData({ ...emptyNextApprovers(), approvalVisible: true, approvalTarget: item, approvalAction: 'reject', approvalComment: '' });
   },
 
   closeApproval() {
+    if (this.data.approvalSubmitting) return;
     orgSession.beginRequest(this, 'pendingVenueCandidates');
-    this.setData({ ...emptyNextApprovers(), approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '' });
+    orgSession.beginRequest(this, 'pendingVenueSubmit');
+    this.setData(closedApproval());
   },
 
   onApprovalCommentInput(e) {
+    if (this._isPageVisible === false || !this.data.approvalVisible || !this.data.approvalAction || this.data.approvalSubmitting) return;
     this.setData({ approvalComment: e.detail.value });
   },
 
   async openNextApproverPicker() {
     const target = this.data.approvalTarget;
-    if (!this.data.approvalVisible || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
+    if (this._isPageVisible === false || !this.data.approvalVisible || this.data.approvalAction !== 'approve'
+      || this.data.approvalSubmitting || this.data.nextApproverLoading || this.data.nextApproverPickerVisible
+      || this.data.pendingLoadFailed || !this.data.pendingLoaded || this.data.loading) return;
     if (!target || !this.data.canDesignateNext) return showActionIssue('changed');
     const request = orgSession.beginRequest(this, 'pendingVenueCandidates');
+    const current = () => this._isPageVisible !== false && orgSession.isRequestCurrent(this, request)
+      && this.data.approvalTarget === target && this.data.approvalVisible && !this.data.approvalSubmitting;
+    this.setData({ nextApproverLoading: true });
     try {
       const res = await callFunction({
         name: 'listVenueApproverCandidates',
         data: { bookingId: target.id, flowId: target.currentFlowId }
       });
-      if (!orgSession.isRequestCurrent(this, request) || this.data.approvalTarget !== target) return;
-      if (res.status === 'success') {
+      if (!current()) return;
+      if (res.status === 'success' && Array.isArray(res.candidates)) {
         this.setData({
+          nextApproverLoading: false,
           nextApproverPickerVisible: true,
           nextApproverCandidates: decorateApproverCandidates(res.candidates)
         });
-      } else showShortToast(res.message || localeCopy.copy_e58fa637eb);
+      } else showShortToast(localeCopy.copy_e58fa637eb);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request) && this.data.approvalTarget === target) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+    } finally {
+      if (current() && this.data.nextApproverLoading) this.setData({ nextApproverLoading: false });
     }
   },
 
   closeNextApproverPicker() {
     orgSession.beginRequest(this, 'pendingVenueCandidates');
-    this.setData({ nextApproverPickerVisible: false, nextApproverCandidates: [] });
+    this.setData({ nextApproverLoading: false, nextApproverPickerVisible: false, nextApproverCandidates: [] });
   },
 
   confirmNextApprovers(e) {
-    if (!this.data.nextApproverPickerVisible || !this.data.approvalVisible || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
+    if (this._isPageVisible === false || !this.data.nextApproverPickerVisible || !this.data.approvalVisible
+      || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
     if (!this.data.approvalTarget || !this.data.canDesignateNext) {
       this.closeNextApproverPicker();
       return showActionIssue('changed');
@@ -2464,11 +2551,9 @@ Page({
   },
 
   async submitApproval() {
-    if (this.data.approvalSubmitting || this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
-    let that = this;
-    let target = this.data.approvalTarget;
-    let action = this.data.approvalAction;
-    let comment = this.data.approvalComment;
+    if (this._isPageVisible === false || this.data.approvalSubmitting || this.data.loading || this.data.pendingLoadFailed
+      || !this.data.pendingLoaded || this.data.nextApproverLoading || this.data.nextApproverPickerVisible) return;
+    const { approvalTarget: target, approvalAction: action, approvalComment: comment } = this.data;
     if (!target || !action) {
       if (this.data.approvalVisible) showActionIssue('changed');
       return;
@@ -2478,53 +2563,52 @@ Page({
     const operation = venueApprovalRequest(target, action, comment);
     if (action === 'approve') operation.data.nextApproverAssignmentIds = this.data.nextApproverAssignmentIds || [];
 
+    orgSession.beginRequest(this, 'venuePendingApprovals');
+    const request = orgSession.beginRequest(this, 'pendingVenueSubmit');
+    const current = () => this._isPageVisible !== false && orgSession.isRequestCurrent(this, request)
+      && this.data.approvalTarget === target && this.data.approvalAction === action;
     this.setData({ approvalSubmitting: true });
     try {
       const res = await callFunction(operation);
+      if (!current()) return;
       if (venueApprovalChanged(res, action)) {
-        this.closeApproval();
+        this.setData(closedApproval());
         showShortToast(directApprovalCopy.directApproveChanged);
         return this.loadPendingData();
       }
       if (res.status === 'success') {
         if (operation.name === 'approveVenueBookingStep') showShortToast(pendingCopy.stepApproved, 'success');
-        that.closeApproval();
-
-        const targetId = target.id;
-        const pending = that.data.pending.filter(function(item) {
-          return !sameRecordId(item.id, targetId);
-        });
-
-        that.setData({
-          pending: pending,
+        const pending = this.data.pending.filter(item => !sameRecordId(item.id, target.id));
+        this.setData({
+          ...closedApproval(), pending,
           pendingApprovalCount: pending.length,
           lastPendingCount: pending.length,
-          lastPendingSignature: that._buildPendingSignature(pending),
-          lastUpdateTime: that._formatTime()
+          lastPendingSignature: this._buildPendingSignature(pending),
+          lastUpdateTime: this._formatTime()
         });
-
-        that._emitVenueChanged(action, targetId);
-
-        await that.loadPendingData();
+        this._emitVenueChanged(action, target.id);
+        await this.loadPendingData();
       } else if (res.status === 'forbidden') {
         showWorkContextModal({
-          content: res.message || localeCopy.requiredContextGeneric,
-          onConfirm: this.goWorkContextSwitch.bind(this)
+          content: localeCopy.requiredContextGeneric,
+          onConfirm: () => { if (current()) this.goWorkContextSwitch(); }
         });
       } else {
-        showShortToast(res.message || localeCopy.copy_0531ed9e78);
+        showShortToast(getErrorText(res, localeCopy.copy_0531ed9e78));
       }
     } catch (e) {
-      showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
     } finally {
-      this.setData({ approvalSubmitting: false });
+      if (current()) this.setData({ approvalSubmitting: false });
     }
   },
 
   viewApprovalDetail(e) {
+    if (this._isPageVisible === false || this.data.approvalSubmitting || this.data.loading || this.data.pendingLoadFailed || !this.data.pendingLoaded) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return sameRecordId(p.id, id); });
     if (item) {
+      orgSession.beginRequest(this, 'pendingVenueCandidates');
       this.setData({ ...emptyNextApprovers(), approvalVisible: true, approvalTarget: item, approvalAction: '', approvalComment: '' });
     }
   },

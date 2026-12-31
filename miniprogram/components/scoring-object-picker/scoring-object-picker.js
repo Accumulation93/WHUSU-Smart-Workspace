@@ -122,7 +122,7 @@ function filterView(filters, options, selected) {
   });
 }
 Component({
-  behaviors: [dialogFocus.dialogFocusBehavior],
+  behaviors: [require('../../utils/operationEvents').use('!_pickerInactive bulkState clear noop onKeywordInput onPickerFilter refresh search selectionView updateSelection'), dialogFocus.dialogFocusBehavior],
   options: { styleIsolation: 'apply-shared', multipleSlots: true },
   properties: {
     visible: { type: Boolean, value: false }, title: String,

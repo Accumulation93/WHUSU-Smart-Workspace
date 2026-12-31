@@ -122,6 +122,65 @@ function fixture(t, { loseReceipt = false } = {}) {
   };
 }
 
+test('改分返回仍回读名单，内容不变时不重传，岗位或状态变化时只更新对应行', async t => {
+  const api = fixture(t);
+  const home = await api.start();
+  const first = await edit(home, 1);
+  put(first, 7);
+  await first.submitScore();
+  await tick();
+  const revised = await edit(home, 1);
+  put(revised, 9);
+  const changes = [];
+  const setData = home.setData;
+  home.setData = function (patch, done) {
+    changes.push(...Object.keys(patch).filter(key => key.startsWith('targetGroups')));
+    setData.call(this, patch, done);
+  };
+  const reads = api.count('getRateTargets');
+  await revised.submitScore();
+  await tick();
+  assert.equal(api.count('getRateTargets'), reads + 1);
+  assert.equal(api.count('submitScoreRecord'), 2);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(home.data.scoringStats, { total: 2, scored: 1, pending: 1 });
+
+  const targets = rows(home).map(({ _roleTags, ...target }) => target);
+  const refresh = () => home.processRateTargetsResult({ status: 'success', targets }, { preserveExisting: true });
+  targets[1].assignmentLabel = { departmentName: '甲' };
+  refresh();
+  assert.deepEqual(changes.splice(0), ['targetGroups[1].targets[0]']);
+  targets[1].assignmentLabel = { departmentName: '乙' };
+  refresh();
+  assert.deepEqual(changes.splice(0), ['targetGroups[1].targets[0]']);
+  assert.equal(rows(home)[1].assignmentLabel.departmentName, '乙');
+  Object.assign(targets[0], { scoreStatus: 'scored', isScored: true, scoreStatusText: copy.scoreStatusScored });
+  refresh();
+  assert.deepEqual(changes.splice(0), ['targetGroups[0].targets[0]']);
+  assert.deepEqual(home.data.scoringStats, { total: 2, scored: 2, pending: 0 });
+});
+
+test('名单同组调序、换组及人员移除时保留服务端完整的最新顺序', async t => {
+  const home = await fixture(t).start('B');
+  const targets = rows(home).map(row => ({ ...row, groupName: '组' }));
+  const refresh = () => home.processRateTargetsResult({ status: 'success', targets }, { preserveExisting: true });
+  refresh();
+  assert.equal(home.data.targetGroups.length, 1);
+  targets.reverse();
+  refresh();
+  assert.deepEqual(rows(home).map(row => row.id), ['two', 'one']);
+  targets[0].groupName = '新组';
+  refresh();
+  assert.deepEqual(home.data.targetGroups.map(group => group.identity), ['新组', '组']);
+  targets.shift();
+  refresh();
+  assert.deepEqual(rows(home).map(row => row.id), ['one']);
+  targets.pop();
+  refresh();
+  assert.deepEqual(rows(home), []);
+  assert.deepEqual(home.data.scoringStats, { total: 0, scored: 0, pending: 0 });
+});
+
 test('首次评分返回时重读超时，仅标记提交行。改分不重复加，重试只读，撤权清空', async t => {
   const api = fixture(t);
   const home = await api.start();

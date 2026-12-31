@@ -85,21 +85,14 @@ const mocks = {
     async getByTarget() { return records; }
   },
   '../models/scoreAnswer': {
-    async getByRecordIds() { return []; }
+    async getCalculationScores() { return []; }
   },
   '../services/participants': {
     normalizeGranularity(value) { return value === 'assignment' ? 'assignment' : 'person'; },
     async listParticipants() { return members; },
     buildAssignmentLabel() { return ''; },
     participantRecordId(record, side) { return record[side + '_id']; },
-    resolveHistoricalParticipant(record, side) {
-      return {
-        assignmentId: record[side + '_assignment_id'] || '',
-        legacyHrId: record[side + '_id'] || '',
-        historicalAssignmentUnavailable: true,
-        contextSnapshot: {}
-      };
-    }
+    resolveHistoricalParticipant() { assert.fail('评分明细不应展开会被计分快照覆盖的资料'); }
   },
   '../../../core/models/systemConfig': {},
   '../../../config/db': {
@@ -164,12 +157,17 @@ async function run() {
   records[0].template_config_signature = snapshot.templateConfigSignature;
   records[0].scorer_assignment_id = 'scorer-1';
   records[0].target_assignment_id = 'target-1';
+  scorer.context.name = '提交时的评分人';
+  target.context.name = '提交时的被评人';
   records[0].calculation_context_snapshot = JSON.stringify(snapshot);
-  mocks['../models/scoreAnswer'].getByRecordIds = async () => [{ record_id: 'record-1', question_index: 1, score: 80 }];
+  mocks['../models/scoreAnswer'].getCalculationScores = async () => [{ record_id: 'record-1', question_index: 1, score: 80 }];
   const detail = await invoke('detail');
   assert.strictEqual(detail.status, 'success', detail.message);
   assert.strictEqual(detail.detailRows.length, 1, '完整历史依据必须实际进入明细生成分支');
   assert.strictEqual(detail.detailRows[0].signatureStale, false);
+  const row = detail.detailRows[0];
+  assert.deepEqual([row.scorerName, row.name, row.submittedAt],
+    [scorer.context.name, target.context.name, records[0].submitted_at]);
 
   console.log('历史评分缺少依据显式失败、完整依据明细分支测试通过');
 }

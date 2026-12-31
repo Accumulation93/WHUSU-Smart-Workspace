@@ -1,4 +1,5 @@
 const participantScope = require('../utils/participantScope');
+const { createTaskDirectory, comparePendingScorers } = require('../utils/taskDirectory');
 const { acquireSubmission } = require('../services/submissionQueue');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/scoring');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
@@ -8,16 +9,15 @@ const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const { respondScoringResponse, publicScoringHeaders } = require('../utils/scoringPrivacy');
-const { safeString, toNumber, makeOrgRuleKey, buildNameMap, generateId } = require('../../../utils/helpers');
+const { safeString, toNumber, makeOrgRuleKey, generateId } = require('../../../utils/helpers');
 const { nowMysqlUtc, getSystemDate, formatDateOnly } = require('../../../utils/dateTime');
 
-const departmentModel = require('../../../core/models/department');
 const identityModel = require('../../../core/models/identity');
-const workGroupModel = require('../../../core/models/workGroup');
 const systemConfigModel = require('../../../core/models/systemConfig');
 const pubCache = require('../utils/pubCache');
 const sharedCache = require('../utils/sharedCache');
 const scoreActivityModel = require('../models/scoreActivity');
+const { locationPolicy } = require('../models/activityExtension');
 const scoreTemplateModel = require('../models/scoreTemplate');
 const scoreQuestionModel = require('../models/scoreQuestion');
 const unknownRatioPolicyModel = require('../models/unknownRatioPolicy');
@@ -29,6 +29,8 @@ const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const scoreRecordModel = require('../models/scoreRecord');
 const scoreAnswerModel = require('../models/scoreAnswer');
+const { groupStoredAnswers, indexQuotaAnswers } = require('../utils/storedAnswers');
+const scoreAudit = require('../models/scoreAuditHistory');
 const { resolveRequestAdmin: ensureAdmin } = require('../../../core/services/adminRequestContext');
 const { getAuthenticatedContext } = require('../../../core/services/authenticatedContext');
 const { resolveCurrentActor } = require('../../../core/services/currentActor');
@@ -76,29 +78,22 @@ async function invalidateScoreResultCaches(activityId, orgId) {
 
 // ──────────────────────────── helpers ────────────────────────────
 
-async function fetchOrgLookups() {
-  const [departments, identities, workGroups] = await Promise.all([
-    departmentModel.getAll(), identityModel.getAll(), workGroupModel.getAll()
-  ]);
-  return {
-    departmentsById: buildNameMap(departments),
-    identitiesById: buildNameMap(identities),
-    workGroupsById: buildNameMap(workGroups)
-  };
-}
-
-function normalizeHrPerson(record, lookups) {
+// 任职查询已经按组织关联部门、身份和职能组。只有需要展示的人才生成完整资料。
+function normalizeHrPerson(record, display = false) {
   if (targets.isObject(record)) return {...record};
   const departmentId = safeString(record.department_id);
   const identityId = safeString(record.identity_id);
   const workGroupId = safeString(record.work_group_id);
-  if (!lookups) {
+  if (!display) {
     return {
       departmentId, identityId, workGroupId,
       assignmentId: safeString(record.assignment_id || record.id),
       assignmentNature: safeString(record.assignment_kind)
     };
   }
+  const department = safeString(record.department);
+  const identity = safeString(record.identity);
+  const workGroup = safeString(record.work_group);
   return {
     id: record.id, name: safeString(record.name), studentId: safeString(record.student_id),
     legacyHrId: safeString(record.legacy_hr_id || record.id),
@@ -106,20 +101,15 @@ function normalizeHrPerson(record, lookups) {
     membershipId: safeString(record.membership_id),
     assignmentId: safeString(record.assignment_id),
     assignmentNature: safeString(record.assignment_kind),
-    assignmentLabel: participantService.buildAssignmentLabel({
-      ...record,
-      department: lookups.departmentsById.get(departmentId) || '',
-      identityCategory: lookups.identitiesById.get(identityId) || '',
-      workGroup: lookups.workGroupsById.get(workGroupId) || ''
-    }),
+    assignmentLabel: participantService.buildAssignmentLabel(record),
     departmentId,
     identityCategoryId: identityId,
     identityId,
     workGroupId,
-    department: lookups.departmentsById.get(departmentId) || '',
-    identityCategory: lookups.identitiesById.get(identityId) || '',
-    identity: lookups.identitiesById.get(identityId) || '',
-    workGroup: lookups.workGroupsById.get(workGroupId) || ''
+    department,
+    identityCategory: identity,
+    identity,
+    workGroup
   };
 }
 
@@ -266,8 +256,7 @@ function sha256Json(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function buildTemplateConfigSignature(templateConfigs, templatesById) {
-  const templates = buildTemplateSnapshots(templateConfigs, templatesById);
+function buildTemplateConfigSignature(templates) {
   return templates.length ? 'v3:' + sha256Json(templates) : '';
 }
 
@@ -278,7 +267,7 @@ function matchesClauseTarget(clause, scorer, target) {
 }
 
 function buildCalculationContextSnapshot(options) {
-  const templates = buildTemplateSnapshots(options.clause.templateConfigs, options.templatesById);
+  const { templates } = options;
   const requiredTargets = (options.requiredTargetRecords || []).map((record) => ({
     participantId: safeString(record.assignment_id || record.id),
     subjectKey: participantService.participantSubjectKey(record, options.granularity),
@@ -482,6 +471,20 @@ function buildHistoricalTemplateBundle(record, answers, activityId) {
   };
 }
 
+function scoreFormActivity(activity, granularity, description = activity.description) {
+  const { enabled, radiusMeters } = locationPolicy(activity.location_policy_json);
+  return {
+    id: activity.id,
+    name: activity.name,
+    targetKind: activity.target_kind || 'person',
+    locationPolicy: { enabled, radiusMeters },
+    description,
+    startDate: activity.start_date,
+    endDate: activity.end_date,
+    participantGranularity: granularity
+  };
+}
+
 async function buildHistoricalScoreForm(record, options) {
   const answers = await scoreAnswerModel.getByRecordId(record.id);
   const templateBundle = buildHistoricalTemplateBundle(record, answers, options.activity.id);
@@ -501,14 +504,7 @@ async function buildHistoricalScoreForm(record, options) {
     readOnlyMessage: templateBundle.degraded ? localeCopy.historicalSnapshotDegraded : '',
     scorer: historicalParticipant(record, 'scorer'),
     target: historicalParticipant(record, 'target'),
-    currentActivity: {
-      id: options.activity.id,
-      name: options.activity.name, targetKind:options.activity.target_kind||'person',locationPolicy:{enabled:require('../models/activityExtension').locationPolicy(options.activity.location_policy_json).enabled,radiusMeters:require('../models/activityExtension').locationPolicy(options.activity.location_policy_json).radiusMeters},
-      description: options.activity.description || '',
-      startDate: options.activity.start_date,
-      endDate: options.activity.end_date,
-      participantGranularity: options.granularity
-    },
+    currentActivity: scoreFormActivity(options.activity, options.granularity, options.activity.description || ''),
     existingRecord: {
       id: safeString(record.id),
       submittedAt: record.submitted_at || null,
@@ -556,15 +552,14 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
 
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
-    const [currentActivity, scorerRecord, lookups] = await Promise.all([
+    const [currentActivity, scorerRecord] = await Promise.all([
       scoreActivityModel.selectedForRequest(req),
-      participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),
-      fetchOrgLookups()
+      participantService.resolveActorParticipant(orgId, actorResult.actor, granularity)
     ]);
     if (!scorerRecord) {
       return respondScoringResponse(res, { status: 'invalid_scorer', message: localeCopy.copy_c20c4aad74 });
     }
-    scorer = normalizeHrPerson(scorerRecord, lookups);
+    scorer = normalizeHrPerson(scorerRecord, true);
     scorer.contextId = safeString(actorResult.actor.contextId);
     scorer.organizationId = safeString(orgId);
 
@@ -599,7 +594,6 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
     }
 
     // Find matching rule
-    const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
     const [rule, scoredRecords] = await Promise.all([
       rateRuleModel.getForScorer(currentActivity.id, scorerRecord),
       scoreRecordModel.getCompletionTargets(scorerRecord, currentActivity.id, true)
@@ -632,9 +626,9 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
     for (const item of allHrInfo) {
       if (item.isAvailable === false) continue;
       if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(item, scorerRecord)) continue;
-      const person = normalizeHrPerson(item, lookups);
-      if (clauses.some(clause => matchesClauseTarget(clause, scorer, person))) {
-        addTarget(person, scoredTargetIdSet.has(person.id));
+      const candidate = normalizeHrPerson(item);
+      if (clauses.some(clause => matchesClauseTarget(clause, scorer, candidate))) {
+        addTarget(normalizeHrPerson(item, true), scoredTargetIdSet.has(item.id));
       }
     }
     for (const record of scoredRecords) {
@@ -725,12 +719,10 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
       });
     }
 
-    const lookups = await fetchOrgLookups();
-    const scorer = normalizeHrPerson(scorerRecord, lookups);
+    const scorer = normalizeHrPerson(scorerRecord, true);
     scorer.contextId = safeString(actorResult.actor.contextId);
     scorer.organizationId = safeString(orgId);
-    const targetPerson = normalizeHrPerson(targetRecord, lookups);
-    const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
+    const targetPerson = normalizeHrPerson(targetRecord, true);
     const rule = await rateRuleModel.getForScorer(activity.id, scorerRecord);
     if (!rule || !rule.is_active || !rateRuleModel.matchesScorer(rule,scorerRecord)) {
       return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_0bde584db1 });
@@ -768,38 +760,25 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
       return respondScoringResponse(res, { status: 'missing_clause_config', message: localeCopy.copy_57a174b63c });
     }
 
-    // Load templates and questions
-    const templateIds = configuredClauseEntry.clause.templateConfigs.map(c => c.templateId);
+    const configs = configuredClauseEntry.clause.templateConfigs;
     const unknownRatioPolicies = policiesForClause(
       ruleFull,
       configuredClauseEntry.clause,
       activityUnknownRatioPolicy
     );
-    const [templateDocs, questionsByTemplate] = await Promise.all([
-      Promise.all(templateIds.map(id => scoreTemplateModel.getById(id, orgId))),
-      Promise.all(templateIds.map(id => scoreQuestionModel.getByTemplateId(id)))
-    ]);
-
-    const templatesById = new Map();
+    const templatesById = await scoreTemplateModel.getForScoring(orgId, configs);
     const templateDocsList = [];
-
-    for (let i = 0; i < templateIds.length; i++) {
-      const templateDoc = templateDocs[i];
-      const questions = questionsByTemplate[i];
-      if (!templateDoc || !questions.length) {
+    for (const config of configs) {
+      const templateDoc = templatesById.get(config.templateId);
+      if (!templateDoc?.questions.length) {
         return respondScoringResponse(res, { status: 'missing_template', message: localeCopy.copy_57a174b63c });
       }
-      const config = configuredClauseEntry.clause.templateConfigs[i];
-      templatesById.set(templateIds[i], {
-        ...templateDoc,
-        questions
-      });
-      const templateUnknownRatioRules = ratioRulesForTemplate(unknownRatioPolicies, templateIds[i]);
+      const templateUnknownRatioRules = ratioRulesForTemplate(unknownRatioPolicies, config.templateId);
       templateDocsList.push({
         id: templateDoc.id, name: templateDoc.name, description: templateDoc.description || '',
         weight: config.weight, sortOrder: config.sortOrder,
         unknownRatioRules: templateUnknownRatioRules,
-        questions: questions.map((q, index) => ({
+        questions: templateDoc.questions.map((q, index) => ({
           id: `${templateDoc.id}_${index}`, questionIndex: index + 1,
           question: q.question,
           questionWeight: toNumber(q.weight, 1),
@@ -812,11 +791,9 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
       });
     }
 
-    templateDocsList.sort((a, b) => a.sortOrder - b.sortOrder);
-
     const mergedQuestions = [];
     templateDocsList.forEach(td => {
-      td.questions.forEach((q, i) => {
+      td.questions.forEach(q => {
         mergedQuestions.push({
           id: `${td.id}_${q.questionIndex}`, templateId: td.id, templateName: td.name,
           templateWeight: td.weight, templateUnknownRatioRules: td.unknownRatioRules,
@@ -824,28 +801,29 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
           questionIndex: q.questionIndex, question: q.question, scoreLabel: q.scoreLabel,
           questionWeight: q.questionWeight, allowUnknown: q.allowUnknown,
           minValue: q.minValue, startValue: q.startValue, maxValue: q.maxValue, stepValue: q.stepValue,
-          scoreOptions: scoreOptionsTool.storedScoreOptions(q.scoreOptions)
+          scoreOptions: q.scoreOptions
         });
       });
     });
 
-    const templateConfigSignature = buildTemplateConfigSignature(
-      configuredClauseEntry.clause.templateConfigs, templatesById
-    );
+    const templateConfigSignature = buildTemplateConfigSignature(buildTemplateSnapshots(configs, templatesById));
+    const { targetIdentityId } = configuredClauseEntry.clause;
+    let clauseTargetIdentity = '';
+    if (targetIdentityId) {
+      clauseTargetIdentity = targetIdentityId === targetPerson.identityId ? targetPerson.identity
+        : safeString((await identityModel.getById(targetIdentityId))?.name);
+    }
 
     respondScoringResponse(res, {
       status: 'success', scorer,
       target: configuredClauseEntry.person,
-      currentActivity: { id: activity.id, name: activity.name, targetKind:activity.target_kind || 'person', locationPolicy:{enabled:require('../models/activityExtension').locationPolicy(activity.location_policy_json).enabled,radiusMeters:require('../models/activityExtension').locationPolicy(activity.location_policy_json).radiusMeters}, description: activity.description,
-        startDate: activity.start_date, endDate: activity.end_date,
-        participantGranularity: granularity },
+      currentActivity: scoreFormActivity(activity, granularity),
       existingRecord: null,
       rule: {
         id: rule.id, scorerDepartment: scorer.department, scorerIdentity: scorer.identity,
         clauseScopeType: configuredClauseEntry.clause.scopeType,
         clauseScopeLabel: RULE_SCOPE_LABEL_MAP[configuredClauseEntry.clause.scopeType] || configuredClauseEntry.clause.scopeType,
-        clauseTargetIdentity: configuredClauseEntry.clause.targetIdentityId
-          ? (lookups.identitiesById.get(configuredClauseEntry.clause.targetIdentityId) || '') : '',
+        clauseTargetIdentity,
         templateConfigSignature,
         unknownRatioPolicies
       },
@@ -880,20 +858,25 @@ function submittedNumber(value) {
   return Number(value);
 }
 
-function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = []) {
+function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = [], audit = {}) {
+  function invalid(reason, message) {
+    audit.reason_code = reason;
+    return { ok: false, status: 'invalid_score', message };
+  }
   const answerRows = Array.isArray(answers) ? answers : [];
   if (answerRows.length !== questions.length) {
-    return { ok: false, status: 'invalid_score', message: scoringCopy.scoreAnswersInvalid };
+    return invalid('score_answer_count', scoringCopy.scoreAnswersInvalid);
   }
   const answerMap = new Map();
   for (const item of answerRows) {
     const questionIndex = submittedNumber(item?.questionIndex);
     const isUnknown = item && (item.unknown === true || item.isUnknown === true);
     const score = isUnknown ? 0 : submittedNumber(item?.score);
-    if (!Number.isInteger(questionIndex) || questionIndex < 1 || questionIndex > questions.length
-      || !Number.isFinite(score) || answerMap.has(questionIndex)) {
-      return { ok: false, status: 'invalid_score', message: scoringCopy.scoreAnswersInvalid };
+    if (!Number.isInteger(questionIndex) || questionIndex < 1 || questionIndex > questions.length) {
+      return invalid('score_question_index', scoringCopy.scoreAnswersInvalid);
     }
+    if (!Number.isFinite(score)) return invalid('score_number', scoringCopy.scoreAnswersInvalid);
+    if (answerMap.has(questionIndex)) return invalid('score_duplicate_question', scoringCopy.scoreAnswersInvalid);
     answerMap.set(questionIndex, { score, isUnknown });
   }
   const normalizedAnswers = [];
@@ -901,25 +884,25 @@ function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = [])
     const question = questions[index];
     const answer = answerMap.get(index + 1);
     if (!answer) {
-      return { ok: false, status: 'invalid_score', message: localeFormat(localeCopy.copy_57e36dc50b, [index + 1]) };
+      return invalid('score_missing_answer', localeFormat(localeCopy.copy_57e36dc50b, [index + 1]));
     }
     if (answer.isUnknown) {
       if (question.allowUnknown !== true) {
-        return { ok: false, status: 'invalid_score', message: scoringCopy.scoreAnswersInvalid };
+        return invalid('score_unknown_disabled', scoringCopy.scoreAnswersInvalid);
       }
       normalizedAnswers.push({ questionIndex: index + 1, score: 0, isUnknown: true });
       continue;
     }
     const score = answer.score;
     if (score < question.minValue || score > question.maxValue) {
-      return { ok: false, status: 'invalid_score', message: localeFormat(localeCopy.copy_45604d4257, [index + 1]) };
+      return invalid('score_out_of_range', localeFormat(localeCopy.copy_45604d4257, [index + 1]));
     }
     const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
     if (scoreOptions.length && !scoreOptionsTool.scoreMatchesOptions(score, scoreOptions)) {
-      return { ok: false, status: 'invalid_score', message: scoringExtension.scoreOptions.invalidSubmission };
+      return invalid('score_option', scoringExtension.scoreOptions.invalidSubmission);
     }
     if (!scoreOptions.length && !isStepAligned(score, question.startValue, question.stepValue)) {
-      return { ok: false, status: 'invalid_score', message: localeFormat(localeCopy.copy_cc1ba72c8d, [index + 1]) };
+      return invalid('score_step', localeFormat(localeCopy.copy_cc1ba72c8d, [index + 1]));
     }
     normalizedAnswers.push({ questionIndex: index + 1, score, isUnknown: false });
   }
@@ -998,13 +981,6 @@ function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = [])
   return { ok: true, answers: normalizedAnswers };
 }
 
-function addUnknownStats(target, key, calculation) {
-  const current = target.get(key) || { unknownCount: 0, unknownEligibleCount: 0 };
-  current.unknownCount += Number(calculation.unknownCount || 0);
-  current.unknownEligibleCount += Number(calculation.unknownEligibleCount || 0);
-  target.set(key, current);
-}
-
 function ratioViolation(scopeType, template, calculation, maxPercent) {
   if (!calculation.unknownEligibleCount || calculation.unknownCount === 0) return null;
   const percent = calculation.unknownCount / calculation.unknownEligibleCount * 100;
@@ -1020,111 +996,6 @@ function ratioViolation(scopeType, template, calculation, maxPercent) {
     unknownRatioLimit: maxPercent,
     message: scoringExtension.unknownRatio.messages.exceeded
   };
-}
-
-async function enforceAggregateUnknownRatios(connection, options) {
-  if (Array.isArray(options.unknownRatioPolicies)) {
-    return enforceScorerTotalUnknownRatios(connection, options);
-  }
-  const { activityId, orgId, scorerCategoryKey, excludeRecordId, questions, answers } = options;
-  const templateRules = new Map();
-  questions.forEach((question) => {
-    const templateId = safeString(question.templateId);
-    if (!templateId || templateRules.has(templateId)) return;
-    templateRules.set(templateId, {
-      id: templateId,
-      name: safeString(question.templateName),
-      rules: Array.isArray(question.templateUnknownRatioRules) ? question.templateUnknownRatioRules : []
-    });
-  });
-  if (![...templateRules.values()].some(template =>
-    template.rules.some(rule => rule.scopeType === 'scorer_category' || rule.scopeType === 'all_scorers'))) {
-    return null;
-  }
-
-  const lockedTemplateIds = [...templateRules.keys()].sort();
-  await connection.query(
-    `SELECT id FROM score_question_templates
-      WHERE org_id = ? AND id IN (${lockedTemplateIds.map(() => '?').join(',')})
-      FOR UPDATE`,
-    [orgId, ...lockedTemplateIds]
-  );
-  const [recordRows] = await connection.query(
-    `SELECT id, calculation_context_snapshot
-       FROM score_records
-      WHERE activity_id = ? AND org_id = ? ${excludeRecordId ? 'AND id <> ?' : ''}
-      FOR SHARE`,
-    excludeRecordId
-      ? [activityId, orgId, excludeRecordId]
-      : [activityId, orgId]
-  );
-  const answerRows = await scoreAnswerModel.getCalculationScores(
-    recordRows.map(record => record.id),
-    orgId,
-    connection
-  );
-  const answersByRecord = new Map();
-  answerRows.forEach((answer) => {
-    if (!answersByRecord.has(answer.record_id)) answersByRecord.set(answer.record_id, new Map());
-    answersByRecord.get(answer.record_id).set(Number(answer.question_index), {
-      score: toNumber(answer.score, 0),
-      isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1
-    });
-  });
-  const categoryStats = new Map();
-  const allStats = new Map();
-  for (const record of recordRows) {
-    if (!record.calculation_context_snapshot) continue;
-    const validation = scoreCalc.validateCalculationSnapshot(record, activityId);
-    if (!validation.ok) continue;
-    const snapshot = validation.snapshot;
-    const categoryKey = safeString(snapshot.rule.scorerDepartmentId)
-      + '::' + safeString(snapshot.rule.scorerIdentityCategoryId);
-    const recordAnswers = answersByRecord.get(record.id) || new Map();
-    for (const template of snapshot.templates || []) {
-      const calculation = scoreCalc.calculateTemplateAnswer(template, recordAnswers, Number(snapshot.version));
-      addUnknownStats(categoryStats, categoryKey + '::' + safeString(template.templateId), calculation);
-      addUnknownStats(allStats, safeString(template.templateId), calculation);
-    }
-  }
-
-  const currentAnswers = new Map((answers || []).map(answer => [
-    Number(answer.questionIndex),
-    { score: toNumber(answer.score, 0), isUnknown: answer.isUnknown === true }
-  ]));
-  for (const template of templateRules.values()) {
-    const templateQuestions = questions
-      .filter(question => safeString(question.templateId) === template.id)
-      .map((question, index) => ({
-        globalQuestionIndex: question.globalQuestionIndex || question.questionIndex || index + 1,
-        weight: question.questionWeight || 1,
-        allowUnknown: question.allowUnknown === true
-      }));
-    const calculation = scoreCalc.calculateTemplateAnswer(
-      { questions: templateQuestions },
-      currentAnswers,
-      5
-    );
-    const categoryStatsKey = safeString(scorerCategoryKey) + '::' + template.id;
-    const previousCategory = categoryStats.get(categoryStatsKey) || { unknownCount: 0, unknownEligibleCount: 0 };
-    const previousAll = allStats.get(template.id) || { unknownCount: 0, unknownEligibleCount: 0 };
-    addUnknownStats(categoryStats, categoryStatsKey, calculation);
-    addUnknownStats(allStats, template.id, calculation);
-    for (const rule of template.rules) {
-      if (rule.scopeType !== 'scorer_category' && rule.scopeType !== 'all_scorers') continue;
-      const stats = rule.scopeType === 'scorer_category'
-        ? categoryStats.get(categoryStatsKey)
-        : allStats.get(template.id);
-      const previous = rule.scopeType === 'scorer_category' ? previousCategory : previousAll;
-      const violation = ratioViolation(rule.scopeType, template, stats || {}, Number(rule.maxPercent));
-      // 规则收紧后累计已超限时，允许逐步补充正常答案降低比例；
-      // 但任何会新增“不了解”答案的提交仍必须被拒绝。
-      if (violation && Number(calculation.unknownCount || 0) > Number(previous.unknownCount || 0)) {
-        return violation;
-      }
-    }
-  }
-  return null;
 }
 
 function calculateSelectedTemplateStats(templates, selectedTemplateIds, answers,
@@ -1145,7 +1016,8 @@ function calculateSelectedTemplateStats(templates, selectedTemplateIds, answers,
   return { unknownCount, unknownEligibleCount };
 }
 
-async function enforceScorerTotalUnknownRatios(connection, options) {
+// 首次提交和修改均由服务端装入有效限制。旧版答卷的模板说明不再决定累计范围。
+async function enforceAggregateUnknownRatios(connection, options) {
   const {
     activityId, orgId, excludeRecordId, questions, answers,
     unknownRatioPolicies, ruleId, scorerSubjectKey
@@ -1170,6 +1042,7 @@ async function enforceScorerTotalUnknownRatios(connection, options) {
   // 同一评分人在活动内对同一对象只有一份答卷。即使已换规则，也不能把它再算作待交。
   // 只按本人分批读取一次历史，两项累计各自按原始模板和规则统计。
   const countedTargets = new Set([options.targetId]);
+  const verifiedPolicies = new Map();
   let cursor = null;
   const batchSize = 256;
   while (true) {
@@ -1187,22 +1060,15 @@ async function enforceScorerTotalUnknownRatios(connection, options) {
       orgId,
       connection
     );
-    const answersByRecord = new Map();
-    for (const answer of answerRows) {
-      if (!answersByRecord.has(answer.record_id)) answersByRecord.set(answer.record_id, new Map());
-      answersByRecord.get(answer.record_id).set(Number(answer.question_index), {
-        score: toNumber(answer.score, 0),
-        isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1
-      });
-    }
+    const answersByRecord = groupStoredAnswers(answerRows);
     for (const record of records) {
       if (!record.calculation_context_snapshot) continue;
-      const validation = scoreCalc.validateCalculationSnapshot(record, activityId);
+      const validation = scoreCalc.validateCalculationSnapshot(record, activityId, verifiedPolicies);
       if (!validation.ok) continue;
       if (safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)) continue;
       countedTargets.add(validation.snapshot.target.participantId);
       const { templates, rule, version } = validation.snapshot;
-      const recordAnswers = answersByRecord.get(record.id) || new Map();
+      const recordAnswers = indexQuotaAnswers(answersByRecord.get(record.id));
       for (const plan of plans) {
         if (plan.selectedTemplateIds && rule.id !== ruleId) continue;
         const stats = calculateSelectedTemplateStats(
@@ -1222,6 +1088,12 @@ async function enforceScorerTotalUnknownRatios(connection, options) {
   }
 
   // 先查独立规则，再查整场上限。只在按已交题量可能超限时才查询全部待交任务。
+  const violation = await enforceScorerTotalUnknownRatios(plans, options, countedTargets);
+  return violation || enforceActivityTotalUnknownRatios(plans, options, countedTargets);
+}
+
+async function enforceScorerTotalUnknownRatios(plans, options, countedTargets) {
+  const { ruleId } = options;
   for (const plan of plans) {
     const { policy, selectedTemplateIds, currentStats } = plan;
     if (!selectedTemplateIds || currentStats.unknownCount <= plan.previousRecordCount) continue;
@@ -1239,7 +1111,7 @@ async function enforceScorerTotalUnknownRatios(connection, options) {
       selectedTemplateIds
     };
   }
-  return enforceActivityTotalUnknownRatios(plans, options, countedTargets);
+  return null;
 }
 
 async function enforceActivityTotalUnknownRatios(plans, options, countedTargets) {
@@ -1276,24 +1148,24 @@ function replayScoreSubmission(response, recordId) {
 
 async function updateExistingScoreRecord(options) {
   const {
-    req, res, record, activity, orgId, scorerRecord, targetRecord,
+    req, res, record, activity, orgId, scorerRecord, targetRecord, reply, audit,
     scorerSubjectKey, targetSubjectKey, answers, templateConfigSignature
   } = options;
   const currentAnswers = await scoreAnswerModel.getByRecordId(record.id);
   const templateBundle = buildHistoricalTemplateBundle(record, currentAnswers, activity.id);
   if (templateBundle.degraded) {
-    return respondScoringResponse(res, {
+    return reply({
       status: 'score_revision_unavailable',
       readOnly: true,
       message: localeCopy.historicalRevisionUnavailable
     });
   }
   if (templateConfigSignature !== safeString(record.template_config_signature)) {
-    return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
+    return reply({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
   }
   const expectedRecordId = safeString(req.body.existingRecordId);
   if (expectedRecordId && expectedRecordId !== safeString(record.id)) {
-    return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
+    return reply({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
   }
   // 已发布客户端也会带上打开页面时的版本。只有更早、未发送版本的客户端沿用原修改方式。
   const expectedRevision = req.body.existingRecordRevision === undefined
@@ -1310,10 +1182,10 @@ async function updateExistingScoreRecord(options) {
   let response = null;
 
   await withTransaction(async (conn) => {
-    const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
+    const { activity: lockedActivity, actor: lockedActor } = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
     // 已提交答案沿用原修改规则；仍复核活动可见性、目标有效性、定位与当前更新权限。
     if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetRecord.objectId || targetRecord.id,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
-    const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, firstSubmission ? 'create' : 'update');
+    const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, firstSubmission ? 'create' : 'update', lockedActor);
     const request = {
       orgId,
       actorKey: 'score-subject:' + scorerSubjectKey,
@@ -1327,10 +1199,12 @@ async function updateExistingScoreRecord(options) {
         ? await scoreRecordModel.lockReplayRecordId(conn, orgId, activity.id, record.id)
         : undefined;
       response = replayScoreSubmission(claim.response, currentId);
+      await scoreAudit.reject(conn, audit, response.status);
       return;
     }
-    const complete = result => {
+    const complete = async result => {
       response = result;
+      await scoreAudit.reject(conn, audit, result.status);
       return dedup.complete(conn, { ...request, ...claim }, result);
     };
     if (firstSubmission) {
@@ -1343,10 +1217,6 @@ async function updateExistingScoreRecord(options) {
       organizationId: orgId,
       assignmentId: safeString(item.assignment_id)
     })));
-    await conn.query(
-      'SELECT id FROM score_activities WHERE id = ? AND org_id = ? FOR SHARE',
-      [activity.id, orgId]
-    );
     const lockedActivityPolicy = await activityUnknownRatioPolicyModel.getByActivity(
       orgId,
       activity.id,
@@ -1356,7 +1226,7 @@ async function updateExistingScoreRecord(options) {
       Array.isArray(templateBundle.unknownRatioPolicies) ? templateBundle.unknownRatioPolicies : [],
       lockedActivityPolicy
     );
-    const validation = validateSubmittedAnswers(answers, templateBundle.questions, revisionPolicies);
+    const validation = validateSubmittedAnswers(answers, templateBundle.questions, revisionPolicies, audit);
     if (!validation.ok) return complete(validation);
 
     const [lockedRows] = await conn.query(
@@ -1367,6 +1237,7 @@ async function updateExistingScoreRecord(options) {
       [record.id, orgId, activity.id]
     );
     const lockedRecord = lockedRows[0] || null;
+    if (lockedRecord) Object.assign(audit, scoreAudit.recordFields(lockedRecord));
     const lockedRevision = Math.max(1, Number(lockedRecord && lockedRecord.revision_number || 1));
     // 先处理同一请求的重放，再锁定当前记录核对页面版本，防止覆盖其他终端刚提交的答案。
     if (!lockedRecord || lockedRevision !== Math.max(1, Number(record.revision_number || 1))
@@ -1378,8 +1249,6 @@ async function updateExistingScoreRecord(options) {
       activityId: activity.id,
       orgId,
       scorerSubjectKey,
-      scorerCategoryKey: safeString(scorerRecord.department_id)
-        + '::' + safeString(scorerRecord.identity_id),
       excludeRecordId: record.id,
       targetId: targetRecord.assignment_id || targetRecord.id,
       pendingEligible: createPendingCounter(async () => {
@@ -1392,14 +1261,15 @@ async function updateExistingScoreRecord(options) {
       }),
       questions: templateBundle.questions,
       answers: validation.answers,
-      ...(Array.isArray(revisionPolicies) ? {
-        unknownRatioPolicies: revisionPolicies,
-        ruleId: record.rule_id
-      } : {})
+      unknownRatioPolicies: revisionPolicies,
+      ruleId: record.rule_id
     });
     if (aggregateRatioViolation) return complete(aggregateRatioViolation);
 
     const nextRevision = lockedRevision + 1;
+    await scoreAudit.captureRecords(conn, orgId, [lockedRecord], 'update', {
+      revision: nextRevision, answers: validation.answers
+    });
     const [updateResult] = await conn.query(
       'UPDATE score_records SET revision_number = ?, updated_at = ? WHERE id = ? AND org_id = ? AND revision_number = ?',
       [nextRevision, nowUtc, record.id, orgId, lockedRevision]
@@ -1428,6 +1298,12 @@ async function updateExistingScoreRecord(options) {
 
 router.post('/submitScoreRecord', async (req, res) => {
   let release;
+  const audit = { score_kind: 'subjective' };
+  // 事务前拒绝和回滚后的业务拒绝没有生效版本，只记已核实的关联及结果码。
+  const reply = async result => {
+    await scoreAudit.rejectOutsideTransaction(audit, result.status);
+    return respondScoringResponse(res, result);
+  };
   try {
     const targetId = safeString(req.body.targetId);
     const activityId = safeString(req.body.activityId);
@@ -1435,29 +1311,32 @@ router.post('/submitScoreRecord', async (req, res) => {
     const answers = Array.isArray(req.body.answers) ? req.body.answers : [];
 
     if (!getAuthenticatedContext(req)) {
-      return respondScoringResponse(res, { status: 'auth_failed', message: localeCopy.copy_0ee2356002 });
+      return reply({ status: 'auth_failed', message: localeCopy.copy_0ee2356002 });
     }
+    const orgId = await getCurrentOrgId();
+    audit.org_id = orgId;
     if (!targetId || !activityId || !templateConfigSignature || !answers.length
         || (req.body.checkRecordRevision === true && (!safeString(req.body.existingRecordId)
           || !Number.isSafeInteger(req.body.existingRecordRevision) || req.body.existingRecordRevision < 1))) {
-      return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
+      return reply({ status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
     }
-    const orgId = await getCurrentOrgId();
     release = await acquireSubmission(res, orgId, activityId);
     if (res.destroyed || res.writableEnded || req.timedOut) return;
     if (!release) {
-      return res.status(503).json({
+      res.status(503);
+      return reply({
         status: 'request_timeout', message: require('../../../locales/zh-CN/generated/index').copy_e58fa637eb
       });
     }
     const activity = await scoreActivityModel.selectedForRequest(req);
     if (!activity) {
-      return respondScoringResponse(res, { status: 'missing_activity', message: localeCopy.copy_4f0d449737 });
+      return reply({ status: 'missing_activity', message: localeCopy.copy_4f0d449737 });
     }
+    audit.activity_id = activity.id;
 
     const actorResult = await resolveCurrentActor(req);
     if (!actorResult.ok || actorResult.actor.type !== 'user') {
-      return respondScoringResponse(res, { status: actorResult.status || 'forbidden', message: actorResult.message || localeCopy.copy_4e84385ce1 });
+      return reply({ status: actorResult.status || 'forbidden', message: actorResult.message || localeCopy.copy_4e84385ce1 });
     }
     const granularity = participantService.normalizeGranularity();
     const [scorerRecord, targetRecord] = await Promise.all([
@@ -1465,8 +1344,9 @@ router.post('/submitScoreRecord', async (req, res) => {
       targets.resolveTarget(orgId, activity, targetId)
     ]);
 
-    if (!scorerRecord) return respondScoringResponse(res, { status: 'invalid_scorer', message: localeCopy.copy_c20c4aad74 });
-    if (!targetRecord) return respondScoringResponse(res, { status: 'target_not_found', message: localeCopy.copy_245da65c1c });
+    Object.assign(audit, scoreAudit.pair(orgId, activity, scorerRecord, targetRecord));
+    if (!scorerRecord) return reply({ status: 'invalid_scorer', message: localeCopy.copy_c20c4aad74 });
+    if (!targetRecord) return reply({ status: 'target_not_found', message: localeCopy.copy_245da65c1c });
 
     const scorer = normalizeHrPerson(scorerRecord);
     const targetPerson = normalizeHrPerson(targetRecord);
@@ -1476,13 +1356,16 @@ router.post('/submitScoreRecord', async (req, res) => {
     // 于是流程落到“新建”分支、再在事务里撞到同一对记录报“已在其他位置更新”。
     const activityWindowState = await getActivityWindowState(activity);
     if (activityWindowState === 'activity_ended') {
-      return respondScoringResponse(res, { status: activityWindowState, message: localeCopy.copy_725b89a6cd });
+      return reply({ status: activityWindowState, message: localeCopy.copy_725b89a6cd });
     }
     const existingRecords = await scoreRecordModel.getByParticipantPair(scorerRecord, targetRecord, activityId);
     if (existingRecords.length) {
+      Object.assign(audit, scoreAudit.recordFields(existingRecords[0]));
       return await updateExistingScoreRecord({
         req,
         res,
+        reply,
+        audit,
         record: existingRecords[0],
         activity,
         orgId,
@@ -1498,15 +1381,15 @@ router.post('/submitScoreRecord', async (req, res) => {
 
     // 已作废的旧表单不能通过首次提交路径复活，即使调整规则时题面没有变化。
     if (safeString(req.body.existingRecordId) || Number(req.body.existingRecordRevision) > 0) {
-      return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
+      return reply({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
     }
 
     // 首次评分遵循活动开放状态；已有评分由上面的并发安全覆盖链路处理。
     if (activity.is_paused) {
-      return respondScoringResponse(res, { status: 'activity_paused', message: localeCopy.copy_d643c74b0e });
+      return reply({ status: 'activity_paused', message: localeCopy.copy_d643c74b0e });
     }
     if (activityWindowState !== 'open') {
-      return respondScoringResponse(res, {
+      return reply({
         status: activityWindowState,
         message: activityWindowState === 'activity_not_started'
           ? localeCopy.copy_2c6c18b79b
@@ -1515,8 +1398,9 @@ router.post('/submitScoreRecord', async (req, res) => {
     }
     const rule = await rateRuleModel.getForScorer(activityId, scorerRecord);
     if (!rule || !rule.is_active || !rateRuleModel.matchesScorer(rule,scorerRecord)) {
-      return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_50b40b1390 });
+      return reply({ status: 'missing_rule', message: localeCopy.copy_50b40b1390 });
     }
+    audit.rule_id = rule.id;
 
     const [ruleFull, activityUnknownRatioPolicy] = await Promise.all([
       loadRuleFull(rule),
@@ -1527,73 +1411,37 @@ router.post('/submitScoreRecord', async (req, res) => {
     const matchingClauses = ruleFull.clauses.filter(clause =>
       clause.templateConfigs.length > 0 && matchesClauseTarget(clause, scorer, targetPerson));
     if (matchingClauses.length > 1) {
-      return respondScoringResponse(res, { status: 'scoring_rule_conflict', message: scoringExtension.participantScope.overlap });
+      return reply({ status: 'scoring_rule_conflict', message: scoringExtension.participantScope.overlap });
     }
     const matchedClause = matchingClauses[0];
     if (!matchedClause) {
-      return respondScoringResponse(res, { status: 'target_not_allowed', message: localeCopy.copy_89c48c7311 });
+      return reply({ status: 'target_not_allowed', message: localeCopy.copy_89c48c7311 });
     }
     if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(scorerRecord, targetRecord)) {
-      return respondScoringResponse(res, { status: 'target_not_allowed', message: localeCopy.copy_c3cf0a1624 });
+      return reply({ status: 'target_not_allowed', message: localeCopy.copy_c3cf0a1624 });
     }
-    // Build question bundle from templates (parallel)
-    const questionBundle = [];
-    const templatesById = new Map();
-
-    const submittedUnknownRatioPolicies = policiesForClause(
-      ruleFull,
-      matchedClause,
-      activityUnknownRatioPolicy
-    );
-    const templateResults = await Promise.all(
-      matchedClause.templateConfigs.map(config => Promise.all([
-        scoreTemplateModel.getById(config.templateId, orgId),
-        scoreQuestionModel.getByTemplateId(config.templateId)
-      ]))
-    );
-
-    for (let ti = 0; ti < matchedClause.templateConfigs.length; ti++) {
-      const config = matchedClause.templateConfigs[ti];
-      const [templateDoc, questions] = templateResults[ti];
-
-      if (!templateDoc || !questions.length) {
-        return respondScoringResponse(res, { status: 'missing_template', message: localeCopy.copy_c0797ed4eb });
-      }
-
-      const templateUnknownRatioRules = ratioRulesForTemplate(submittedUnknownRatioPolicies, config.templateId);
-      templatesById.set(config.templateId, { ...templateDoc, questions });
-
-      questions.forEach((q, qi) => {
-        questionBundle.push({
-          templateId: templateDoc.id, templateSortOrder: config.sortOrder,
-          templateName: templateDoc.name,
-          templateUnknownRatioRules,
-          questionIndex: qi + 1, globalQuestionIndex: questionBundle.length + 1, question: q.question,
-          questionWeight: toNumber(q.weight, 1),
-          allowUnknown: Number(q.allow_unknown || 0) === 1,
-          scoreLabel: q.score_label,
-          minValue: toNumber(q.min_value, 0), startValue: toNumber(q.start_value, 0),
-          maxValue: toNumber(q.max_value, 0), stepValue: toNumber(q.step_value, 0.5),
-          scoreOptions: scoreOptionsTool.storedScoreOptions(q.score_options_json)
-        });
-      });
+    const configs = matchedClause.templateConfigs;
+    const templatesById = await scoreTemplateModel.getForScoring(orgId, configs);
+    // 同一份题目顺序用于版本校验、答案校验和历史记录，不能按数据库返回顺序拼题。
+    const templates = buildTemplateSnapshots(configs, templatesById);
+    if (templates.length !== configs.length) {
+      return reply({ status: 'missing_template', message: localeCopy.copy_c0797ed4eb });
+    }
+    if (buildTemplateConfigSignature(templates) !== safeString(templateConfigSignature)) {
+      return reply({ status: 'template_mismatch', message: localeCopy.copy_c0797ed4eb });
     }
 
-    // Verify signature
-    if (buildTemplateConfigSignature(matchedClause.templateConfigs, templatesById) !== safeString(templateConfigSignature)) {
-      return respondScoringResponse(res, { status: 'template_mismatch', message: localeCopy.copy_c0797ed4eb });
-    }
-
-    questionBundle.sort((a, b) => {
-      if (a.templateSortOrder !== b.templateSortOrder) return a.templateSortOrder - b.templateSortOrder;
-      return a.questionIndex - b.questionIndex;
-    });
-    questionBundle.forEach((question, index) => {
-      question.globalQuestionIndex = index + 1;
+    const submittedUnknownRatioPolicies = policiesForClause(ruleFull, matchedClause, activityUnknownRatioPolicy);
+    const questionBundle = templates.flatMap(template => {
+      const { templateId, templateName } = template;
+      const templateUnknownRatioRules = ratioRulesForTemplate(submittedUnknownRatioPolicies, templateId);
+      return template.questions.map(question => ({
+        ...question, questionWeight: question.weight, templateId, templateName, templateUnknownRatioRules
+      }));
     });
 
-    const answerValidation = validateSubmittedAnswers(answers, questionBundle, submittedUnknownRatioPolicies);
-    if (!answerValidation.ok) return respondScoringResponse(res, answerValidation);
+    const answerValidation = validateSubmittedAnswers(answers, questionBundle, submittedUnknownRatioPolicies, audit);
+    if (!answerValidation.ok) return reply(answerValidation);
     const normalizedAnswers = answerValidation.answers;
 
     // 固化提交时该评分人、该规则分支下的完整目标集合；后续调岗或离任不得重写完成性语义。
@@ -1617,7 +1465,7 @@ router.post('/submitScoreRecord', async (req, res) => {
       capturedAt: nowUtc,
       rule,
       clause: matchedClause,
-      templatesById,
+      templates,
       templateConfigSignature,
       requiredTargetRecords,
       scorer,
@@ -1634,11 +1482,12 @@ router.post('/submitScoreRecord', async (req, res) => {
     const clientRequestId = safeString(req.body.clientRequestId);
 
     await withTransaction(async (conn) => {
-      const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
+      const { activity: lockedActivity, actor: lockedActor } = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
       if (lockedActivity.is_paused || await getActivityWindowState(lockedActivity, conn) !== 'open') throw Object.assign(new Error('scoring_activity_unavailable'),{code:'scoring_activity_unavailable'});
       if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetId,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
       if (!await scoreQuestionModel.matchesLockedTemplates(conn, orgId, templatesById)) {
         concurrentSubmissionResponse = { status: 'template_mismatch', message: localeCopy.copy_c0797ed4eb };
+        await scoreAudit.reject(conn, audit, concurrentSubmissionResponse.status);
         return;
       }
       const [currentRules] = await conn.query('SELECT * FROM rate_target_rules WHERE id=? AND org_id=? FOR UPDATE',[rule.id,orgId]);
@@ -1650,10 +1499,6 @@ router.post('/submitScoreRecord', async (req, res) => {
         || JSON.stringify(freshRule.clauses) !== JSON.stringify(ruleFull.clauses)) {
         throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
       }
-      await conn.query(
-        'SELECT id FROM score_activities WHERE id = ? AND org_id = ? FOR SHARE',
-        [activityId, orgId]
-      );
       const lockedActivityPolicy = await activityUnknownRatioPolicyModel.getByActivity(
         orgId,
         activityId,
@@ -1663,7 +1508,7 @@ router.post('/submitScoreRecord', async (req, res) => {
         !== activityUnknownRatioPolicyStamp(activityUnknownRatioPolicy)) {
         throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
       }
-      const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'create');
+      const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'create', lockedActor);
       const dedup = require('../../../utils/requestDeduplication');
       const candidateRecordId = generateId();
       const stableScoreResourceId = dedup.stableResourceId('submit_score', [
@@ -1684,15 +1529,20 @@ router.post('/submitScoreRecord', async (req, res) => {
       })));
 
       const [existingRecords] = await conn.query(
-        `SELECT id, submitted_at, template_config_signature
+        `SELECT id, submitted_at, template_config_signature, revision_number
            FROM score_records
           WHERE org_id = ? AND activity_id = ?
             AND scorer_subject_key = ? AND target_subject_key = ?
           FOR UPDATE`,
         [orgId, activityId, scorerSubjectKey, targetSubjectKey]
       );
+      if (existingRecords[0]) {
+        audit.record_id = existingRecords[0].id;
+        audit.before_revision = existingRecords[0].revision_number;
+      }
       if (!claim.claimed) {
         duplicateResponse = replayScoreSubmission(claim.response, existingRecords[0]?.id);
+        await scoreAudit.reject(conn, audit, duplicateResponse.status);
         return;
       }
       if (existingRecords.length) {
@@ -1700,6 +1550,7 @@ router.post('/submitScoreRecord', async (req, res) => {
         // 题目与岗位依据，不能用本请求的新快照覆盖另一请求已经固化的历史。
         // 正常再次打开保存仍由上方 updateExistingScoreRecord 处理。
         concurrentSubmissionResponse = { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict };
+        await scoreAudit.reject(conn, audit, concurrentSubmissionResponse.status);
         await dedup.complete(conn, {
           ...claim,
           resourceId: stableScoreResourceId,
@@ -1714,7 +1565,6 @@ router.post('/submitScoreRecord', async (req, res) => {
         activityId,
         orgId,
         scorerSubjectKey,
-        scorerCategoryKey: safeString(scorer.departmentId) + '::' + safeString(scorer.identityId),
         excludeRecordId: '',
         targetId: targetRecord.assignment_id || targetRecord.id,
         pendingEligible: createPendingCounter(() => ({
@@ -1728,6 +1578,7 @@ router.post('/submitScoreRecord', async (req, res) => {
       });
       if (aggregateRatioViolation) {
         concurrentSubmissionResponse = aggregateRatioViolation;
+        await scoreAudit.reject(conn, audit, concurrentSubmissionResponse.status);
         await dedup.complete(conn, {
           ...claim,
           resourceId: stableScoreResourceId,
@@ -1776,6 +1627,7 @@ router.post('/submitScoreRecord', async (req, res) => {
       })), conn, orgId);
 
       resultRecordId = recordId;
+      await scoreAudit.create(conn, audit, recordId, normalizedAnswers);
       await dedup.complete(conn, {
         ...claim,
         resourceId: stableScoreResourceId,
@@ -1793,17 +1645,17 @@ router.post('/submitScoreRecord', async (req, res) => {
 
     respondScoringResponse(res, { status: 'success', recordId: resultRecordId });
   } catch (e) {
-    if (['scoring_rule_conflict','scoring_activity_unavailable','scoring_object_unavailable'].includes(e.code)) return respondScoringResponse(res,{status:e.code});
-    if (e.code && e.code.startsWith('scoring_location_')) return respondScoringResponse(res,{status:e.code});
-    if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: require('../../../locales/zh-CN/generated/modules/scoring/routes/results').copy_f048be09ae });
+    if (['scoring_rule_conflict','scoring_activity_unavailable','scoring_object_unavailable'].includes(e.code)) return reply({status:e.code});
+    if (e.code && e.code.startsWith('scoring_location_')) return reply({status:e.code});
+    if (e.code === 'authorization_forbidden') return reply({ status: 'forbidden', message: require('../../../locales/zh-CN/generated/modules/scoring/routes/results').copy_f048be09ae });
     if (e && (e.code === 'INVALID_CLIENT_REQUEST_ID' || e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT')) {
-      return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_534935765f });
+      return reply({ status: 'invalid_params', message: localeCopy.copy_534935765f });
     }
     if (e && e.code === 'ER_DUP_ENTRY') {
-      return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
+      return reply({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
     }
     if (e && e.code === 'SCORE_REVISION_CONFLICT') {
-      return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
+      return reply({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
     }
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_fee6d129e3 });
   } finally {
@@ -1816,15 +1668,15 @@ async function loadScorerTaskRows(activity, access, filters, scorerKey = '', det
   const orgId = await getCurrentOrgId();
   const granularity = participantService.normalizeGranularity();
   const objectActivity = activity.target_kind === 'object';
-  const [allMembers, allRules, allRecords, lookups, objects] = await Promise.all([
+  const [allMembers, allRules, allRecords, objects] = await Promise.all([
     participantService.listParticipants(orgId, granularity),
     rateRuleModel.getByActivity(activity.id),
-    scoreRecordModel.getByActivity(activity.id),
-    fetchOrgLookups(),
+    scoreRecordModel.getTaskRecords(activity.id, objectActivity),
     objectActivity ? targets.listTargets(orgId, activity) : null
   ]);
-  const members = allMembers.map(m => normalizeHrPerson(m, lookups));
+  const members = allMembers.map(m => normalizeHrPerson(m, true));
   const directory = objectActivity ? objects.filter(item => item.isAvailable !== false) : members;
+  const people = objectActivity ? null : createTaskDirectory(members);
   const rules = allRules.filter(rule => Number(rule.is_active) !== 0);
   const clauses = await rateRuleClauseModel.getByRuleIds(rules.map(rule => rule.id));
   const configs = clauses.length ? await clauseTemplateConfigModel.getByClauseIds(clauses.map(c => c.id)) : [];
@@ -1854,10 +1706,11 @@ async function loadScorerTaskRows(activity, access, filters, scorerKey = '', det
   // 与完成度查询相同，对象只按已校验快照中的岗位和对象核销，不读取答案和分数。
   const submitted = new Map();
   const resolveId = participantService.createRecordParticipantResolver(members);
+  const verifiedPolicies = objectActivity ? new Map() : null;
   allRecords.forEach(record => {
     let key, targetId;
     if (objectActivity) {
-      const checked = scoreCalc.validateCalculationSnapshot(record, activity.id);
+      const checked = scoreCalc.validateCalculationSnapshot(record, activity.id, verifiedPolicies);
       if (!checked.ok || checked.snapshot.target.targetKind !== 'object') return;
       const { scorer, target } = checked.snapshot;
       key = scorer.participantId;
@@ -1888,7 +1741,8 @@ async function loadScorerTaskRows(activity, access, filters, scorerKey = '', det
       });
       const row = scorerMap.get(sc.id);
       const done = submitted.get(sc.id);
-      directory.forEach(target => {
+      const candidates = people ? people.forClauses(sc, activeClauses) : directory;
+      candidates.forEach(target => {
         if (!objectActivity && !rule.allow_self_assessment && participantService.isSameNaturalPerson(sc, target)) return;
         if (!activeClauses.some(clause => matchesClauseTarget(clause, sc, target))) return;
         row.expectedTargets.set(target.id, target);
@@ -1931,10 +1785,7 @@ async function loadScorerTaskRows(activity, access, filters, scorerKey = '', det
     );
   }
 
-  rows.sort((a, b) => {
-    if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
-    return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
-  });
+  rows.sort(comparePendingScorers);
 
   const rowCount = detail ? rows.reduce((count, row) => count + row.pendingCount, 0) : rows.length;
   if (detail && rowCount <= TASK_EXPORT_LIMIT) {

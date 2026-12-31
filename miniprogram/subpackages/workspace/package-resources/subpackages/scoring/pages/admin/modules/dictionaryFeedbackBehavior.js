@@ -1,6 +1,6 @@
 'use strict';
 
-const _0=require('../../../../../locales/zh-CN/adminPersonnel');
+const b=require('../../../../../locales/zh-CN/adminPersonnel');
 const{normalizeUsageItems}=require('./dictionaryFeedbackView');
 
 module.exports=Behavior({
@@ -23,24 +23,24 @@ this.setData({
 });
 },
 
-setDictionaryLoadFailure(key,_1){
-const _2=_0.dictionaryLoadFailed[key]||{};
+setDictionaryLoadFailure(key,c){
+const d=b.dictionaryLoadFailed[key]||{};
 this.setData({
 [`dictionaryLoadState.${key}`]:{
 status:'error',
-message:String(_1||_2.description||'')
+message:String(c||d.description||'')
 }
 });
 },
 
-openDictionaryUsageDialog(_3,_4){
-const _5=normalizeUsageItems(_4);
-if(!_5.length)return false;
+openDictionaryUsageDialog(e,f){
+const a=normalizeUsageItems(f);
+if(!a.length)return false;
 this.setData({
 dictionaryUsageDialog:{
 visible:true,
-targetName:String(_3||''),
-usages:_5
+targetName:String(e||''),
+usages:a
 }
 });
 return true;

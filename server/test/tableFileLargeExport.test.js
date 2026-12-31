@@ -36,6 +36,8 @@ async function run() {
       '../../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior.js'), 'utf8'), {
       module: pageModule, Behavior: value => value,
       require: name => name.endsWith('/tableFile') ? { saveAndShareFile: async (...args) => exported.push(args) }
+        : name.endsWith('/operationEvents') ? require('../../miniprogram/utils/operationEvents')
+        : name.endsWith('/locales/zh-CN/workspaceInsights') ? require('../../miniprogram/locales/zh-CN/workspaceInsights')
         : name.endsWith('/hrProfileDate') ? hrDates
         : name === './adminUtils' ? { showShortToast: message => { throw new Error(String(message)); } } : {}
     });

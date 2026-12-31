@@ -30,8 +30,9 @@ const context = {
   }),
   setData: function(patch) {
     Object.keys(patch || {}).forEach((key) => {
-      const row = /^hrProfileRows\[(\d+)\]$/.exec(key);
-      if (row) this.data.hrProfileRows[Number(row[1])] = patch[key];
+      const row = /^hrProfileRows\[(\d+)\](\.selected)?$/.exec(key);
+      if (row && row[2]) this.data.hrProfileRows[Number(row[1])].selected = patch[key];
+      else if (row) this.data.hrProfileRows[Number(row[1])] = patch[key];
       else this.data[key] = patch[key];
     });
   }
@@ -66,6 +67,7 @@ const governance = new Map([['hr-1', {
   id: 'hr-2',
   hrId: 'hr-2',
   personId: 'person-2',
+  accountId: '',
   organizationId: 'org-1',
   auth: {
     status: 'pending_verification',
@@ -76,8 +78,8 @@ const governance = new Map([['hr-1', {
 }]]);
 
 const merged = context.mergeHrGovernanceRows([
-  { id: 'hr-1', name: '甲', studentId: '001' },
-  { id: 'hr-2', name: '乙', studentId: '002' }
+  { id: 'hr-1', name: '甲', studentId: '001', membershipStatus: 'active' },
+  { id: 'hr-2', name: '乙', studentId: '002', membershipStatus: 'active' }
 ], governance);
 assert.strictEqual(merged.length, 2);
 assert.strictEqual(merged[0].accountStateText, accountCopy.copy_8e4abe3d58);
@@ -95,7 +97,7 @@ const priorityRows = context.mergeHrGovernanceRows([
   ['frozen', { id: 'frozen', personId: 'p-frozen', auth: { status: 'frozen', hasBindingHistory: true } }],
   ['bound', { id: 'bound', personId: 'p-bound', auth: { status: 'verified', hasBindingHistory: true } }],
   ['activation', { id: 'activation', personId: 'p-activation', auth: { status: 'verified', hasBindingHistory: true } }],
-  ['unbound', { id: 'unbound', personId: 'p-unbound', auth: { status: 'pending_verification', hasBindingHistory: false } }]
+  ['unbound', { id: 'unbound', personId: 'p-unbound', accountId: '', auth: { status: 'pending_verification', hasBindingHistory: false } }]
 ]));
 assert.deepStrictEqual(priorityRows.map((item) => item.accountStateText), [
   accountCopy.copy_f6eb285e87, accountCopy.copy_8e4abe3d58, accountCopy.copy_8e4abe3d58, accountCopy.accountNotCreated
@@ -122,20 +124,20 @@ normalFilter.accountStates = ['verified'];
 assert.deepStrictEqual(directoryUtils.applyHrProfileFilters(independentRows, normalFilter).map(item => item.id), ['password', 'wechat']);
 context.data.canVerifyIdentity = false;
 const recoveryOnlyRows = context.mergeHrGovernanceRows([
-  { id: 'hr-1', name: '甲', studentId: '001' },
-  { id: 'hr-2', name: '乙', studentId: '002' }
+  { id: 'hr-1', name: '甲', studentId: '001', membershipStatus: 'active' },
+  { id: 'hr-2', name: '乙', studentId: '002', membershipStatus: 'active' }
 ], governance);
 assert.strictEqual(recoveryOnlyRows[0].canSelectForAuth, false);
 assert.strictEqual(recoveryOnlyRows[1].canSelectForAuth, false);
 assert.strictEqual(recoveryOnlyRows[0].canIssueRecovery, false, '只有恢复查看权限不能显示全局恢复码签发操作');
 context.data.canGlobalAccountManage = false;
 const organizationAdminRows = context.mergeHrGovernanceRows([
-  { id: 'hr-1', name: '甲', studentId: '001' }
+  { id: 'hr-1', name: '甲', studentId: '001', membershipStatus: 'active' }
 ], governance);
 assert.strictEqual(organizationAdminRows[0].canSelectForAuth, false);
 context.data.canGlobalAccountManage = true;
 const globalAccountRows = context.mergeHrGovernanceRows([
-  { id: 'hr-1', name: '甲', studentId: '001' }
+  { id: 'hr-1', name: '甲', studentId: '001', membershipStatus: 'active' }
 ], governance);
 assert.strictEqual(globalAccountRows[0].canSelectForAuth, true);
 context.data.canVerifyIdentity = true;
@@ -158,8 +160,8 @@ const policyReadOnly = { data: { authorizationEnforced: true, canEditAuthPolicy:
 behavior.methods.onAuthPolicySwitch.call(policyReadOnly, { currentTarget: { dataset: { field: 'initialClaimEnabled' } }, detail: { value: false } });
 
 const interactiveRows = context.mergeHrGovernanceRows([
-  { id: 'hr-1', name: '甲', studentId: '001' },
-  { id: 'hr-2', name: '乙', studentId: '002' }
+  { id: 'hr-1', name: '甲', studentId: '001', membershipStatus: 'active' },
+  { id: 'hr-2', name: '乙', studentId: '002', membershipStatus: 'active' }
 ], governance);
 context._hrProfileRawRows = interactiveRows;
 context._hrProfileFilteredRows = interactiveRows;

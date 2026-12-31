@@ -1,6 +1,6 @@
 'use strict';
 
-const groupNames=require('./workGroupLabels');
+const _b=require('../../../../utils/workGroupLabels');
 
 function numeric(value){
 if(typeof value==='number')return value;
@@ -8,8 +8,8 @@ return typeof value==='string'&&value.trim()?Number(value):NaN;
 }
 
 function count(value){
-const number=numeric(value);
-return Number.isSafeInteger(number)&&number>=0?number:NaN;
+const L=numeric(value);
+return Number.isSafeInteger(L)&&L>=0?L:NaN;
 }
 
 function percentage(value,total){
@@ -20,24 +20,24 @@ function metric(label,value){
 return{label,value:String(value)};
 }
 
-function bars(labels,values,base){
-return labels.map((label,i)=>({
-label,value:String(values[i]),percent:percentage(values[i],base)
+function bars(d,h,y,W){
+return d.map((label,i)=>({
+label,value:String(h[i]),percent:percentage(h[i],y),tone:W?W[i]:'count'
 }));
 }
 
-function panel(copy,key,headline,value,fields){
+function panel(c,key,headline,value,M){
 return{
-key,label:copy.tabs[key],headline,value:String(value),percent:null,
-metrics:[],caption:'',bars:[],bins:[],counts:[],empty:'',...fields
+key,label:c.tabs[key],headline,value:String(value),percent:null,
+metrics:[],caption:'',bars:[],bins:[],counts:[],empty:'',...M
 };
 }
 
-function ratePanel(copy,key,headline,labels,done,total,caption,columns){
+function ratePanel(c,key,headline,d,done,total,caption,N){
 const percent=percentage(done,total);
-return panel(copy,key,headline,percent+'%',{
-percent,caption,bars:columns,
-metrics:[metric(labels[0],done),metric(labels[1],total),metric(labels[2],total-done)]
+return panel(c,key,headline,percent+'%',{
+percent,caption,bars:N,
+metrics:[metric(d[0],done),metric(d[1],total),metric(d[2],total-done)]
 });
 }
 
@@ -53,46 +53,47 @@ done++;
 return[done,row.objectiveItems.length];
 }
 
-function receiptPanel(rows,copy,objectMode,objective){
+function receiptPanel(rows,c,objectMode,X){
 let done=0;
 let total=0;
-let targets=0;
-const groups=[0,0,0];
+let O=0;
+const g=[0,0,0];
 for(const row of rows){
-const pair=objective?objectiveCounts(row)
+const pair=X?objectiveCounts(row)
 :[count(row.submittedScorerCount),count(row.expectedScorerCount)];
 if(!pair|| !(pair[0]<=pair[1]))return null;
 if(!pair[1])continue;
 done+=pair[0];
 total+=pair[1];
-targets++;
-groups[pair[0]===pair[1]?0:pair[0]?1:2]++;
+O++;
+g[pair[0]===pair[1]?0:pair[0]?1:2]++;
 }
 if(!total)return null;
-const caption=objectMode?copy.receiptObjects:copy.receiptPeople;
-return objective
-?ratePanel(copy,'objective',copy.objectiveRate,[copy.entered,copy.required,copy.unentered],
-done,total,caption,bars([copy.objectiveFull,copy.objectivePartial,copy.objectiveNone],groups,targets))
-:ratePanel(copy,'progress',copy.progressRate,[copy.received,copy.expected,copy.pending],
-done,total,caption,bars([copy.full,copy.partial,copy.none],groups,targets));
+const caption=objectMode?c.receiptObjects:c.receiptPeople;
+const Y=['complete','partial','missing'];
+return X
+?ratePanel(c,'objective',c.objectiveRate,[c.entered,c.required,c.unentered],
+done,total,caption,bars([c.objectiveFull,c.objectivePartial,c.objectiveNone],g,O,Y))
+:ratePanel(c,'progress',c.progressRate,[c.received,c.expected,c.pending],
+done,total,caption,bars([c.full,c.partial,c.none],g,O,Y));
 }
 
 
 
-function scoreBins(scores,copy){
-const start=scores[0];
-const span=scores[scores.length-1]-start;
-const size=span?5:1;
-const values=Array(size).fill(0);
-for(const score of scores){
-const index=span?Math.min(size-1,Math.floor((score-start)*size/span)):0;
-values[index]++;
+function scoreBins(e,c){
+const P=e[0];
+const z=e[e.length-1]-P;
+const j=z?5:1;
+const h=Array(j).fill(0);
+for(const score of e){
+const index=z?Math.min(j-1,Math.floor((score-P)*j/z)):0;
+h[index]++;
 }
-const edge=i=>String((start*size+span*i)/(size*1000));
-const labels=values.map((_,i)=>copy.scoreRange({
-low:edge(i),high:edge(i+1),last:i===size-1
+const edge=i=>String((P*j+z*i)/(j*1000));
+const d=h.map((_,i)=>c.scoreRange({
+low:edge(i),high:edge(i+1),last:i===j-1
 }));
-return bars(labels,values,Math.max(...values));
+return bars(d,h,Math.max(...h));
 }
 
 function scoreUnits(row){
@@ -102,51 +103,55 @@ return Number.isSafeInteger(score)?score:NaN;
 }
 
 
-function overviewRowsComplete(result){
-const size=(result.overviewRows||[]).length;
-const page=result.pagination||{};
-return!page.hasMore&& !(page.offset>0)&& !(page.total>size)
-&& !(result.stats&&result.stats.totalMembers>size);
+function overviewRowsComplete(p){
+if(!p|| !Array.isArray(p.overviewRows)|| !p.stats)return false;
+const j=p.overviewRows.length;
+const k=p.pagination||{};
+return count(p.stats.totalMembers)===j&& !k.hasMore
+&&(k.offset===undefined||count(k.offset)===0)
+&&(k.nextOffset===undefined||count(k.nextOffset)===j)
+&&(k.total===undefined||count(k.total)===j)
+&&(k.returnedCount===undefined||count(k.returnedCount)===j);
 }
 
-function rankOverviewRows(rows,sortMode,complete=true){
-const list=rows.map(row=>{
+function rankOverviewRows(rows,_c,complete=true){
+const l=rows.map(row=>{
 const score=numeric(row.finalScore);
 const hasFinalScore=row.hasFinalScore!==false&&Number.isFinite(score);
 return{...row,hasFinalScore,finalScore:hasFinalScore?score:null,displayRank:0};
 });
 
-list.sort((a,b)=>Number(b.hasFinalScore)-Number(a.hasFinalScore)||b.finalScore-a.finalScore);
-if(complete)list.forEach((row,i)=>{if(row.hasFinalScore)row.displayRank=i+1;});
-const field={name_asc:'name',department_asc:'department',workGroup_asc:'workGroup'}[sortMode];
+l.sort((a,b)=>Number(b.hasFinalScore)-Number(a.hasFinalScore)||b.finalScore-a.finalScore);
+if(complete)l.forEach((row,i)=>{if(row.hasFinalScore)row.displayRank=i+1;});
+const field={name_asc:'name',department_asc:'department',workGroup_asc:'workGroup'}[_c];
 if(field){
 const compare=(a,b)=>String(a||'').localeCompare(String(b||''),'zh-CN');
-list.sort((a,b)=>compare(a[field],b[field])||compare(a.name,b.name));
+l.sort((a,b)=>compare(a[field],b[field])||compare(a.name,b.name));
 }
-return list;
+return l;
 }
 
-function scorePanel(rows,copy,objectMode){
-const scores=[];
+function scorePanel(rows,c,objectMode){
+const e=[];
 let sum=0;
 for(const row of rows){
 const score=scoreUnits(row);
 if(score===null)continue;
 if(!Number.isFinite(score))return null;
-scores.push(score);
+e.push(score);
 sum+=score;
 }
-const n=scores.length;
-const counts=[metric(copy.withScore,n),metric(copy.withoutScore,rows.length-n)];
-if(!n)return panel(copy,'scores',copy.mean,copy.missing,{counts,empty:copy.noScores});
-scores.sort((a,b)=>a-b);
-const middle=Math.floor(n/2);
-const median=n%2?scores[middle]:Math.round((scores[middle-1]+scores[middle])/2);
-return panel(copy,'scores',copy.mean,Math.round(sum/n)/1000,{
-metrics:[metric(copy.max,scores[n-1]/1000),metric(copy.median,median/1000),
-metric(copy.min,scores[0]/1000)],
-caption:objectMode?copy.scoreObjects:copy.scorePeople,
-bins:scoreBins(scores,copy),counts
+const n=e.length;
+const counts=[metric(c.withScore,n),metric(c.withoutScore,rows.length-n)];
+if(!n)return panel(c,'scores',c.mean,c.missing,{counts,empty:c.noScores});
+e.sort((a,b)=>a-b);
+const Q=Math.floor(n/2);
+const _d=n%2?e[Q]:Math.round((e[Q-1]+e[Q])/2);
+return panel(c,'scores',c.mean,Math.round(sum/n)/1000,{
+metrics:[metric(c.max,e[n-1]/1000),metric(c.median,_d/1000),
+metric(c.min,e[0]/1000)],
+caption:objectMode?c.scoreObjects:c.scorePeople,
+bins:scoreBins(e,c),counts
 });
 }
 
@@ -155,55 +160,55 @@ function subjectiveRecordCount(row){
 return count(row.recordCount===undefined?row.submittedScorerCount:row.recordCount);
 }
 
-function recordPanel(rows,stats,copy,objectMode){
+function recordPanel(rows,stats,c,objectMode){
 let total=0;
 let max=0;
-const values=[0,0,0,0];
+const h=[0,0,0,0];
 for(const row of rows){
-const records=subjectiveRecordCount(row);
-if(!Number.isFinite(records))return null;
-total+=records;
-max=Math.max(max,records);
-values[records<2?records:records<5?2:3]++;
+const q=subjectiveRecordCount(row);
+if(!Number.isFinite(q))return null;
+total+=q;
+max=Math.max(max,q);
+h[q<2?q:q<5?2:3]++;
 }
 if(total!==count(stats.recordCount))return null;
-const bands=copy.bands;
-return panel(copy,'records',copy.recordTotal,total,{
+const A=c.bands;
+return panel(c,'records',c.recordTotal,total,{
 metrics:[
-metric(objectMode?copy.recordMeanObjects:copy.recordMeanPeople,Math.round(total*1000/rows.length)/1000),
-metric(objectMode?copy.recordMaxObjects:copy.recordMaxPeople,max),
-metric(objectMode?copy.recordNoneObjects:copy.recordNonePeople,values[0])
+metric(objectMode?c.recordMeanObjects:c.recordMeanPeople,Math.round(total*1000/rows.length)/1000),
+metric(objectMode?c.recordMaxObjects:c.recordMaxPeople,max),
+metric(objectMode?c.recordNoneObjects:c.recordNonePeople,h[0])
 ],
-caption:objectMode?copy.recordObjects:copy.recordPeople,
-bars:bars([bands.none,bands.one,bands.few,bands.many],values,rows.length)
+caption:objectMode?c.recordObjects:c.recordPeople,
+bars:bars([A.none,A.one,A.few,A.many],h,rows.length)
 });
 }
 
-function completionPanel(departments,copy,tasks){
-const pending=[];
+function completionPanel(departments,c,r){
+const s=[];
 let done=0;
 let total=0;
 for(const row of departments){
-const submitted=count(tasks?row.submittedTotal:row.completedCount);
-const expected=count(tasks?row.expectedTotal:row.memberCount);
-if(!(submitted<=expected))return null;
-done+=submitted;
-total+=expected;
-if(expected>submitted)pending.push({label:row.groupName,value:expected-submitted});
+const B=count(r?row.submittedTotal:row.completedCount);
+const C=count(r?row.expectedTotal:row.memberCount);
+if(!(B<=C))return null;
+done+=B;
+total+=C;
+if(C>B)s.push({label:row.groupName,value:C-B});
 }
 if(!total)return null;
-pending.sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label,'zh-CN'));
-const columns=pending.slice(0,4).map(row=>({
-label:row.label,value:String(row.value),percent:percentage(row.value,pending[0].value)
+s.sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label,'zh-CN'));
+const N=s.slice(0,4).map(row=>({
+label:row.label,value:String(row.value),percent:percentage(row.value,s[0].value),tone:'count'
 }));
-const caption=tasks?copy.taskDepartments:copy.scorerDepartments;
-return ratePanel(copy,tasks?'tasks':'scorers',tasks?copy.taskRate:copy.scorerRate,
-tasks?[copy.taskDone,copy.taskTotal,copy.taskPending]:[copy.scorerDone,copy.scorerTotal,copy.scorerPending],
-done,total,pending.length?caption(pending.length):'',columns);
+const caption=r?c.taskDepartments:c.scorerDepartments;
+return ratePanel(c,r?'tasks':'scorers',r?c.taskRate:c.scorerRate,
+r?[c.taskDone,c.taskTotal,c.taskPending]:[c.scorerDone,c.scorerTotal,c.scorerPending],
+done,total,s.length?caption(s.length):'',N);
 }
 
-function completeRows(input){
-const{mode,stats,rows,departments}=input||{};
+function completeRows(m){
+const{mode,stats,rows,departments}=m||{};
 if(!stats|| !(count(stats.totalMembers)>0))return[];
 if(mode==='completion'){
 if(!Array.isArray(departments)||departments.some(row=> !row||typeof row.groupName!=='string'|| !row.groupName)
@@ -216,47 +221,132 @@ if(mode!=='overview'|| !Array.isArray(rows)||rows.length!==count(stats.totalMemb
 return rows;
 }
 
-function buildScoreDashboard(input,copy){
-const rows=completeRows(input);
-if(!rows.length)return[];
-const{mode,objectMode,stats}=input;
-if(mode==='completion'){
-return[completionPanel(rows,copy,false),completionPanel(rows,copy,true)].filter(Boolean);
-}
-const panels=[receiptPanel(rows,copy,objectMode,false),scorePanel(rows,copy,objectMode)];
-if(panels[0]||count(stats.recordCount)>0)panels.push(recordPanel(rows,stats,copy,objectMode));
-panels.push(receiptPanel(rows,copy,objectMode,true));
-return panels.filter(Boolean);
+
+function unknownBar(unknown,f,c){
+const percent=f?percentage(unknown,f):null;
+return{
+unknownCount:unknown,unknownEligibleCount:f,
+value:percent===null?c.missing:percent+'%',
+progressPercent:percent
+};
 }
 
-function compareGroups(groups,key,label,copy,objectMode){
-const mean=key==='mean';
-const rate= !mean&&key!=='records';
-let low=0,high=rate?100:0,samples=0;
+function unknownPanel(u,c,v){
+if(!u)return null;
+const R=['record','scorer_category','all_scorers'];
+const D=new Map();
+const details=[];
+let E=0;
+
+for(const group of Array.isArray(u.templates)?u.templates:[]){
+const id=String(group&&group.templateId||'').trim();
+if(!id)continue;
+const[unknown,f]=pair(group.unknownCount,group.unknownEligibleCount);
+if(!Number.isFinite(unknown))return null;
+if(!f)continue;
+if(!D.has(id))D.set(id,{
+id,name:String(group.templateName||'').trim(),unknown:0,eligible:0,violations:0,limits:new Map()
+});
+const row=D.get(id);
+row.unknown+=unknown;
+row.eligible+=f;
+row.violations+=count(group.recordsAboveRecordLimit)||0;
+for(const scope of Array.isArray(group.scopes)?group.scopes:[]){
+if(!scope|| !R.includes(scope.scopeType))continue;
+const limit=numeric(scope.maxPercent);
+if(limit>=0&&limit<=100)row.limits.set(scope.scopeType+':'+limit,{type:scope.scopeType,limit});
+}
+}
+
+
+for(const policy of Array.isArray(u.policies)?u.policies:[]){
+if(!policy)continue;
+const Z=policy.scopeType==='scorer_activity_total';
+const S=count(Z||policy.scopeType==='scorer_total'
+?policy.violatingScorerCount:policy.recordsAboveLimit)||0;
+E+=S;
+if(!Z)continue;
+const[unknown,f]=pair(policy.unknownCount,policy.unknownEligibleCount);
+const limit=numeric(policy.maxPercent);
+if(!Number.isFinite(unknown)|| !(limit>=0&&limit<=100))continue;
+const _0=count(policy.scorerCount);
+details.push({
+key:'activity:'+(policy.policyId||details.length),activity:true,name:c.unknownActivity,
+...unknownBar(unknown,f,c),sampleWarning:S>0,
+limits:[v.policy.summary.scorerActivityTotal({maxPercent:limit})],
+sample:_0>0?c.comparison.ratioSample(S,_0):''
+});
+}
+let total=0;
+let f=0;
+const T=Array.from(D.values()).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+for(const[index,row]of T.entries()){
+E+=row.violations;
+total+=row.unknown;
+f+=row.eligible;
+const _e=Array.from(row.limits.values()).sort((a,b)=>
+a.limit-b.limit||R.indexOf(a.type)-R.indexOf(b.type));
+details.push({
+key:'template:'+row.id,name:row.name,position:index+1,
+...unknownBar(row.unknown,row.eligible,c),
+limits:_e.map(item=>c.unknownLimit(v.scopes[item.type],item.limit))
+});
+}
+if(!details.length)return null;
+const d=v.results;
+const percent=f?percentage(total,f):null;
+const metrics=f?[metric(d.unknownCount,total),metric(d.eligibleCount,f)]:[];
+if(E)metrics.push({...metric(d.violationLabel,E),warning:true});
+
+const F=T.length===1?details.pop():null;
+return panel(c,'unknown',F?F.name:c.unknownTemplateTotal,percent===null?c.missing:percent+'%',{
+percent,metrics,details,templateCount:T.length,limits:F?F.limits:[]
+});
+}
+
+function buildScoreDashboard(m,c,v){
+const rows=completeRows(m);
+if(!rows.length)return[];
+const{mode,objectMode,stats}=m;
+if(mode==='completion'){
+return[completionPanel(rows,c,false),completionPanel(rows,c,true)].filter(Boolean);
+}
+const w=[receiptPanel(rows,c,objectMode,false),scorePanel(rows,c,objectMode)];
+if(w[0]||count(stats.recordCount)>0)w.push(recordPanel(rows,stats,c,objectMode));
+w.push(receiptPanel(rows,c,objectMode,true));
+w.push(unknownPanel(stats.unknownRatio,c,v));
+return w.filter(Boolean);
+}
+
+function compareGroups(g,key,label,c,objectMode){
+const U=key==='mean';
+const x= !U&&key!=='records';
+let low=0,G=x?100:0,_1=0;
 const rows=[];
-for(const group of groups){
+for(const group of g){
 const[sum,n]=group[key];
 if(!Number.isFinite(sum+n))return null;
 let value=null,sample='';
 if(n){
-samples++;
-value=rate?percentage(sum,n):mean?Math.round(sum/n)/1000:sum;
-sample=rate?copy.comparison.ratioSample(sum,n)
-:mean?copy.comparison.meanSample(n,objectMode):copy.comparison.recordSample(n,objectMode);
+_1++;
+value=x?percentage(sum,n):U?Math.round(sum/n)/1000:sum;
+sample=x?c.comparison.ratioSample(sum,n)
+:U?c.comparison.meanSample(n,objectMode):c.comparison.recordSample(n,objectMode);
 low=Math.min(low,value);
-high=Math.max(high,value);
+G=Math.max(G,value);
 }
 rows.push({key:group.key,label:group.label,subtitle:group.subtitle,value,sample});
 }
-if(samples<2)return null;
+if(_1<2)return null;
 rows.sort((a,b)=>(a.value==null)-(b.value==null)||b.value-a.value
 ||a.label.localeCompare(b.label,'zh-CN')||a.subtitle.localeCompare(b.subtitle,'zh-CN'));
-const zero=percentage(0-low,high-low||1);
+const zero=percentage(0-low,G-low||1);
 for(const row of rows){
-const end=percentage((row.value||0)-low,high-low||1);
+const end=percentage((row.value||0)-low,G-low||1);
 row.offset=Math.min(zero,end);
+if(!x)row.tone='count';
 row.percent=Math.round(Math.abs(end-zero)*100)/100;
-row.value=row.value==null?copy.missing:String(row.value)+(rate?'%':'');
+row.value=row.value==null?c.missing:String(row.value)+(x?'%':'');
 }
 return{key,label,zero,rows};
 }
@@ -271,42 +361,42 @@ return[value<=n?value:NaN,n];
 
 function verifiedScorers(details,departments){
 if(!Array.isArray(details)|| !details.length)return null;
-const remaining=new Map(departments.map(row=>[row.groupName,
+const _2=new Map(departments.map(row=>[row.groupName,
 [count(row.memberCount),count(row.completedCount),count(row.expectedTotal),count(row.submittedTotal)]]));
-const keys=new Set();
+const _3=new Set();
 const rows=[];
 for(const row of details){
-const totals=row&&remaining.get(row.department);
-if(!totals|| !row.scorerKey||keys.has(row.scorerKey))return null;
-keys.add(row.scorerKey);
+const totals=row&&_2.get(row.department);
+if(!totals|| !row.scorerKey||_3.has(row.scorerKey))return null;
+_3.add(row.scorerKey);
 const[done,total]=pair(row.submittedCount,row.expectedCount);
 if(!total|| !Number.isFinite(done))return null;
-const completed=done===total?1:0;
+const _4=done===total?1:0;
 totals[0]--;
-totals[1]-=completed;
+totals[1]-=_4;
 totals[2]-=total;
 totals[3]-=done;
-rows.push({...row,groupName:row.department,memberCount:1,completedCount:completed,
+rows.push({...row,groupName:row.department,memberCount:1,completedCount:_4,
 expectedTotal:total,submittedTotal:done});
 }
-for(const totals of remaining.values())if(totals.some(n=>n!==0))return null;
+for(const totals of _2.values())if(totals.some(n=>n!==0))return null;
 return rows;
 }
 
-function buildScoreComparisons(input,copy){
-const source=completeRows(input);
-if(!source.length)return[];
-const{mode,objectMode,stats}=input;
-const completion=mode==='completion';
-const details=completion&&verifiedScorers(input.scorerRows,source);
-const rows=details||source;
+function buildScoreComparisons(m,c){
+const V=completeRows(m);
+if(!V.length)return[];
+const{mode,objectMode,stats}=m;
+const o=mode==='completion';
+const details=o&&verifiedScorers(m.scorerRows,V);
+const rows=details||V;
 if(rows.length<2)return[];
-const fields=completion&& !details?['department']
-:objectMode&& !completion?['groupName']:['department','workGroup','identity'];
-const labels=completion?{scorers:copy.scorerRate,tasks:copy.taskRate}
-:{mean:copy.mean,progress:copy.progressRate,records:copy.recordTotal,objective:copy.objectiveRate};
-const facts=rows.map(row=>{
-if(completion)return{
+const M=o&& !details?['department']
+:objectMode&& !o?['groupName']:['department','workGroup','identity'];
+const d=o?{scorers:c.scorerRate,tasks:c.taskRate}
+:{mean:c.mean,progress:c.progressRate,records:c.recordTotal,objective:c.objectiveRate};
+const H=rows.map(row=>{
+if(o)return{
 scorers:pair(row.completedCount,row.memberCount),tasks:pair(row.submittedTotal,row.expectedTotal)
 };
 const score=scoreUnits(row);
@@ -316,53 +406,61 @@ mean:score===null?[0,0]:[score,1],progress,records:[subjectiveRecordCount(row),1
 objective:objectiveCounts(row)||[NaN,NaN]
 };
 });
-if(!completion&&(facts.reduce((sum,item)=>sum+item.records[0],0)!==count(stats.recordCount)
-||(!count(stats.recordCount)&& !facts.some(item=>item.progress[1]>0))))delete labels.records;
-const metrics=Object.keys(labels);
-const dimensions=[];
-for(const field of fields){
-const groups=new Map();
-const work=field==='workGroup';
+if(!o&&(H.reduce((sum,item)=>sum+item.records[0],0)!==count(stats.recordCount)
+||(!count(stats.recordCount)&& !H.some(item=>item.progress[1]>0))))delete d.records;
+const metrics=Object.keys(d);
+const _5=[];
+for(const field of M){
+const g=new Map();
+const I=field==='workGroup';
 rows.forEach((row,i)=>{
-const department=completion&&field==='department';
-const name=String(department?row.groupName:row[field]||'').trim();
-const subtitle=work?String(row.department||'').trim():'';
-if(!name||(work&& !subtitle))return;
-const id=JSON.stringify([work&&(row.departmentId||subtitle),department?name:row[field+'Id']||name]);
-if(!groups.has(id)){
-const group={key:String(groups.size),label:name,subtitle};
+const _6=o&&field==='department';
+const J=String(_6?row.groupName:row[field]||'').trim();
+const subtitle=I?String(row.department||'').trim():'';
+if(!J||(I&& !subtitle))return;
+const id=JSON.stringify([I&&(row.departmentId||subtitle),_6?J:row[field+'Id']||J]);
+if(!g.has(id)){
+const group={key:String(g.size),label:J,subtitle};
 for(const key of metrics)group[key]=[0,0];
-groups.set(id,group);
+g.set(id,group);
 }
-const group=groups.get(id);
+const group=g.get(id);
 for(const key of metrics){
-group[key][0]+=facts[i][key][0];
-group[key][1]+=facts[i][key][1];
+group[key][0]+=H[i][key][0];
+group[key][1]+=H[i][key][1];
 }
 });
-if(groups.size<2)continue;
-const list=Array.from(groups.values());
-if(work){
-const names=new Set(list.map(group=>JSON.stringify([group.subtitle,group.label])));
-for(const group of list){
-const short=groupNames.shortGroupName(group.label,group.subtitle);
-if(!names.has(JSON.stringify([group.subtitle,short])))group.label=short;
+if(g.size<2)continue;
+const l=Array.from(g.values());
+if(I){
+const _f=new Set(l.map(group=>JSON.stringify([group.subtitle,group.label])));
+for(const group of l){
+const _7=_b.shortGroupName(group.label,group.subtitle);
+if(!_f.has(JSON.stringify([group.subtitle,_7])))group.label=_7;
 }
 }
-const charts=metrics.map(key=>compareGroups(list,key,labels[key],copy,objectMode)).filter(Boolean);
-if(charts.length)dimensions.push({key:field,label:copy.comparison[field],metrics:charts});
+const _8=metrics.map(key=>compareGroups(l,key,d[key],c,objectMode)).filter(Boolean);
+if(_8.length)_5.push({key:field,label:c.comparison[field],metrics:_8});
 }
-return dimensions;
+return _5;
 }
 
 
-function dashboardGradient(percent){
+function dashboardGradient(percent,K){
+
+if(K==='complete')return{start:'hsl(152, 62%, 70%)',end:'hsl(152, 77%, 36%)'};
+if(K==='partial')return{start:'hsl(216, 90%, 76%)',end:'hsl(216, 90%, 54%)'};
+if(K==='missing')return{start:'hsl(28, 94%, 75%)',end:'hsl(28, 90%, 50%)'};
 const t=Math.max(0,Math.min(100,Number(percent)||0))/100;
+if(K==='count'){
+const _9='hsl(216, 90%, ';
+return{start:_9+Math.round(84-20*t)+'%)',end:_9+Math.round(69-23*t)+'%)'};
+}
 const hue=Math.round(t<0.35?t/0.35*30
 :t<0.65?30+(t-0.35)/0.30*25:55+(t-0.65)/0.35*85);
-const peak=Math.sin(t*Math.PI);
-const base='hsl('+hue+', '+Math.round(85+peak*10)+'%, ';
-return{start:base+'78%)',end:base+Math.round(50+peak*8)+'%)'};
+const _a=Math.sin(t*Math.PI);
+const y='hsl('+hue+', '+Math.round(85+_a*10)+'%, ';
+return{start:y+'78%)',end:y+Math.round(50+_a*8)+'%)'};
 }
 
 module.exports={buildScoreDashboard,buildScoreComparisons,dashboardGradient,overviewRowsComplete,rankOverviewRows};

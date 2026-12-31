@@ -1,5 +1,23 @@
 # 消息 API 与加载契约
 
+## 2026-12-31 门户集中加载消息
+
+门户同时请求 `listTodos` 和 `listNotifications`。两者与 `getTodoCount`、`getNotificationUnreadCount` 各计 1 份，旧版 `getMessageOverview` 内部并行读取待办和通知，计 2 份。每个服务进程同时处理至多 8 份，排队最多 248 份，最长 4 秒。等待请求按声明的正文长度、请求头长度和每请求 4 KiB 开销计入 4 MiB 预算。分块请求按 512 KiB 正文计入。预算用于限制队列，不能当作实际进程内存用量。
+
+带凭据的消息读取在入口限流后排队。出队才验证会话、解析正文、核对权限和读取缓存版本。队列不借数据库连接。客户端断开时释放对应位置，超过等待时限或预算返回 HTTP 429、`rate_limited` 和 `Retry-After: 1`。双端沿用共享提示。无凭据的请求按原认证流程处理。消息已读、其他写入和评分均不排入本队列。
+
+实现见 `server/src/middleware/messageReadQueue.js`。执行 `node --test server/test/messageReadQueue.test.js` 验证请求隔离、限额、超时和断线。原有消息计算并发与缓存过期规则保持不变。
+
+## 2026-12-30 审核详情只确认申请人已看到的进度
+
+小程序和网页在本人申请详情渲染完成、页面可见且仍为原工作角色时，后台调用 `markSubmissionRead`。申请人刷新后可以确认本次新看到的进度。只以审批人或管理员身份查看他人申请时不发这个请求。通知的 `markNotificationRead` 仍按原通知和目标核对，独立于申请的已读状态。
+
+新版请求保留 `submissionId`，新增 `readState`。其中 `status` 和 `currentStepIndex` 均来自本次 `getSubmissionDetail` 返回的 `submission`，不从时间轴、审批历史或已完成步数推算。示例请求为 `{"submissionId":"example","readState":{"status":"in_progress","currentStepIndex":1}}`。缺少完整状态或步骤时，新客户端不发送单条已读。
+
+服务端在原有事务内按当前组织、成员、提交岗位和有效授权锁定申请，再比较状态和步骤。两项一致才写入，返回 `success`。任一项不同则返回 `state_changed`，保留原已读记录，等待申请人重新查看。传了 `readState` 但内容无效时返回 `invalid_params`。旧客户端只传申请编号时仍按请求处理时的进度标记，无法核实旧页面展示的进度。`markAllSubmissionsRead`、列表和计数仍沿用原规则，不新增字段或索引到数据库。
+
+运行 `node --test server/test/auditNotificationOpenMini.test.js`、网页 `audit.spec.js` 和隔离库 `node server/test/auditTemplateSaveIntegration.test.js`。后者核对新旧请求、权限范围、详情显示后状态或步骤变化、迟到回执、重新查看后的列表和计数。
+
 ## 2026-11-26 审核未读计数兼容历史排序规则
 
 `getUnreadCounts` 的本人申请计数继续复核当前账号、组织、岗位和申请读取规则。历史 `audit_read_cursors` 的编号列与申请表排序规则不同，查询显式按 `utf8mb4_unicode_ci` 比较申请编号，并将游标组织限定为与申请范围相同的当前组织参数；保留组织、人员复合索引前缀，不改变状态与步骤的未读判定。响应字段、待审批计算、已读写入和生产表结构均不变。
@@ -62,11 +80,12 @@
 
 删除记录不参与30天通知清理，原通知清理后重投也不会再次可见；删除事务内的触发器更新notification版本，两个API进程下次读取均使用新版本。deleteAllNotifications保留原组织筛选范围，对选中范围里的本人通知逐事件隐藏，不改变待办和业务状态。新建在线迁移20261019200000_notification_person_dismissals.sql；无需停机。
 
-小程序删除成功重新读取权威列表，清理同事件的其他身份副本。网页补齐可见时30秒刷新、从后台返回刷新和离页清理；通知中心刷新已加载页数，内容不变不重置列表。其他设备已绘制的旧画面在下次读取/可见轮询时更新，不宣称离线设备能即时撤回画面。手机现场未验证，36项浏览器专项和隔离数据库真实HTTP删除回读通过。
+小程序删除成功重新读取权威列表，清理同事件的其他身份副本。网页仅在可见时刷新，从后台返回立即更新，离页清理。通知中心刷新已加载页数，内容不变不重置列表。其他设备已绘制的旧画面在下次读取或可见轮询时更新。手机现场未验证，36 项浏览器专项和隔离数据库真实 HTTP 删除回读通过。
 
 - 门户与消息中心并行调用 listTodos/listNotifications；任一完成即可展示，失败仅影响本区，已有成功内容刷新时保持可见。
 - `messageQueries` 合并相同范围请求、短期复用成功结果；业务成功/部分成功、退出、账号/角色切换立即清理。页面请求代次与会话快照共同阻止迟到写回。
-- 30 秒轮询只在可见页运行；手动重试传 `refresh: true`。分页请求与首屏刷新互斥或按代次作废。
+- 主页可见的前 2 分钟每 30 秒查询消息，2 至 5 分钟每 1 分钟查询，5 至 15 分钟每 2 分钟查询，15 分钟后每 5 分钟查询。主页隐藏时停止，再次显示时立即刷新并从头计时。
+- 消息中心在可见时独立每 30 秒刷新。权限检查频率不变。手动重试传 `refresh: true`。分页请求与首屏刷新互斥或按代次作废。
 - 通知仍只在可信导航成功和服务端确认后变为已读；读取、刷新或待办缓存命中不得改写已读。
 - 同一成员在一个组织有多个有效工作角色时，申请进度、通过、驳回通知按申请人和发起时的工作角色分别查询。历史记录缺少工作角色字段时只取提交快照中的角色。普通通知仍按收件人汇总一次。列表、数量、单条及全部已读均排除已隐藏或已失效的申请通知。旧客户端的单条请求仍接受 `id` 和可选的 `organizationId`，返回该组织各有效身份合计的未读数。
 - 从审核通知打开详情时，小程序通过本次导航的 `auditSubmissionOpened` 事件核对申请编号，网页核对返回的申请编号及当前路由。两端都等匹配的详情显示后再确认已读。原页重试成功可确认一次。小程序写入结果不明时保留未读，只在同一次登录、组织和工作角色下保留两分钟的内存重试，过期及身份变更后不得重放。返回列表时，已读确认使早先的列表请求失效。若通知不在首屏，重新查询未读数。回归见 `notificationDismissalIntegration.test.js`、`auditNotificationOpenMini.test.js`、`messageBulkActionFrontend.test.js` 和 `audit-notification.spec.js`。
@@ -100,3 +119,39 @@
 - `deadline` 只表示当前评分配置计算的截止时刻；没有存储可信事件截止的历史通知不返回 `event.deadline`。四类待办分别补充当前步骤、姓名、时段或截止时间，保留原有平铺兼容字段。
 
 列表分页后按领域批量读取事实，计数接口不执行这些详情查询。`notificationFacts.test.js` 覆盖事件与当前状态分离、岗位关系、明确拒绝、字段时间标志、本人资料和迁移/公示权限；`notificationDismissalIntegration.test.js` 使用隔离数据库实际 HTTP 回读审核与日程事实，并核对全天含末日。此验证不是生产规模性能结果，也不代表手机现场验收。
+
+2026-12-30 删除通知路由内未被使用的游标编码私有函数。分页仍使用原有实现，旧偏移量、游标和跨组织查询行为不变。执行 scripts/message-todo-pagination-test.js、scripts/message-performance-test.js、server/test/crossOrgMessageRoutes.test.js 和隔离库 notificationDismissalIntegration.test.js。
+
+### 2026-12-31 日程提醒的批量处理
+
+轮询按组织在同一个事务内读取当前参会人。提醒到期时每批最多 100 人，按组织、日程、发生日期、提前量和实际开始时刻读取这批人的回执，再批量写通知和回执。任何一批失败都会回滚整个事务。已结束的场次不补发，24 小时内到期的提醒仍会补送。正在进行的日程即使没有提醒也保存当时的参会人。通知类型、跳转参数、事件编号和用户端返回结构均未改变。
+
+执行 server/test/calendarIntegration.test.js（含 helpers/calendarReminderBatch.js）与 notificationDismissalIntegration.test.js。在隔离 MySQL 中检查 241 人、重复轮询、第二批失败回滚、并发重试、多日循环、两种提前量和过期首次轮询。
+
+### 2026-12-31 评分提醒和混合通知
+
+个人打开通知时按组织、成员、自然人和当前任职一起查有效收件人。批量投递仍取该组织符合条件的全部收件人。在同一次只读操作中，同一活动的非人员清单与同一规则的配置分别复用，提交状态和每项操作资格逐人核对。其他活动、下一次请求及之后的投递都重新读取。
+
+一页内的审核、场地、资料审核、资料迁移和成绩公示通知使用登记的业务类型分组，按原顺序返回。查询编号去重，同一业务的多条通知仍逐条检查。日历按当次目录查找私人日程创建人，保留历史场次参会记录。消息字段、过期时刻和返回结构不变。
+
+执行 server/test 下的 notificationFactReadReuse.test.js、notificationActiveScoring.test.js、notificationFactsAssignment.test.js、notificationScorerReadReuse.test.js、scoringTaskBatch.test.js、calendarOwnerReadReuse.test.js 以及隔离库 notificationDismissalIntegration.test.js、auditTemplateSaveIntegration.test.js、calendarIntegration.test.js。
+
+### 2026-12-31 评分活动开始和截止提醒
+
+向多人投递前只读一次有效任职目录。每次最多处理两组，每组包含至多 32 个任职，组内同时处理 4 人。任职编号与历史评分主体键两种关联分别按本批编号查询，再按任职和被评目标去重。每一个任职仍要核对本人归属、活动范围、规则、时间、已评记录和逐个目标的操作资格，最后才合并同一人的待评数。没有适用规则的一组不读取已交记录。
+
+同批次中共用规则配置，各任职独立取时、判断权限。读取失败先结束正在处理的批次，再走原有重试流程，不能投递只算了一部分的名单。每次执行都重读当时的活动与完成情况。个人打开通知、查询待办的接口、字段、事件编号和有效期不变。
+
+回归文件为 server/test 下的 scoringNotificationBatch.test.js、scoringNotificationBatchIntegration.test.js、todoAssignmentBatch.test.js、notificationPayloadIntegrity.test.js、notificationDismissalIntegration.test.js。
+
+### 2026-12-31 场地和审核待办
+
+场地待办直接使用申请时留存的姓名。普通预约从申请时的工作角色读取，流程预约从流程保存的申请资料读取。缺名仍保持原显示。仅计数时保留每条申请的资格判断，省去普通预约的显示资料转换。审核待办仍按原规则查询提交人姓名。请求、响应、分页、缓存和排序保持不变。
+
+本地对照共 156 项，含 36 条审核、60 条普通预约和 60 条流程预约。回归用例见 server/test/todoReadReuse.test.js 和 server/test/venueTodoMultiFlow.test.js。
+
+### 2026-12-31 场地待审列表不再清理旧通知
+
+`listPendingVenueApprovals` 仍按实时申请、审批流程及可处理范围返回待办。重复查看和多端同时查看均不读取、标记或删除旧的 `pending_approval` 通知。原处理函数虽然名为补发通知，实际只做清理。场地申请、撤销及审批后的通知处理保留。通过中间步骤后仅在首次清理失败时再尝试一次。已提交的审批不会因旧通知清理失败而返回失败。
+
+6 组本地模拟共打开 8 次，每次有 40 条当前可办和 1 条需切换组织的借用。列表内容逐字节一致，不再逐条检查当前收件人的旧待办。见 server/test/venuePendingNotificationRead.test.js、server/test/venueBookingReuse.test.js 及 server/test/helpers/venueApprovalAuthorizationCases.js。

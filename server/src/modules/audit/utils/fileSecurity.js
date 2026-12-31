@@ -270,7 +270,7 @@ async function createTempUpload({ buffer, fileName, mimeType, accountId }) {
   return { fileId, fileName: cleanName, mimeType: actualMime, fileSize: buffer.length, fileHash, fileToken: token };
 }
 
-async function resolveUploadedFile(uploadedFile, accountId) {
+async function resolveUploadedFile(uploadedFile, accountId, conn) {
   const orgId = await getCurrentOrgId();
   const ownerHash = resolveUploadOwnerHash(accountId);
   const tokenPayload = verifyUploadToken(uploadedFile.fileToken);
@@ -299,7 +299,7 @@ async function resolveUploadedFile(uploadedFile, accountId) {
   }
   let quotaRecord;
   try {
-    quotaRecord = await auditTempUploadModel.findActive(safeString(meta.fileId), ownerHash, orgId);
+    quotaRecord = await auditTempUploadModel.findActive(safeString(meta.fileId), ownerHash, orgId, conn);
   } catch (_) {
     throw uploadQuotaError({ code: securityCopy.codes.uploadQuotaUnavailable });
   }
@@ -357,7 +357,7 @@ async function attachUploadedFiles({ uploadedFiles, submissionId, accountId, con
 
   try {
     for (let i = 0; i < uploadedFiles.length; i++) {
-      const meta = await resolveUploadedFile(uploadedFiles[i], accountId);
+      const meta = await resolveUploadedFile(uploadedFiles[i], accountId, conn);
       const ext = extForMime(meta.mimeType);
       const destPath = path.join(submissionDir, meta.fileId + ext);
       if (fs.existsSync(destPath)) {

@@ -57,6 +57,7 @@ let activeConfigs = activeClauses.map(clause => ({
 let activityPolicy = null;
 let resultAccess = null;
 let budgetReads = 0;
+let ruleReads = 0;
 const submissions = [];
 const submittedAnswers = [];
 
@@ -122,18 +123,24 @@ const mocks = {
       return new Map([['template-1', 18]]);
     }
   },
-  '../models/rateRule': { async getByActivity() { return activeRules; } },
+  '../models/rateRule': { async getByActivity() { ruleReads++; return activeRules; } },
   '../models/rateRuleClause': { async getByRuleIds() { return activeClauses; } },
   '../models/clauseTemplateConfig': { async getByClauseIds() { return activeConfigs; }, async getActiveWeightMapByActivity() { return new Map(); } },
   '../models/scoreRecord': {
     async getByActivity() { return submissions; },
+    async getById(id) {
+      const row = submissions.find(record => record.id === id);
+      return row && { ...row, activity_id: activity.id };
+    },
     async getByTarget(_, targetId) {
       return submissions.filter(row => JSON.parse(row.calculation_context_snapshot).target.participantId === targetId);
     },
-    async getByScorerSubject() { return []; }
+    async getByScorerSubjects(keys) {
+      return submissions.filter(row => keys.includes(JSON.parse(row.calculation_context_snapshot).scorer.subjectKey));
+    }
   },
   '../models/scoreAnswer': {
-    async getByRecordIds(ids) { return submittedAnswers.filter(a => ids.includes(a.record_id)); },
+    async getByRecordId(id) { return submittedAnswers.filter(a => a.record_id === id); },
     async getCalculationScores(ids, orgId) {
       assert.equal(orgId, 'org-a');
       return submittedAnswers.filter(a => ids.includes(a.record_id)).reverse();
@@ -181,6 +188,33 @@ async function request(body, endpoint = 'getScoreResults') {
   return response.json();
 }
 
+async function verifyHistoricalIndexes() {
+  addSubmission('target-a', 'target-b', 1);
+  const id = submissions[0].id;
+  submittedAnswers.forEach((answer, index) => { answer.score = [0, 8, 5, 9][index]; });
+  const body = { activityId: activity.id, recordId: id };
+  const read = async () => ({
+    detail: await request({ ...body, dataType: 'detail' }),
+    single: await request({ ...body, dataType: 'recordDetail' }),
+    exported: await request({ ...body, reportType: 'detail', format: 'csv', exportEncoding: 'csv-utf8-bom' }, 'exportScoreResults')
+  });
+  const first = await read();
+  assert.equal(first.single.status, 'success', first.single.message);
+  assert.equal(first.detail.detailRows[0].templateScore, 22);
+  assert.equal(first.detail.stats.unknownRatio.templates[0].unknownCount, 1);
+  const template = first.single.recordDetail.templates[0];
+  assert.deepEqual(template.questions.map(q => [q.score, q.isUnknown]), [[0, true], [8, false], [5, false], [9, false]]);
+  assert.equal(first.exported.status, 'success');
+  submittedAnswers.forEach(answer => { answer.question_index--; });
+  const legacy = await read();
+  assert.deepEqual(legacy.single.recordDetail.rawAnswers.map(a => a.questionIndex), [0, 1, 2, 3]);
+  assert.deepEqual(legacy.single.recordDetail.templates, first.single.recordDetail.templates);
+  assert.deepEqual(legacy.detail, first.detail);
+  assert.equal(legacy.exported.fileContent, first.exported.fileContent);
+  submissions.length = 0;
+  submittedAnswers.length = 0;
+}
+
 async function verifyGroupChange() {
   const previous = computation;
   activeRules[0].allow_self_assessment = 0;
@@ -216,6 +250,16 @@ async function verifyGroupChange() {
     const target = await request({ activityId: activity.id, dataType: 'targetRecords', targetId: 'target-b' });
     assert.equal(target.stats.pendingScorerCount, b.pendingScorerCount);
     assert.equal(target.targetRecordRows.find(r => r.scorerId === 'target-a').historicalOnly, true);
+    if (!done) {
+      const pending = target.targetRecordRows.find(row => row.status === 'pending');
+      assert.deepEqual([pending.scorerName, pending.scorerDepartment, pending.scorerIdentity, pending.scorerWorkGroup],
+        ['丙', '部门乙', '类别甲', '组乙']);
+      const byScorer = await request({ activityId: activity.id, dataType: 'scorerTargets', scorerKey: 'target-c' });
+      assert.equal(byScorer.status, 'success', byScorer.message);
+      const other = byScorer.scorerTargetRows.find(row => row.targetId === 'target-b');
+      assert.deepEqual([other.targetName, other.targetDepartment, other.targetIdentity, other.targetWorkGroup, other.status],
+        ['乙', '部门乙', '类别甲', '组乙', 'pending']);
+    }
     for (const dataType of ['completion', 'records', 'detail']) {
       const view = await request({ ...body, dataType });
       assert.equal(view.stats.completedMembers, overview.stats.completedMembers, dataType);
@@ -225,6 +269,13 @@ async function verifyGroupChange() {
     assert.equal(csv.status, 'success');
     const line = csv.fileContent.split(/\r?\n/).find(row => row.startsWith('乙,'));
     assert.deepEqual(line.split(',').slice(-3).map(Number), [done, 1, done * 100]);
+    // 明细按提交时的题目导出。换组前的两份答卷仍在，不必为每个评分人再生成当前任务。
+    const beforeDetail = ruleReads;
+    const detail = await request({ activityId: activity.id, reportType: 'detail', format: 'csv', exportEncoding: 'csv-utf8-bom' },
+      'exportScoreResults');
+    assert.equal(detail.status, 'success', detail.message);
+    assert.equal(detail.fileContent.trimEnd().split(/\r?\n/).length, 1 + (2 + 2 * done) * 4);
+    assert.equal(ruleReads - beforeDetail, 0, '明细导出不重复读取当前任务规则');
   }
   const all = await request({ activityId: activity.id, dataType: 'overview' });
   assert.equal(all.stats.recordCount, 4);
@@ -240,6 +291,7 @@ async function verifyGroupChange() {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
   });
   try {
+    await verifyHistoricalIndexes();
     const all = await request({ activityId: activity.id, dataType: 'overview' });
     assert.equal(all.status, 'success');
     assert.equal(all.overviewRows[0].id, 'target-a',
@@ -448,11 +500,11 @@ async function verifyGroupChange() {
     }
     let invalidated = 0;
     mocks['../utils/sharedCache'].get = async () => invalidated ? null : ({
-      historicalIntegrityVerified: true, resultSchemaVersion: 8, overviewRows: [], stats: { scoredMembers: 0 }
+      historicalIntegrityVerified: true, resultSchemaVersion: 9, overviewRows: [], stats: { scoredMembers: 0 }
     });
     mocks['../utils/sharedCache'].invalidateKey = async () => { invalidated++; };
     const objective = await request({ activityId: activity.id, dataType: 'overview' });
-    assert.equal(invalidated, 1, '旧缓存混用了已收记录和当前进度，不能继续复用');
+    assert.equal(invalidated, 1, '旧缓存无法区分历史题号起点，不能继续复用');
     assert.equal(objective.stats.totalMembers, 3);
     assert.equal(objective.stats.scoredMembers, 2);
     assert.equal(objective.stats.recordCount, 0);

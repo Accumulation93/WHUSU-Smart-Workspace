@@ -208,7 +208,7 @@ function page(allowed) {
     confirm(); assert.equal(steps()[1].scopeDepartmentId, 'a'); assert.equal(steps()[1].scopeWorkGroupId, '');
     const writes = [];
     respond = async input => {
-      if (input.name === 'uploadAuditFile') return { status: 'success', fileId: 'attachment' };
+      if (input.name === 'uploadAuditFile') return { status: 'success', fileId: 'attachment', fileToken: 'ticket' };
       writes.push(input);
       return { status: 'success', id: 'submission' };
     };

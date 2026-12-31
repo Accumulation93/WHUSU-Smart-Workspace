@@ -1,5 +1,6 @@
 'use strict';
 module.exports = {
+ monthScheduleDays: '{month} 有日程的天数 {days} / {total}',
  scopeFieldLine: function(label, value) { return label + '：' + value; },
  participantPeopleCount: '已指定 {count} 人', editAudienceGroup: '修改', finishAudienceGroup: '完成选择',
  audiencePeopleEmpty: '尚未选择可以安排日程的人员', audienceScopeEmpty: '尚未设置谁可以安排日程',

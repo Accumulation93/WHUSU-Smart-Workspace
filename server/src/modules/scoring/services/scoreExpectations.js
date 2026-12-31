@@ -21,40 +21,59 @@ function parseList(value, keepEmpty = false) {
   }
 }
 
-const { matchesScorer, matchesTarget: matchesPerson } = require('../utils/participantScope');
+const { matchesScorer, matchesTarget: matchesPerson, assignment, targetCriteria, relativeKey } = require('../utils/participantScope');
+const { groupRowsBy } = require('../utils/groupRows');
+const { clauseWeights } = require('../utils/expectedTemplateWeights');
 
 function matchesTarget(clause, scorer, target) {
   if (scoringTargets.isObject(target)) return scoringTargets.matchesObjectClause(clause, target);
   return matchesPerson(clause, scorer, target);
 }
 
+// 本条款中，只有“与自己相同”的条件取决于评分人。按这些维度分组后，
+// 同组任一非本人的评分人均可代表该组判断是否应评，实际得分仍取自完整答卷。
+function eligibleScorers(clause, scorers) {
+  const type = clause.scopeType || clause.scope_type;
+  const criteria = type === 'assignments' ? null : targetCriteria(clause);
+  const keyOf = relativeKey(criteria);
+  if (!keyOf) return () => scorers;
+  const groups = groupRowsBy(scorers, keyOf);
+  return target => groups.get(keyOf(target));
+}
+
 function buildExpectedTemplateWeights(scorers, targets, rules, currentWeights) {
   const expectedByTarget = new Map();
-  (targets || []).forEach((target) => expectedByTarget.set(safeString(target.id), new Map()));
-  (rules || []).forEach((rule) => {
-    const ruleScorers = (scorers || []).filter((scorer) => matchesScorer(rule, scorer));
-    if (!ruleScorers.length) return;
-    (rule.clauses || []).forEach((clause) => {
-      if (!clause.templateConfigs.length) return;
-      (targets || []).forEach((target) => {
-        const targetId = safeString(target.id);
-        const hasEvaluator = ruleScorers.some((scorer) => {
-          if (!matchesTarget(clause, scorer, target)) return false;
-          if (!scoringTargets.isObject(target) && !rule.allowSelfAssessment
-            && safeString(scorer.personId) === safeString(target.personId)) return false;
-          return true;
-        });
-        if (!hasEvaluator) return;
-        if (!expectedByTarget.has(targetId)) expectedByTarget.set(targetId, new Map());
-        const expected = expectedByTarget.get(targetId);
-        clause.templateConfigs.forEach((config) => {
-          const key = safeString(rule.id) + '::' + safeString(config.templateId);
-          const currentWeight = currentWeights instanceof Map ? currentWeights.get(key) : undefined;
-          expected.set(key, currentWeight === undefined ? Number(config.weight) : Number(currentWeight));
-        });
-      });
-    });
-  });
+  for (const target of targets || []) expectedByTarget.set(safeString(target.id), new Map());
+  if (!expectedByTarget.size) return expectedByTarget;
+  let byAssignment;
+  for (const rule of rules || []) {
+    const active = (scorers || []).filter(scorer => matchesScorer(rule, scorer));
+    if (!active.length) continue;
+    for (const clause of rule.clauses || []) {
+      if (!clause.templateConfigs.length) continue;
+      const weights = clauseWeights(rule.id, clause.templateConfigs, currentWeights);
+      let candidates;
+      let selected = targets;
+      if (clause.scopeType === 'assignments' && Array.isArray(clause.targetAssignmentIds)) {
+        byAssignment ||= groupRowsBy(targets, assignment);
+        selected = clause.targetAssignmentIds.flatMap(id => byAssignment.get(id) || []);
+      }
+      for (const target of selected) {
+        if (scoringTargets.isObject(target)) {
+          if (!scoringTargets.matchesObjectClause(clause, target)) continue;
+        } else {
+          candidates ||= eligibleScorers(clause, active);
+          const group = candidates(target);
+          if (!group) continue;
+          const scorer = rule.allowSelfAssessment ? group[0]
+            : group.find(person => safeString(person.personId) !== safeString(target.personId));
+          if (!scorer || !matchesPerson(clause, scorer, target)) continue;
+        }
+        const expected = expectedByTarget.get(safeString(target.id));
+        for (const [key, weight] of weights) expected.set(key, weight);
+      }
+    }
+  }
   return expectedByTarget;
 }
 

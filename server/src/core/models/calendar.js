@@ -12,6 +12,12 @@ const {lockOrganizationDictionaryWrites} = require('../services/dictionaryUsage'
 const {CalendarError} = recurrence;
 const sources = require('./calendarSources');
 const dedup=require('../../utils/requestDeduplication');
+const {recordChange}=require('../../utils/operationContext');
+const {toIsoUtc}=require('../../utils/dateTime');
+
+function scheduleTime(spec) {
+  return {startAt:toIsoUtc(spec.startAt),endAt:toIsoUtc(spec.endAt),allDay:spec.allDay};
+}
 const parse = value=>typeof value === 'string' ? JSON.parse(value) : value;
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 const placeholders = values=>values.map(()=>'?').join(',');
@@ -58,16 +64,16 @@ async function configuration(actor,authorize,editingRules=false) {
   return pool.withTransaction(async connection=>{
     const permissions=await authorize(connection,editingRules ? 'rules' : 'read',{action:'read',ids:[]});
     const authorization=permissions.ruleAuthorization;
-    const data=await directory.catalog(connection,actor.organizationId);
-    const stored=await rules(connection,actor.organizationId,editingRules && authorization ? authorization.scope : null);
+    const stored=editingRules ? await rules(connection,actor.organizationId,authorization && authorization.scope) : [];
     if (editingRules && authorization && !stored.length && !authorization.can('read','') && !authorization.can('create','')) throw new CalendarError('forbidden');
     const canArrange=permissions.eventAuthorization ? permissions.eventAuthorization.can('create',null) : permissions.manage;
-    const visibleRules=editingRules ? stored.map(rule=>authorization ? {...rule,canUpdate:authorization.can('update',rule.id),canDelete:authorization.can('delete',rule.id)} : rule) : [];
+    const visibleRules=stored.map(rule=>authorization ? {...rule,canUpdate:authorization.can('update',rule.id),canDelete:authorization.can('delete',rule.id)} : rule);
     const canCreate=editingRules && (!authorization || authorization.can('create',''));
     const ruleCandidates=canCreate || visibleRules.some(rule=>rule.canUpdate);
-    let allowed;
-    if (editingRules && !ruleCandidates) allowed=new Set(visibleRules.flatMap(directoryPolicy.referenceIds));
-    if (!editingRules && !canArrange) allowed=policy.allowedPeople(stored,'assign',actor,data);
+    const references=editingRules && !ruleCandidates ? new Set(visibleRules.flatMap(directoryPolicy.referenceIds)) : null;
+    const data=await directory.catalog(connection,actor.organizationId,false,references);
+    const allowed=!editingRules && !canArrange
+      ? policy.allowedPeople(await rules(connection,actor.organizationId),'assign',actor,data) : references;
     const people=data.people.filter(person=>!allowed || allowed.has(person.personId)).map(person=>({personId:person.personId,name:person.name,
       assignments:editingRules && !ruleCandidates ? [] : person.assignments.map(a=>({id:a.id,nature:a.nature,assignmentNatureName:a.assignmentNatureName,departmentId:a.departmentId,identityCategoryId:a.identityCategoryId,workGroupId:a.workGroupId,
         departmentName:a.departmentName,identityCategoryName:a.identityCategoryName,workGroupName:a.workGroupName}))}));
@@ -81,9 +87,11 @@ async function saveRule(input,actor,authorize) {
   let rule=policy.normalize(input);
   return pool.withTransaction(async connection=>{
     await authorize(connection,'rules',{action:rule.id ? 'update' : 'create',ids:[rule.id || '']});
+    let previousEnabled;
     if (rule.id) {
       const [previous]=await connection.query('SELECT * FROM calendar_rules WHERE id=? AND org_id=?',[rule.id,actor.organizationId]);
       if (!previous.length) throw new CalendarError('conflict');
+      if (previous[0].version===rule.version) previousEnabled=Boolean(previous[0].enabled);
       rule=policy.normalize(input,{audience:parse(previous[0].audience_json),targets:parse(previous[0].targets_json)});
     }
     await identity.lockActiveBusinessSubjects(connection,directoryPolicy.referenceIds(rule).map(personId=>({personId,organizationId:actor.organizationId})));
@@ -94,9 +102,13 @@ async function saveRule(input,actor,authorize) {
       const [result]=await connection.query(`UPDATE calendar_rules SET name=?,audience_json=?,targets_json=?,actions_json=?,enabled=?,version=version+1
         WHERE id=? AND org_id=? AND version=?`,values.concat([rule.id,actor.organizationId,rule.version]));
       if (result.affectedRows!==1) throw new CalendarError('conflict');
+      recordChange({entity:'calendar_rule',id:rule.id,action:'update',
+        before:{version:rule.version,enabled:previousEnabled},after:{version:rule.version+1,enabled:rule.enabled}},connection);
     } else {
       rule.id=generateId();
       await connection.query('INSERT INTO calendar_rules (name,audience_json,targets_json,actions_json,enabled,id,org_id) VALUES (?,?,?,?,?,?,?)',values.concat([rule.id,actor.organizationId]));
+      recordChange({entity:'calendar_rule',id:rule.id,action:'create',
+        before:{exists:false},after:{version:1,enabled:rule.enabled}},connection);
     }
     return (await rules(connection,actor.organizationId)).find(item=>item.id===rule.id);
   });
@@ -112,7 +124,7 @@ async function batchRules(input,actor,authorize) {
   return pool.withTransaction(async connection=>{
     await authorize(connection,'rules',{action:input.action==='delete' ? 'delete' : 'update',ids:[...versions.keys()]});
     await lockOrganizationDictionaryWrites(actor.organizationId,connection);
-    const rows=(await connection.query(`SELECT id,version FROM calendar_rules WHERE org_id=? AND id IN (${placeholders(input.rules)}) ORDER BY id FOR UPDATE`,[actor.organizationId,...versions.keys()]))[0];
+    const rows=(await connection.query(`SELECT id,version,enabled FROM calendar_rules WHERE org_id=? AND id IN (${placeholders(input.rules)}) ORDER BY id FOR UPDATE`,[actor.organizationId,...versions.keys()]))[0];
     if (rows.length!==versions.size || rows.some(row=>row.version!==versions.get(row.id))) throw new CalendarError('conflict');
     if (input.action==='enable') {
       const data=await directory.catalog(connection,actor.organizationId,true);
@@ -120,6 +132,9 @@ async function batchRules(input,actor,authorize) {
     }
     if (input.action==='delete') await connection.query(`DELETE FROM calendar_rules WHERE org_id=? AND id IN (${placeholders(rows)})`,[actor.organizationId,...versions.keys()]);
     else await connection.query(`UPDATE calendar_rules SET enabled=?,version=version+1 WHERE org_id=? AND id IN (${placeholders(rows)})`,[input.action==='enable' ? 1 : 0,actor.organizationId,...versions.keys()]);
+    for (const row of rows) recordChange({entity:'calendar_rule',id:row.id,action:input.action,
+      before:{version:row.version,enabled:Boolean(row.enabled)},after:input.action==='delete'
+        ? {exists:false} : {version:row.version+1,enabled:input.action==='enable'}},connection);
     return {count:rows.length};
   });
 }
@@ -142,17 +157,54 @@ async function related(connection,events,orgId) {
   }
   return {changes,exits};
 }
-function members(event,catalog,exits,date) {
+// 只收集本次读取涉及的私人日程创建人，目录中的姓名与任职优先。
+async function loadPrivateOwners(connection, events, catalog) {
+  const missing = new Set();
+  for (const event of events) {
+    if (event.visibility === 'private') missing.add(event.creatorPersonId);
+  }
+  const owners = new Map();
+  if (!missing.size) return owners;
+  for (const person of catalog.people) {
+    const id = person.personId;
+    if (missing.delete(id)) owners.set(id, person);
+    if (!missing.size) return owners;
+  }
+  const ids = [...missing];
+  const [rows] = await connection.query(`SELECT id AS personId,name FROM persons WHERE id IN (${placeholders(ids)})`, ids);
+  for (const row of rows) {
+    if (missing.has(row.personId)) owners.set(row.personId, { ...row, assignments: [] });
+  }
+  return owners;
+}
+// 同一日程的各场次共用人员索引，具体退出范围仍逐场按原规则判断。
+function exitLookup(exits) {
+  if (!exits || !exits.length) return null;
+  const byPerson = new Map();
+  for (const exit of exits) {
+    const rows = byPerson.get(exit.personId);
+    if (rows) rows.push(exit);
+    else byPerson.set(exit.personId, [exit]);
+  }
+  return (personId, date) => {
+    const rows = byPerson.get(personId);
+    return !!rows && policy.hasExited(rows, personId, date);
+  };
+}
+function members(event,catalog,exits,date,privateOwners) {
   if (event.visibility==='private') {
-    const owner=catalog.people.find(person=>person.personId===event.creatorPersonId)||(catalog.privateOwners||[]).find(person=>person.personId===event.creatorPersonId);
+    const owner = privateOwners ? privateOwners.get(event.creatorPersonId)
+      : catalog.people.find(person => person.personId === event.creatorPersonId)
+        || (catalog.privateOwners || []).find(person => person.personId === event.creatorPersonId);
     return [{personId:event.creatorPersonId,name:owner ? owner.name : '',assignments:owner ? owner.assignments : []}];
   }
   let selected;
   try { selected=policy.selectedAssignments(event.targets,event.creator,catalog,{dynamic:true}); }
   catch (error) { if (error instanceof CalendarError) return []; throw error; }
   const people=new Map();
+  const hasExited = exitLookup(exits);
   for (const item of selected) {
-    if (policy.hasExited(exits,item.person.personId,date)) continue;
+    if (hasExited && hasExited(item.person.personId,date)) continue;
     const person=people.get(item.person.personId)||{personId:item.person.personId,name:item.person.name,assignments:[]};
     if (item.assignment && !person.assignments.some(a=>a.id===item.assignment.id)) person.assignments.push(item.assignment);
     people.set(person.personId,person);
@@ -175,13 +227,20 @@ async function canModify(event,actor,action,data,stored,permissions) {
   }
   return permissions.eventAuthorization ? permissions.eventAuthorization.can(action,event,related) : related;
 }
+// 会话复核本来就会锁住组织。先取该锁，再查账号和目录，避免并发保存时各持有一人的锁等对方。
+async function lockEventOrganization(connection,organizationId) {
+  const [rows]=await connection.query('SELECT id FROM organizations WHERE id=? FOR UPDATE',[organizationId]);
+  if (!rows.length) throw new CalendarError('forbidden');
+}
 async function save(input,actor,authorize) {
   if (!input || !['private','organization'].includes(input.visibility) || (input.sourceKind && input.sourceKind!=='manual')) throw new CalendarError('invalidSchedule');
   return pool.withTransaction(async connection=>{
     const permissions=await authorize(connection,'read');
     await identity.lockActiveBusinessSubjects(connection,[{personId:actor.personId,organizationId:actor.organizationId,assignmentId:actor.assignmentId,requireMembership:actor.role!=='admin'}]);
     await lockOrganizationDictionaryWrites(actor.organizationId,connection);
-    const data=await directory.catalog(connection,actor.organizationId,true), stored=await rules(connection,actor.organizationId);
+    const personal=input.visibility==='private';
+    const data=await directory.catalog(connection,actor.organizationId,true,null,personal ? actor.personId : null);
+    const stored=personal ? [] : await rules(connection,actor.organizationId);
     const event=input.id ? await load(connection,input.id,actor.organizationId,true) : null;
     if (event && (event.status!=='active' || event.version!==input.version)) throw new CalendarError('conflict');
     if (event && event.sourceKind!=='manual') throw new CalendarError('sourceReadOnly');
@@ -206,6 +265,8 @@ async function save(input,actor,authorize) {
         VALUES (?,?,?,?,?,?,?)`,[id,actor.organizationId,actor.personId,JSON.stringify(actorSnapshot(actor,data)),input.visibility,JSON.stringify(spec),JSON.stringify(targets)]);
       const response={id,version:1};
       await dedup.complete(connection,Object.assign({},request,claim),response);
+      recordChange({entity:'calendar_event',id,action:'create',before:{exists:false},
+        after:{version:1,status:'active',scope:'series',...scheduleTime(spec),participantCount:selected.length}},connection);
       return response;
     }
     if (event.visibility!==input.visibility) throw new CalendarError('invalidSchedule');
@@ -224,18 +285,26 @@ async function save(input,actor,authorize) {
         [generateId(),actor.organizationId,event.id,input.occurrenceDate,scope,'update',JSON.stringify(spec),event.version+1]);
       await connection.query('UPDATE calendar_events SET version=version+1 WHERE id=? AND org_id=?',[event.id,actor.organizationId]);
     }
+    // 单次或后续安排可能已有例外时间，系列起点不能冒充原本次时间。
+    recordChange({entity:'calendar_event',id:event.id,action:'update',
+      before:{version:event.version,scope,...(scope==='series'?scheduleTime(event.spec):{})},
+      after:{version:event.version+1,scope,...scheduleTime(spec)}},connection);
     return {id:event.id,version:event.version+1};
   });
 }
 async function listForActor(connection,actor,input,permissions={}) {
   const window=recurrence.normalizeWindow(input.from,input.to);
-  const rows=(await connection.query(`SELECT * FROM calendar_events WHERE org_id=? AND (visibility='organization' OR creator_person_id=?) ORDER BY created_at,id`,[actor.organizationId,actor.personId]))[0];
+  const rows=(await connection.query(`SELECT * FROM calendar_events WHERE org_id=? AND status='active'
+    AND (visibility='organization' OR creator_person_id=?) ORDER BY created_at,id`,[actor.organizationId,actor.personId]))[0];
+  if (!rows.length) return [];
   const events=rows.map(decode), data=await directory.catalog(connection,actor.organizationId);
-  const privateIds=[...new Set(events.filter(event=>event.visibility==='private'&&!data.people.some(person=>person.personId===event.creatorPersonId)).map(event=>event.creatorPersonId))];
-  data.privateOwners=privateIds.length?(await connection.query(`SELECT id AS personId,name FROM persons WHERE id IN (${placeholders(privateIds)})`,privateIds))[0].map(person=>({...person,assignments:[]})):[];
+  const privateOwners = await loadPrivateOwners(connection, events, data);
   const stored=await rules(connection,actor.organizationId), linked=await related(connection,events,actor.organizationId);
   const offset=await timezone(connection), external=await sources.read(connection,events,actor.organizationId,offset,input.from,input.to);
-  const historyRows=(await connection.query('SELECT event_id,occurrence_date,spec_json,participants_json FROM calendar_occurrence_records WHERE org_id=? AND ((starts_at<? AND ends_at>?) OR (event_id=? AND occurrence_date=?))',[actor.organizationId,new Date(window.end),new Date(window.start),input.detailId||'',input.occurrenceDate||'1000-01-01']))[0];
+  const historyRows=(await connection.query(`SELECT event_id,occurrence_date,spec_json,participants_json
+    FROM calendar_occurrence_records WHERE org_id=? AND event_id IN (?)
+    AND ((starts_at<? AND ends_at>?) OR (event_id=? AND occurrence_date=?))`,
+    [actor.organizationId,events.map(event=>event.id),new Date(window.end),new Date(window.start),input.detailId||'',input.occurrenceDate||'1000-01-01']))[0];
   const history=new Map();
   for(const row of historyRows){const group=history.get(row.event_id)||new Map();group.set(row.occurrence_date,{spec:parse(row.spec_json),participants:parse(row.participants_json)});history.set(row.event_id,group);}
   const result=[];
@@ -253,14 +322,22 @@ async function listForActor(connection,actor,input,permissions={}) {
       if((linked.changes.get(event.id)||[]).some(change=>change.action==='cancel'&&occurrences.applies(change,date)))continue;
       const index=instances.findIndex(item=>item.occurrenceDate===date);if(index>=0)instances[index]=record.spec;else instances.push(record.spec);
     }
-    const baseParticipants=members(event,data,[],null);
+    // 先合并跨窗口详情和已存场次。没有场次时，无需为这条日程展开组织目录。
+    if (!instances.length) continue;
+    let baseParticipants;
+    const hasExited = exitLookup(linked.exits.get(event.id));
     const canUpdate=await canModify(event,actor,'update',data,stored,permissions);
     const canCancel=await canModify(event,actor,'cancel',data,stored,permissions);
     for (const item of instances) {
       if (!direct && (Date.parse(item.startAt)>=window.end || Date.parse(item.endAt)<=window.start)) continue;
       // 已结束且没有当时名单的组织活动不能按现岗位补造历史访问权。
       if(event.visibility==='organization'&&Date.parse(item.endAt)<Date.now()&&!recorded.has(item.occurrenceDate))continue;
-      const participants=(recorded.has(item.occurrenceDate)?recorded.get(item.occurrenceDate).participants:baseParticipants).filter(person=>!policy.hasExited(linked.exits.get(event.id)||[],person.personId,item.occurrenceDate));
+      const snapshot = recorded.get(item.occurrenceDate);
+      if (!snapshot && !baseParticipants) baseParticipants = members(event, data, [], null, privateOwners);
+      const roster = snapshot ? snapshot.participants : baseParticipants;
+      const participants = hasExited
+        ? roster.filter(person => !hasExited(person.personId, item.occurrenceDate))
+        : roster;
       const attending=participants.some(person=>person.personId===actor.personId);
       if(event.sourceKind!=='manual' && permissions.sourceAuthorization){
         const decision=permissions.sourceAuthorization(event.sourceKind,'read',event.sourceId,attending);
@@ -309,6 +386,10 @@ async function mutate(input,actor,authorize) {
         [generateId(),actor.organizationId,event.id,input.occurrenceDate,input.scope,'cancel',event.version+1]);
     }
     await connection.query('UPDATE calendar_events SET version=version+1 WHERE id=? AND org_id=?',[event.id,actor.organizationId]);
+    const flag=input.action==='leave'?'attending':'active';
+    recordChange({entity:'calendar_event',id:event.id,action:input.action,
+      before:{version:event.version,scope:input.scope,[flag]:true,startAt:item.startAt,endAt:item.endAt},
+      after:{version:event.version+1,scope:input.scope,[flag]:false}},connection);
     return {id:event.id,version:event.version+1};
   });
 }
@@ -333,11 +414,15 @@ async function savePreparedParticipants(connection,input,actor,prepared) {
     if (existing) {
       if (existing.version!==input.version) throw new CalendarError('conflict');
       await connection.query('UPDATE calendar_events SET targets_json=?,version=version+1 WHERE id=? AND org_id=?',[JSON.stringify(targets),existing.id,actor.organizationId]);
+      recordChange({entity:'calendar_event',id:existing.id,action:'participants',
+        before:{version:existing.version},after:{version:existing.version+1,targetCount:targets.length,participantCount:selected.length}},connection);
       return {id:existing.id,version:existing.version+1};
     }
     const id=generateId(),spec={timezoneOffset:await timezone(connection),reminders:[15]};
     await connection.query(`INSERT INTO calendar_events (id,org_id,creator_person_id,creator_context_json,visibility,source_kind,source_id,spec_json,targets_json)
       VALUES (?,?,?,?,?,?,?,?,?)`,[id,actor.organizationId,actor.personId,JSON.stringify(actorSnapshot(actor,data)),'organization',input.sourceKind,input.sourceId,JSON.stringify(spec),JSON.stringify(targets)]);
+    recordChange({entity:'calendar_event',id,action:'participants',
+      before:{exists:false},after:{version:1,targetCount:targets.length,participantCount:selected.length}},connection);
     return {id,version:1};
 }
 async function saveParticipants(input,actor,authorize) {
@@ -367,10 +452,10 @@ async function getParticipants(input,actor,authorize) {
     if (!row && !canRead && !access.emptyVisible) throw new CalendarError('forbidden');
     if (!row && (!canEdit || input.edit!==true)) return {id:null,version:0,canEdit,targets:[],participants:[]};
     const catalog=await directory.catalog(connection,actor.organizationId);
-    const metadata=canEdit && input.edit===true ? Object.assign(participantMetadata(catalog),{timezoneOffset:await timezone(connection)}) : {};
+    const offset=await timezone(connection);
+    const metadata=canEdit && input.edit===true ? Object.assign(participantMetadata(catalog),{timezoneOffset:offset}) : {};
     if (!row) return Object.assign(metadata,{id:null,version:0,canEdit,targets:[{type:'self'}],participants:[]});
     const event=decode(row), linked=await related(connection,[event],actor.organizationId);
-    const offset=await timezone(connection);
     const sourceDate=await sources.occurrenceDate(connection,input.sourceKind,input.sourceId,actor.organizationId,offset);
     const date=input.sourceKind==='venue_booking'?sourceDate:(input.occurrenceDate||sourceDate);
     recurrence.dateParts(date);
@@ -387,4 +472,4 @@ async function getParticipants(input,actor,authorize) {
     return Object.assign(metadata,{id:event.id,version:event.version,canEdit,targets:canEdit?event.targets:[],participants:publicMembers(participants,actor.organizationId)});
   });
 }
-module.exports={configuration,saveRule,batchRules,save,list,mutate,saveParticipants,prepareParticipants,savePreparedParticipants,participantMetadata,getParticipants,listForActor,load,related,members,publicMembers,canModify,rules,decode,timezone,validId,actorSnapshot};
+module.exports={lockEventOrganization,configuration,saveRule,batchRules,save,list,mutate,saveParticipants,prepareParticipants,savePreparedParticipants,participantMetadata,getParticipants,listForActor,load,related,loadPrivateOwners,members,publicMembers,canModify,rules,decode,timezone,validId,actorSnapshot};

@@ -2,6 +2,11 @@ const localeCopy = require('../../../locales/zh-CN/generated/modules/audit/model
 const pool = require('../../../config/db');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const { getColumns, requireSnapshotColumns } = require('../services/auditSchemaCapabilities');
+const changes = require('../../../core/models/operationRows').trackLockedRows('audit_submission');
+
+// 我的申请、管理列表和审批历史共用展示字段。提交任职快照只参与筛选。
+const LIST_COLUMNS = `s.id, s.submission_number, s.title, s.description, s.type, s.status,
+  s.submitted_by, s.current_step_index, s.created_at, s.updated_at`;
 
 async function getBySubmitter(hrId) {
   const orgId = await getCurrentOrgId();
@@ -17,7 +22,7 @@ async function getAll(filters = {}, connection = pool, activeSession, options = 
   const scope = activeSession ? activeSession.queryScope({ resourceType: 'audit.submissions', organization: 's.org_id', id: 's.id' }, 'audit.submissions.read',
     { businessGranted: options.ownAssignment === true && Boolean(filters.submittedBy && filters.submittedAssignmentId) })
     : { sql: 's.org_id=?', params: [orgId] };
-  let sql = 'SELECT s.* FROM audit_submissions s WHERE s.org_id=? AND (' + scope.sql + ')';
+  let sql = `SELECT ${LIST_COLUMNS} FROM audit_submissions s WHERE s.org_id=? AND (${scope.sql})`;
   const params = [orgId, ...scope.params];
 
   if (filters.status) {
@@ -107,7 +112,7 @@ async function getOwnHistory(assignmentId, limit, offset, reference) {
     const activeSession = await ownReadSession(connection, organizationId, reference);
     const scope = activeSession ? activeSession.queryScope({ resourceType: 'audit.submissions', organization: 's.org_id', id: 's.id' },
       'audit.submissions.read', { businessGranted: true }) : { sql: '1=1', params: [] };
-    const [rows] = await connection.query(`SELECT s.*, MAX(e.created_at) AS my_last_action_at
+    const [rows] = await connection.query(`SELECT ${LIST_COLUMNS}, MAX(e.created_at) AS my_last_action_at
       FROM audit_submissions s JOIN audit_events e ON s.id=e.submission_id
       LEFT JOIN audit_submission_steps handled_step ON handled_step.submission_id=e.submission_id
         AND handled_step.sort_order=e.step_index AND handled_step.round=COALESCE(e.round,1) AND handled_step.org_id=e.org_id
@@ -153,7 +158,7 @@ async function countOwnUnread(hrId, assignmentId, reference) {
   });
 }
 
-async function markOwnRead(hrId, assignmentId, reference, submissionId = null) {
+async function markOwnRead(hrId, assignmentId, reference, submissionId = null, readState = null) {
   const organizationId = await getCurrentOrgId();
   return pool.withTransaction(async connection => {
     const activeSession = await ownReadSession(connection, organizationId, reference);
@@ -161,9 +166,13 @@ async function markOwnRead(hrId, assignmentId, reference, submissionId = null) {
     if (submissionId) {
       scope.sql += ' AND s.id=?';
       scope.params.push(submissionId);
-      const [rows] = await connection.query(`SELECT s.id FROM audit_submissions s WHERE s.org_id=? AND (${scope.sql}) FOR UPDATE`,
+      const [rows] = await connection.query(`SELECT s.id,s.status,s.current_step_index FROM audit_submissions s WHERE s.org_id=? AND (${scope.sql}) FOR UPDATE`,
         [organizationId, ...scope.params]);
       if (!rows.length) throw require('../../../core/services/authorizationError').authorizationError('authorization_forbidden');
+      // 授权后在同一行锁内核对详情实际展示的状态和步骤，不能替尚未看过的新进度标记已读。
+      if (readState && (rows[0].status !== readState.status || rows[0].current_step_index !== readState.currentStepIndex)) {
+        return false;
+      }
     }
     // 在同一事务中读取已授权申请的状态并写入游标，不分页、不逐条往返数据库。
     await connection.query(`INSERT INTO audit_read_cursors
@@ -171,6 +180,7 @@ async function markOwnRead(hrId, assignmentId, reference, submissionId = null) {
       SELECT ?,s.id,s.org_id,s.status,s.current_step_index,NOW() FROM audit_submissions s WHERE ${scope.sql}
       ON DUPLICATE KEY UPDATE last_read_status=VALUES(last_read_status),
         last_read_step_index=VALUES(last_read_step_index),read_at=VALUES(read_at)`, [hrId, ...scope.params]);
+    return true;
   });
 }
 
@@ -180,6 +190,11 @@ async function getByIdForUpdate(id, conn) {
     'SELECT * FROM audit_submissions WHERE id = ? AND org_id = ? FOR UPDATE',
     [id, orgId]
   );
+  const row = rows[0];
+  if (row) changes.remember(conn, id, {
+    status: row.status, type: row.type, currentStepIndex: row.current_step_index,
+    rejectStep: row.previous_reject_step_index
+  });
   return rows[0] || null;
 }
 
@@ -268,6 +283,8 @@ async function create(id, data, conn) {
     `INSERT INTO audit_submissions (${columns.join(', ')}, org_id) VALUES (${placeholders}, ?)`,
     values.concat(orgId)
   );
+  changes.created(db, id, { status: status || 'draft', type: type || 'template',
+    currentStepIndex: currentStepIndex !== undefined ? currentStepIndex : 0, rejectStep: null });
 }
 
 async function update(id, data, conn) {
@@ -317,7 +334,8 @@ async function update(id, data, conn) {
 
   if (fields.length === 0) return;
   params.push(id, orgId);
-  await db.query(`UPDATE audit_submissions SET ${fields.join(', ')} WHERE id = ? AND org_id = ?`, params);
+  const [result] = await db.query(`UPDATE audit_submissions SET ${fields.join(', ')} WHERE id = ? AND org_id = ?`, params);
+  changes.updated(db, id, result, 'update', { status, type, currentStepIndex, rejectStep: previousRejectStepIndex });
 }
 
 async function remove(id) {

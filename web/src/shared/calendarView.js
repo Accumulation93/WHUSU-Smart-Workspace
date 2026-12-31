@@ -28,6 +28,30 @@ function days(selected,mode,offset,items,today) {
   }
   return output;
 }
+// 条长比较屏幕上的六周。标题只统计所选自然月，跨日项在覆盖的每一天各计一次。
+function monthGrid(days, selected, copy) {
+  let total = 0, occupied = 0, gridPeak = 0;
+  for (const day of days) {
+    const count = day.items.length;
+    gridPeak = Math.max(gridPeak, count);
+    if (day.outside) continue;
+    total += 1;
+    if (count) occupied += 1;
+  }
+  const cells = days.map(day => {
+    const count = day.items.length;
+    return Object.assign({}, day, {
+      markerWidth: gridPeak ? 100 * count / gridPeak : 0,
+      accessibleLabel: copy.calendarDayLabel.replace('{date}', day.date).replace('{count}', String(count))
+    });
+  });
+  return {
+    cells,
+    summary: {
+      days: copy.monthScheduleDays.replace('{month}', selected.slice(0, 7)).replace('{days}', String(occupied)).replace('{total}', String(total))
+    }
+  };
+}
 function blank(selected) {
   return {title:'',description:'',location:'',startDate:selected,endDate:selected,startTime:'09:00',endTime:'10:00',allDay:false,
     recurrence:{frequency:'none',interval:1,weekdays:[]},visibility:'private',targets:[{type:'self'}],reminders:[15],scope:'series'};
@@ -118,7 +142,7 @@ function participantSourceSummary(clause, metadata, copy, relations) {
   });
   return lines.length ? lines : [copy.participantScopeEmpty];
 }
-const sharedModule = Object.freeze({ addDays, period, move, days, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary });
+const sharedModule = Object.freeze({ addDays, period, move, days, monthGrid, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary });
 
-export { addDays, period, move, days, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary };
+export { addDays, period, move, days, monthGrid, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary };
 export default sharedModule;

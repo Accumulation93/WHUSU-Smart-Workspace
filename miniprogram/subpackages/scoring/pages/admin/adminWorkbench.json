@@ -2,6 +2,8 @@
   "component": true,
   "usingComponents": {
     "field-note": "/components/field-note/field-note",
+    "metric-board": "/components/metric-board/metric-board",
+    "insight-board": "/components/insight-board/insight-board",
     "approval-conditions": "/components/approval-conditions/approval-conditions",
     "objective-panel": "/components/objective-panel/objective-panel",
     "audit-condition-chips": "/subpackages/scoring/pages/admin/components/auditConditionChips/auditConditionChips",

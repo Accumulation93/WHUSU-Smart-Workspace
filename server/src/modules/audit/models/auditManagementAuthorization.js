@@ -3,14 +3,15 @@
 const { requireLegacyWrite } = require('../../../core/models/authorizationBusinessRoute');
 const { authorizationError } = require('../../../core/services/authorizationError');
 
-async function session(connection, organizationId, reference) {
+async function session(connection, organizationId, reference, options = {}) {
   if (!reference) {
     await requireLegacyWrite(connection, organizationId);
     return null;
   }
   if (reference.organizationId !== organizationId) throw authorizationError('authorization_forbidden');
   const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
-  const result = await createAuthorizationSession(connection, reference, { lock: true });
+  // 只有独立的详情读取事务使用一致性快照。管理及写入路径保持原有行锁。
+  const result = await createAuthorizationSession(connection, reference, { lock: options.readOnly !== true });
   if (result.mode !== 'enforced') throw authorizationError('authorization_forbidden');
   return result;
 }

@@ -10,6 +10,7 @@ const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
 const { createResultError, getErrorText } = require('../../../../../utils/api');
 
 module.exports = Behavior({
+  behaviors: [require('../../../../../utils/operationEvents').use('deleteWorkGroup editWorkGroup onWorkGroupDepartmentChange saveWorkGroup startCreateWorkGroup')],
   methods: {
     async loadWorkGroupList() {
       const management = this.data.authorizationEnforced && this.data.activeTab === 'workGroups';

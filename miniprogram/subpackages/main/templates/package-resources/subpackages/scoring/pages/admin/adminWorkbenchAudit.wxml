@@ -1,236 +1,236 @@
 <wxs module="fmt" src="../../../../../../../../utils/copyFormat.wxs"></wxs>
-    <view class="section-stack" wx:if="{{activeTab === 'auditTemplates'}}">
-      <view wx:if="{{loadingMap.auditTemplateDirectory || auditTemplateDirectoryError}}" class="list-card">
-        <app-loading wx:if="{{loadingMap.auditTemplateDirectory}}" compact="{{true}}" />
-        <view wx:else class="empty-inline">
-          <view>{{auditTemplateDirectoryError}}</view>
-          <button class="secondary-btn ui-motion-button" bindtap="loadAuditEditorData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{auditFeedbackCopy.retryAction}}</button>
-        </view>
-      </view>
-      <view class="edit-box" wx:if="{{authorizationEnforced ? (auditTemplateDirectoryReady && (auditTemplateForm.id ? actionCapabilities['audit.templates.update'] : actionCapabilities['audit.templates.create'])) : (isSuperAdmin || user.permissions['audit.templates'])}}">
-        <view class="list-title">{{auditTemplateForm.id ? localeCopy.copy_67f4dcc157 : localeCopy.copy_996309f45d}}</view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_53adcabdff}}</view>
-          <input bindtouchstart="onPageFieldTouch" class="field-input" data-field="name" bindinput="onAuditTemplateFieldInput" value="{{auditTemplateForm.name}}" placeholder="{{localeCopy.copy_6479e33014}}" adjust-position="{{false}}" cursor-spacing="24" id="page-audit-name" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
-        </view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_e53f7aae11}}</view>
-          <textarea bindtouchstart="onPageFieldTouch" class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onAuditTemplateFieldInput" value="{{auditTemplateForm.description}}" placeholder="{{localeCopy.copy_87fcf63dd5}}" adjust-position="{{false}}" cursor-spacing="24" id="page-audit-description" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" />
+<view class="section-stack" wx:if="{{activeTab === 'auditTemplates'}}">
+<view wx:if="{{loadingMap.auditTemplateDirectory || auditTemplateDirectoryError}}" class="list-card">
+<app-loading wx:if="{{loadingMap.auditTemplateDirectory}}" compact="{{true}}" />
+<view wx:else class="empty-inline">
+<view>{{auditTemplateDirectoryError}}</view>
+<button class="secondary-btn ui-motion-button" bindtap="loadAuditEditorData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{auditFeedbackCopy.retryAction}}</button>
+</view>
+</view>
+<view class="edit-box" wx:if="{{authorizationEnforced ? (auditTemplateDirectoryReady && (auditTemplateForm.id ? actionCapabilities['audit.templates.update'] : actionCapabilities['audit.templates.create'])) : (isSuperAdmin || user.permissions['audit.templates'])}}">
+<view class="list-title">{{auditTemplateForm.id ? localeCopy.copy_67f4dcc157 : localeCopy.copy_996309f45d}}</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_53adcabdff}}</view>
+<input bindtouchstart="onPageFieldTouch" class="field-input" data-field="name" bindinput="onAuditTemplateFieldInput" value="{{auditTemplateForm.name}}" placeholder="{{localeCopy.copy_6479e33014}}" adjust-position="{{false}}" cursor-spacing="24" id="page-audit-name" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
+</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_e53f7aae11}}</view>
+<textarea bindtouchstart="onPageFieldTouch" class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onAuditTemplateFieldInput" value="{{auditTemplateForm.description}}" placeholder="{{localeCopy.copy_87fcf63dd5}}" adjust-position="{{false}}" cursor-spacing="24" id="page-audit-description" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" />
         </view>
 
       <!-- Starter Conditions (multi-condition OR-ed) -->
       <view class="list-card nested-card audit-condition-card">
-        <view class="list-title">{{localeCopy.copy_e47b779507}}</view>
-        <view class="list-item" wx:for="{{auditTemplateForm.starterConditions}}" wx:key="index" wx:for-item="cond">
-          <view class="list-main">
-            <approval-conditions value="{{cond._starterView}}" show-group-title="{{false}}" />
-          </view>
-          <view class="list-actions card-actions card-actions--inline">
-            <text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" bindtap="openStarterConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-            <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" bindtap="removeStarterCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
-          </view>
-        </view>
-        <view class="empty-inline ui-dialog-inset" wx:if="{{!auditTemplateForm.starterConditions.length}}">{{localeCopy.copy_ea0c75f8dd}}</view>
-        <view class="button-row ui-dialog-inset">
-          <button class="secondary-btn ui-motion-button" bindtap="openStarterConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0e1e3fca77}}</button>
+<view class="list-title">{{localeCopy.copy_e47b779507}}</view>
+<view class="list-item" wx:for="{{auditTemplateForm.starterConditions}}" wx:key="index" wx:for-item="cond">
+<view class="list-main">
+<approval-conditions value="{{cond._starterView}}" show-group-title="{{false}}" />
+</view>
+<view class="list-actions card-actions card-actions--inline">
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" bindtap="openStarterConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" bindtap="removeStarterCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+</view>
+</view>
+<view class="empty-inline ui-dialog-inset" wx:if="{{!auditTemplateForm.starterConditions.length}}">{{localeCopy.copy_ea0c75f8dd}}</view>
+<view class="button-row ui-dialog-inset">
+<button class="secondary-btn ui-motion-button" bindtap="openStarterConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0e1e3fca77}}</button>
         </view>
       </view>
 
         <view class="list-title audit-section-title">{{fmt.one(localeCopy.approvalSteps, auditTemplateForm.steps.length)}}</view>
-        <view class="list-item audit-template-form-step" wx:for="{{auditTemplateForm.steps}}" wx:key="index">
-          <view class="list-main">
-            <view class="list-name">{{item.name || fmt.one(localeCopy.stepNumber, index + 1)}} — {{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
-            <view class="list-desc" wx:if="{{item.allowApproverDesignation}}">{{index === 0 ? localeCopy.copy_1af11a9ca5 : localeCopy.copy_5b18d7f5ee}}</view>
-            <audit-condition-chips conditions="{{item.conditions}}" />
-          </view>
-          <view class="list-actions card-actions card-actions--inline">
-            <text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" bindtap="openAuditTemplateStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-            <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" bindtap="removeAuditTemplateStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
-          </view>
-        </view>
-        <view class="button-row compact-row">
-          <button class="secondary-btn ui-motion-button" bindtap="openAuditTemplateStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9595c13a29}}</button>
-        </view>
-        <view class="button-row ui-action-pair audit-button-row--spaced">
-          <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveAuditTemplate}}" bindtap="saveAuditFlowTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveAuditTemplate}}" />{{localeCopy.copy_c34e8a16c0}}</button>
-          <button class="secondary-btn ui-motion-button" bindtap="startCreateAuditTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1f48adb58b}}</button>
+<view class="list-item audit-template-form-step" wx:for="{{auditTemplateForm.steps}}" wx:key="index">
+<view class="list-main">
+<view class="list-name">{{item.name || fmt.one(localeCopy.stepNumber, index + 1)}} — {{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
+<view class="list-desc" wx:if="{{item.allowApproverDesignation}}">{{index === 0 ? localeCopy.copy_1af11a9ca5 : localeCopy.copy_5b18d7f5ee}}</view>
+<audit-condition-chips conditions="{{item.conditions}}" />
+</view>
+<view class="list-actions card-actions card-actions--inline">
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" bindtap="openAuditTemplateStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" bindtap="removeAuditTemplateStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+</view>
+</view>
+<view class="button-row compact-row">
+<button class="secondary-btn ui-motion-button" bindtap="openAuditTemplateStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9595c13a29}}</button>
+</view>
+<view class="button-row ui-action-pair audit-button-row--spaced">
+<button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveAuditTemplate}}" bindtap="saveAuditFlowTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveAuditTemplate}}" />{{localeCopy.copy_c34e8a16c0}}</button>
+<button class="secondary-btn ui-motion-button" bindtap="startCreateAuditTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1f48adb58b}}</button>
         </view>
       </view>
 
       <view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.templates.read']}}">
-        <view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
-        <view wx:if="{{auditTemplateLoadError && !loadingMap.auditTemplates}}" class="empty-inline">
-          <view>{{auditTemplateLoadError}}</view>
-          <button class="secondary-btn ui-motion-button" bindtap="loadAuditFlowTemplates" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{auditFeedbackCopy.retryAction}}</button>
-        </view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
-          <view class="card-loading-overlay" wx:if="{{loadingMap.auditTemplates}}"><app-loading compact="{{true}}" /></view>
-          <block wx:else>
-          <view class="list-item audit-template-list-item" wx:for="{{auditFlowTemplates}}" wx:key="id">
-            <view class="audit-template-header">
-              <view class="audit-template-toggle ui-motion-card" data-id="{{item.id}}" bindtap="toggleAuditTemplateExpand" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                <view class="list-main">
-                  <view class="audit-template-heading">
-                    <view class="list-name">{{item.name}}</view>
-                    <text class="list-desc">{{fmt.one(localeCopy.stepCountLabel, item.stepCount)}}</text>
-                  </view>
-                  <view class="list-desc" wx:if="{{item.description}}">{{item.description}}</view>
-                </view>
-              </view>
-              <view class="list-actions card-actions card-actions--inline">
-                <text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" catchtap="toggleAuditTemplateExpand" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditExpandedTemplateId === item.id ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</text>
-              </view>
-            </view>
-            <view class="list-actions audit-template-actions card-actions">
-              <text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? (auditTemplateDirectoryReady && actionCapabilities['audit.templates.update']) : (isSuperAdmin || user.permissions['audit.templates'])}}" catchtap="editAuditTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-              <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.templates.delete'] : (isSuperAdmin || user.permissions['audit.templates.delete'])}}" catchtap="deleteAuditFlowTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+<view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
+<view wx:if="{{auditTemplateLoadError && !loadingMap.auditTemplates}}" class="empty-inline">
+<view>{{auditTemplateLoadError}}</view>
+<button class="secondary-btn ui-motion-button" bindtap="loadAuditFlowTemplates" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{auditFeedbackCopy.retryAction}}</button>
+</view>
+<scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+<view class="card-loading-overlay" wx:if="{{loadingMap.auditTemplates}}"><app-loading compact="{{true}}" /></view>
+<block wx:else>
+<view class="list-item audit-template-list-item" wx:for="{{auditFlowTemplates}}" wx:key="id">
+<view class="audit-template-header">
+<view class="audit-template-toggle ui-motion-card" data-id="{{item.id}}" bindtap="toggleAuditTemplateExpand" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<view class="list-main">
+<view class="audit-template-heading">
+<view class="list-name">{{item.name}}</view>
+<text class="list-desc">{{fmt.one(localeCopy.stepCountLabel, item.stepCount)}}</text>
+</view>
+<view class="list-desc" wx:if="{{item.description}}">{{item.description}}</view>
+</view>
+</view>
+<view class="list-actions card-actions card-actions--inline">
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" catchtap="toggleAuditTemplateExpand" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditExpandedTemplateId === item.id ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</text>
+</view>
+</view>
+<view class="list-actions audit-template-actions card-actions">
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? (auditTemplateDirectoryReady && actionCapabilities['audit.templates.update']) : (isSuperAdmin || user.permissions['audit.templates'])}}" catchtap="editAuditTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.templates.delete'] : (isSuperAdmin || user.permissions['audit.templates.delete'])}}" catchtap="deleteAuditFlowTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
             </view>
             <!-- Expanded steps preview with bubble chips -->
             <view wx:if="{{auditExpandedTemplateId === item.id}}" class="audit-template-expanded">
-              <view wx:for="{{item.steps}}" wx:for-item="step" wx:for-index="si" wx:key="si" class="audit-template-step-preview">
-                <view class="audit-template-step-head">
-                  <text class="audit-step-index">{{fmt.one(localeCopy.stepNumber, si + 1)}}</text>
-                  <text class="audit-step-action">{{step.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (step.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (step.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (step.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</text>
-                </view>
-                <audit-condition-chips conditions="{{step._resolvedConditions}}" preview="{{true}}" />
-              </view>
-              <view class="audit-empty-muted" wx:if="{{!item.steps || !item.steps.length}}">{{localeCopy.copy_98f2a2c9dc}}</view>
-            </view>
-          </view>
-          <view class="empty-inline" wx:if="{{!auditTemplateLoadError && !auditFlowTemplates.length}}">{{localeCopy.copy_c3ee16b49e}}</view>
+<view wx:for="{{item.steps}}" wx:for-item="step" wx:for-index="si" wx:key="si" class="audit-template-step-preview">
+<view class="audit-template-step-head">
+<text class="audit-step-index">{{fmt.one(localeCopy.stepNumber, si + 1)}}</text>
+<text class="audit-step-action">{{step.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (step.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (step.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (step.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</text>
+</view>
+<audit-condition-chips conditions="{{step._resolvedConditions}}" preview="{{true}}" />
+</view>
+<view class="audit-empty-muted" wx:if="{{!item.steps || !item.steps.length}}">{{localeCopy.copy_98f2a2c9dc}}</view>
+</view>
+</view>
+<view class="empty-inline" wx:if="{{!auditTemplateLoadError && !auditFlowTemplates.length}}">{{localeCopy.copy_c3ee16b49e}}</view>
           </block>
         </scroll-view>
-      </view>
-      <view class="list-card" wx:elif="{{!actionCapabilities['audit.templates.create'] || !actionCapabilities['audit.templateCandidates.read']}}">
-        <view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
-        <view class="empty-inline">{{auditListDenied}}</view>
+</view>
+<view class="list-card" wx:elif="{{!actionCapabilities['audit.templates.create'] || !actionCapabilities['audit.templateCandidates.read']}}">
+<view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
+<view class="empty-inline">{{auditListDenied}}</view>
       </view>
 
       <!-- Step editor popup (condition-based) -->
       <viewport-portal wx:if="{{auditTemplateStepEditorVisible}}" keyboard-height="{{dialogBodyInset.auditStep || 0}}">
-      <view class="popup-mask ui-overlay" wx:if="{{auditTemplateStepEditorVisible}}" bindtap="closeAuditTemplateStepEditor">
-        <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-        <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid audit-step-dialog" catchtap="noop">
-          <view class="popup-header ui-dialog-header"><view class="popup-title">{{auditTemplateStepForm.editingIndex >= 0 ? localeCopy.copy_16fc906860 : localeCopy.copy_b79428bf57}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeAuditTemplateStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-          <scroll-view id="kb-auditStep" scroll-top="{{dialogFieldScroll.auditStep}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill audit-step-scroll ui-dialog-scroll--natural">
-            <view class="ui-dialog-stack audit-step-body-content ui-dialog-scroll-content">
-            <block wx:if="{{!auditStepConditionEditorVisible}}">
+<view class="popup-mask ui-overlay" wx:if="{{auditTemplateStepEditorVisible}}" bindtap="closeAuditTemplateStepEditor">
+<view class="ui-overlay-blocker" catchtouchmove="noop"></view>
+<view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid audit-step-dialog" catchtap="noop">
+<view class="popup-header ui-dialog-header"><view class="popup-title">{{auditTemplateStepForm.editingIndex >= 0 ? localeCopy.copy_16fc906860 : localeCopy.copy_b79428bf57}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeAuditTemplateStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+<scroll-view id="kb-auditStep" scroll-top="{{dialogFieldScroll.auditStep}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill audit-step-scroll ui-dialog-scroll--natural">
+<view class="ui-dialog-stack audit-step-body-content ui-dialog-scroll-content">
+<block wx:if="{{!auditStepConditionEditorVisible}}">
             <!-- Step name -->
             <view class="field ui-dialog-inset">
-              <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-              <input id="field-auditStep-10" data-kb="auditStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{auditTemplateStepForm.name}}" data-field="name" bindinput="onAuditTemplateStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+<view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
+<input id="field-auditStep-10" data-kb="auditStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{auditTemplateStepForm.name}}" data-field="name" bindinput="onAuditTemplateStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <!-- Conditions list -->
             <view class="list-title ui-dialog-inset">{{localeCopy.copy_28542c7241}}</view>
-            <view class="list-item" wx:for="{{auditTemplateStepForm.conditions}}" wx:key="index" wx:for-item="cond">
-              <view class="list-main">
-                <approval-conditions value="{{cond._approvalView}}" show-group-title="{{false}}" />
-              </view>
-              <view class="list-actions card-actions card-actions--inline">
-                <text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" catchtap="openStepConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" catchtap="removeStepCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
-              </view>
-            </view>
-            <view class="empty-inline ui-dialog-inset" wx:if="{{!auditTemplateStepForm.conditions.length}}">{{localeCopy.copy_df74a9927e}}</view>
+<view class="list-item" wx:for="{{auditTemplateStepForm.conditions}}" wx:key="index" wx:for-item="cond">
+<view class="list-main">
+<approval-conditions value="{{cond._approvalView}}" show-group-title="{{false}}" />
+</view>
+<view class="list-actions card-actions card-actions--inline">
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{index}}" catchtap="openStepConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-index="{{index}}" catchtap="removeStepCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+</view>
+</view>
+<view class="empty-inline ui-dialog-inset" wx:if="{{!auditTemplateStepForm.conditions.length}}">{{localeCopy.copy_df74a9927e}}</view>
 
             <!-- Add condition button -->
             <view class="button-row ui-dialog-inset">
-              <button class="secondary-btn ui-motion-button" catchtap="openStepConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_d3da0e164a}}</button>
+<button class="secondary-btn ui-motion-button" catchtap="openStepConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_d3da0e164a}}</button>
             </view>
 
             <!-- Action type -->
             <view class="field ui-dialog-inset">
-              <view class="field-label">{{localeCopy.copy_6ce8bf8393}}</view>
-              <picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,auditSigningCopy.either]}}" value="{{auditTemplateStepForm.actionType === 'pass' ? 0 : (auditTemplateStepForm.actionType === 'sign' ? 1 : (auditTemplateStepForm.actionType === 'estamp' ? 2 : (auditTemplateStepForm.actionType === 'either' ? 4 : 3)))}}" bindchange="onStepActionTypeChange">
-                <view class="picker-value">{{auditTemplateStepForm.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (auditTemplateStepForm.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (auditTemplateStepForm.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (auditTemplateStepForm.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
+<view class="field-label">{{localeCopy.copy_6ce8bf8393}}</view>
+<picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,auditSigningCopy.either]}}" value="{{auditTemplateStepForm.actionType === 'pass' ? 0 : (auditTemplateStepForm.actionType === 'sign' ? 1 : (auditTemplateStepForm.actionType === 'estamp' ? 2 : (auditTemplateStepForm.actionType === 'either' ? 4 : 3)))}}" bindchange="onStepActionTypeChange">
+<view class="picker-value">{{auditTemplateStepForm.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (auditTemplateStepForm.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (auditTemplateStepForm.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (auditTemplateStepForm.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
               </picker>
             </view>
 
             <view class="field ui-dialog-inset">
-              <view class="field-label">{{localeCopy.copy_ec94756105}}</view>
-              <view class="audit-designation-options">
-                <view class="audit-designation-option {{!auditTemplateStepForm.allowApproverDesignation ? 'audit-designation-option-active' : ''}} ui-motion-chip" data-enabled="false" catchtap="onStepApproverDesignationChange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b750045581}}</view>
-                <view class="audit-designation-option {{auditTemplateStepForm.allowApproverDesignation ? 'audit-designation-option-active' : ''}} ui-motion-chip" data-enabled="true" catchtap="onStepApproverDesignationChange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_4c329a4071}}</view>
+<view class="field-label">{{localeCopy.copy_ec94756105}}</view>
+<view class="audit-designation-options">
+<view class="audit-designation-option {{!auditTemplateStepForm.allowApproverDesignation ? 'audit-designation-option-active' : ''}} ui-motion-chip" data-enabled="false" catchtap="onStepApproverDesignationChange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b750045581}}</view>
+<view class="audit-designation-option {{auditTemplateStepForm.allowApproverDesignation ? 'audit-designation-option-active' : ''}} ui-motion-chip" data-enabled="true" catchtap="onStepApproverDesignationChange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_4c329a4071}}</view>
               </view>
             </view>
 
             </block>
             <!-- Condition editor (inline sub-panel) -->
             <view class="list-card nested-card audit-step-condition-editor audit-step-condition-editor--inset" wx:if="{{auditStepConditionEditorVisible}}">
-              <view class="list-title">{{auditStepConditionEditingIndex >= 0 ? localeCopy.copy_dc2056bbc9 : localeCopy.copy_4d3b682ec9}}</view>
-              <view class="field">
-                <view class="field-label">{{localeCopy.copy_937301fe27}}</view>
-                <picker range="{{[localeCopy.copy_0dc18b5a1e,localeCopy.copy_05970eea73,governanceCopy.auditSubmitter]}}" value="{{auditStepConditionForm.conditionType === 'identity_scope' ? 0 : (auditStepConditionForm.conditionType === 'person' ? 1 : 2)}}" bindchange="onConditionTypeChange">
-                  <view class="picker-value">{{auditStepConditionForm.conditionType === 'identity_scope' ? localeCopy.copy_0dc18b5a1e : (auditStepConditionForm.conditionType === 'person' ? localeCopy.copy_05970eea73 : governanceCopy.auditSubmitter)}}</view>
+<view class="list-title">{{auditStepConditionEditingIndex >= 0 ? localeCopy.copy_dc2056bbc9 : localeCopy.copy_4d3b682ec9}}</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_937301fe27}}</view>
+<picker range="{{[localeCopy.copy_0dc18b5a1e,localeCopy.copy_05970eea73,governanceCopy.auditSubmitter]}}" value="{{auditStepConditionForm.conditionType === 'identity_scope' ? 0 : (auditStepConditionForm.conditionType === 'person' ? 1 : 2)}}" bindchange="onConditionTypeChange">
+<view class="picker-value">{{auditStepConditionForm.conditionType === 'identity_scope' ? localeCopy.copy_0dc18b5a1e : (auditStepConditionForm.conditionType === 'person' ? localeCopy.copy_05970eea73 : governanceCopy.auditSubmitter)}}</view>
                 </picker>
               </view>
 
               <!-- Person condition fields -->
               <block wx:if="{{auditStepConditionForm.conditionType === 'person'}}">
-                <view class="field">
-                  <view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
-                  <view class="picker-value audit-assignment-field ui-motion-chip" data-target="personHrIds" data-title="{{localeCopy.auditSelectAssignments}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                    <block wx:if="{{auditStepConditionForm.assignmentRows.length}}">
-                      <view wx:for="{{auditStepConditionForm.assignmentRows}}" wx:for-item="job" wx:key="key" class="ui-role-tags audit-assignment-row">
-                        <text>{{job.name}}</text>
-                        <text wx:for="{{job.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                      </view>
-                    </block>
-                    <block wx:else>{{auditStepConditionForm.assignmentNames || localeCopy.auditSelectAssignmentsHint}}</block>
-                  </view>
-                  <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStepConditionForm.personHrIds || auditStepConditionForm.assignmentIds}}" catchtap="onStepConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
+<view class="picker-value audit-assignment-field ui-motion-chip" data-target="personHrIds" data-title="{{localeCopy.auditSelectAssignments}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<block wx:if="{{auditStepConditionForm.assignmentRows.length}}">
+<view wx:for="{{auditStepConditionForm.assignmentRows}}" wx:for-item="job" wx:key="key" class="ui-role-tags audit-assignment-row">
+<text>{{job.name}}</text>
+<text wx:for="{{job.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+</view>
+</block>
+<block wx:else>{{auditStepConditionForm.assignmentNames || localeCopy.auditSelectAssignmentsHint}}</block>
+</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStepConditionForm.personHrIds || auditStepConditionForm.assignmentIds}}" catchtap="onStepConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
                 </view>
               </block>
 
               <view wx:elif="{{auditStepConditionForm.conditionType === 'submitter' && auditStepConditionForm.chooseSubmitterNature}}" class="field identity-relations">
-                <view class="field-label">{{relationCopy.nature}}</view>
-                <view class="selection-options-grid">
-                  <view wx:for="{{auditNatureList}}" wx:key="id" class="selection-option-card {{auditStepConditionForm.submitterSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="step" aria-checked="{{!!auditStepConditionForm.submitterSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view>
+<view class="field-label">{{relationCopy.nature}}</view>
+<view class="selection-options-grid">
+<view wx:for="{{auditNatureList}}" wx:key="id" class="selection-option-card {{auditStepConditionForm.submitterSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="step" aria-checked="{{!!auditStepConditionForm.submitterSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view>
                 </view>
               </view>
               <!-- Identity scope condition fields -->
               <block wx:elif="{{auditStepConditionForm.conditionType === 'identity_scope'}}">
-                <view wx:if="{{auditStepConditionForm.legacyNature}}" class="hint-text">{{relationCopy.legacyScopeHelp}}</view>
-                <view class="field identity-relations"><view class="field-label">{{relationCopy.nature}}</view><view class="selection-options-grid"><view wx:for="{{auditStepConditionForm.natureOptions}}" wx:key="id" class="selection-option-card {{auditStepConditionForm.natureSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="step" aria-checked="{{!!auditStepConditionForm.natureSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view></view></view>
-                <view class="field">
-                  <view class="field-label">{{localeCopy.copy_e8ca7f8024}}</view>
-                  <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.departmentScope === 'all' ? 0 : (auditStepConditionForm.departmentScope === 'specific' ? 1 : 2)}}" data-field="departmentScope" bindchange="onConditionScopeChange">
-                    <view class="picker-value">{{auditStepConditionForm.departmentScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.departmentScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
+<view wx:if="{{auditStepConditionForm.legacyNature}}" class="hint-text">{{relationCopy.legacyScopeHelp}}</view>
+<view class="field identity-relations"><view class="field-label">{{relationCopy.nature}}</view><view class="selection-options-grid"><view wx:for="{{auditStepConditionForm.natureOptions}}" wx:key="id" class="selection-option-card {{auditStepConditionForm.natureSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="step" aria-checked="{{!!auditStepConditionForm.natureSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view></view></view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_e8ca7f8024}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.departmentScope === 'all' ? 0 : (auditStepConditionForm.departmentScope === 'specific' ? 1 : 2)}}" data-field="departmentScope" bindchange="onConditionScopeChange">
+<view class="picker-value">{{auditStepConditionForm.departmentScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.departmentScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
                   </picker>
-                </view>
-                <view class="field" wx:if="{{auditStepConditionForm.departmentScope === 'specific'}}">
-                  <view class="field-label">{{localeCopy.copy_f1643742d1}}</view>
-                  <view class="picker-value ui-motion-chip" data-target="specificDepartmentId" data-title="{{localeCopy.copy_7f160b8a66}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.specificDepartmentName || localeCopy.copy_42c145fb7a}}</view>
+</view>
+<view class="field" wx:if="{{auditStepConditionForm.departmentScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_f1643742d1}}</view>
+<view class="picker-value ui-motion-chip" data-target="specificDepartmentId" data-title="{{localeCopy.copy_7f160b8a66}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.specificDepartmentName || localeCopy.copy_42c145fb7a}}</view>
                 </view>
 
                 <view class="field">
-                  <view class="field-label">{{localeCopy.copy_3393048ea3}}</view>
-                  <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.workGroupScope === 'all' ? 0 : (auditStepConditionForm.workGroupScope === 'specific' ? 1 : 2)}}" data-field="workGroupScope" bindchange="onConditionScopeChange">
-                    <view class="picker-value">{{auditStepConditionForm.workGroupScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.workGroupScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
+<view class="field-label">{{localeCopy.copy_3393048ea3}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.workGroupScope === 'all' ? 0 : (auditStepConditionForm.workGroupScope === 'specific' ? 1 : 2)}}" data-field="workGroupScope" bindchange="onConditionScopeChange">
+<view class="picker-value">{{auditStepConditionForm.workGroupScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.workGroupScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
                   </picker>
-                </view>
-                <view class="field" wx:if="{{auditStepConditionForm.workGroupScope === 'specific'}}">
-                  <view class="field-label">{{localeCopy.copy_237707b205}}</view>
-                  <view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                    <block wx:if="{{auditStepConditionForm.selectedGroups.length}}">
-                      <view wx:for="{{auditStepConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
-                        <text>{{group.name}}</text>
-                        <text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
-                      </view>
-                    </block>
-                    <block wx:else>{{localeCopy.copy_e5b5701d94}}</block>
+</view>
+<view class="field" wx:if="{{auditStepConditionForm.workGroupScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_237707b205}}</view>
+<view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<block wx:if="{{auditStepConditionForm.selectedGroups.length}}">
+<view wx:for="{{auditStepConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
+<text>{{group.name}}</text>
+<text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+</view>
+</block>
+<block wx:else>{{localeCopy.copy_e5b5701d94}}</block>
                   </view>
                 </view>
 
                 <view class="field">
-                  <view class="field-label">{{localeCopy.copy_4990ecbcc4}}</view>
-                  <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.identityScope === 'all' ? 0 : (auditStepConditionForm.identityScope === 'specific' ? 1 : 2)}}" data-field="identityScope" bindchange="onConditionScopeChange">
-                    <view class="picker-value">{{auditStepConditionForm.identityScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.identityScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
+<view class="field-label">{{localeCopy.copy_4990ecbcc4}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb]}}" value="{{auditStepConditionForm.identityScope === 'all' ? 0 : (auditStepConditionForm.identityScope === 'specific' ? 1 : 2)}}" data-field="identityScope" bindchange="onConditionScopeChange">
+<view class="picker-value">{{auditStepConditionForm.identityScope === 'all' ? localeCopy.copy_31d4595959 : (auditStepConditionForm.identityScope === 'specific' ? localeCopy.copy_2aad29e5cf : localeCopy.copy_4b405169cb)}}</view>
                   </picker>
-                </view>
-                <view class="field" wx:if="{{auditStepConditionForm.identityScope === 'specific'}}">
-                  <view class="field-label">{{localeCopy.copy_427890ecdb}}</view>
-                  <view class="picker-value ui-motion-chip" data-target="specificIdentityId" data-title="{{localeCopy.copy_e8b001bfef}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.specificIdentityName || localeCopy.copy_0cedad90e4}}</view>
+</view>
+<view class="field" wx:if="{{auditStepConditionForm.identityScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_427890ecdb}}</view>
+<view class="picker-value ui-motion-chip" data-target="specificIdentityId" data-title="{{localeCopy.copy_e8b001bfef}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.specificIdentityName || localeCopy.copy_0cedad90e4}}</view>
                 </view>
               </block>
 
@@ -238,12 +238,12 @@
 
             </view>
           </scroll-view>
-          <view class="button-row ui-dialog-footer ui-dialog-inset">
-            <block wx:if="{{auditStepConditionEditorVisible}}">
-              <button class="secondary-btn ui-motion-button" catchtap="closeStepConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-              <button class="primary-btn ui-motion-button" catchtap="confirmStepCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionEditingIndex >= 0 ? localeCopy.copy_764be134e6 : localeCopy.copy_4d3b682ec9}}</button>
-            </block>
-            <button wx:else class="primary-btn ui-motion-button" catchtap="confirmAuditTemplateStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bb0ad94473}}</button>
+<view class="button-row ui-dialog-footer ui-dialog-inset">
+<block wx:if="{{auditStepConditionEditorVisible}}">
+<button class="secondary-btn ui-motion-button" catchtap="closeStepConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+<button class="primary-btn ui-motion-button" catchtap="confirmStepCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionEditingIndex >= 0 ? localeCopy.copy_764be134e6 : localeCopy.copy_4d3b682ec9}}</button>
+</block>
+<button wx:else class="primary-btn ui-motion-button" catchtap="confirmAuditTemplateStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bb0ad94473}}</button>
           </view>
         </view>
       </view>
@@ -251,83 +251,83 @@
 
       <!-- Starter condition editor popup -->
       <viewport-portal wx:if="{{auditStarterConditionEditorVisible}}">
-      <view class="popup-mask ui-overlay" wx:if="{{auditStarterConditionEditorVisible}}" bindtap="closeStarterConditionEditor">
-        <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-        <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-          <view class="popup-header ui-dialog-header"><view class="popup-title">{{auditStarterConditionEditingIndex >= 0 ? localeCopy.copy_1dc07a45f9 : localeCopy.copy_a59dd7ae8d}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeStarterConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-          <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
-            <view class="ui-dialog-scroll-content">
-            <view class="field">
-              <view class="field-label">{{localeCopy.copy_937301fe27}}</view>
-              <picker range="{{[localeCopy.copy_0dc18b5a1e,localeCopy.copy_05970eea73]}}" value="{{auditStarterConditionForm.conditionType === 'identity_scope' ? 0 : 1}}" bindchange="onStarterConditionTypeChange">
-                <view class="picker-value">{{auditStarterConditionForm.conditionType === 'identity_scope' ? localeCopy.copy_0dc18b5a1e : localeCopy.copy_05970eea73}}</view>
+<view class="popup-mask ui-overlay" wx:if="{{auditStarterConditionEditorVisible}}" bindtap="closeStarterConditionEditor">
+<view class="ui-overlay-blocker" catchtouchmove="noop"></view>
+<view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
+<view class="popup-header ui-dialog-header"><view class="popup-title">{{auditStarterConditionEditingIndex >= 0 ? localeCopy.copy_1dc07a45f9 : localeCopy.copy_a59dd7ae8d}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeStarterConditionEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+<scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+<view class="ui-dialog-scroll-content">
+<view class="field">
+<view class="field-label">{{localeCopy.copy_937301fe27}}</view>
+<picker range="{{[localeCopy.copy_0dc18b5a1e,localeCopy.copy_05970eea73]}}" value="{{auditStarterConditionForm.conditionType === 'identity_scope' ? 0 : 1}}" bindchange="onStarterConditionTypeChange">
+<view class="picker-value">{{auditStarterConditionForm.conditionType === 'identity_scope' ? localeCopy.copy_0dc18b5a1e : localeCopy.copy_05970eea73}}</view>
               </picker>
-            </view>
-            <block wx:if="{{auditStarterConditionForm.conditionType === 'person'}}">
-              <view class="field">
-                <view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
-                <view class="picker-value audit-assignment-field ui-motion-chip" data-target="personHrIds" data-title="{{scoringExtension.visibilityGroups.chooseAssignments}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                  <block wx:if="{{auditStarterConditionForm.assignmentRows.length}}">
-                    <view wx:for="{{auditStarterConditionForm.assignmentRows}}" wx:for-item="job" wx:key="key" class="ui-role-tags audit-assignment-row">
-                      <text>{{job.name}}</text>
-                      <text wx:for="{{job.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                    </view>
-                  </block>
-                  <block wx:else>{{auditStarterConditionForm.assignmentNames || scoringExtension.visibilityGroups.chooseAssignments}}</block>
-                </view>
-                <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.personHrIds || auditStarterConditionForm.assignmentIds}}" catchtap="onStarterConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
-              </view>
-            </block>
-            <block wx:else>
-              <view wx:if="{{auditStarterConditionForm.legacyNature}}" class="hint-text">{{relationCopy.legacyScopeHelp}}</view>
-              <view class="field identity-relations"><view class="field-label">{{relationCopy.nature}}</view><view class="selection-options-grid"><view wx:for="{{auditStarterConditionForm.natureOptions}}" wx:key="id" class="selection-option-card {{auditStarterConditionForm.natureSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="starter" aria-checked="{{!!auditStarterConditionForm.natureSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view></view></view>
-              <view class="field">
-                <view class="field-label">{{localeCopy.copy_e8ca7f8024}}</view>
-                <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.departmentScope === 'all' ? 0 : 1}}" data-field="departmentScope" bindchange="onStarterConditionScopeChange">
-                  <view class="picker-value">{{auditStarterConditionForm.departmentScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
+</view>
+<block wx:if="{{auditStarterConditionForm.conditionType === 'person'}}">
+<view class="field">
+<view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
+<view class="picker-value audit-assignment-field ui-motion-chip" data-target="personHrIds" data-title="{{scoringExtension.visibilityGroups.chooseAssignments}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<block wx:if="{{auditStarterConditionForm.assignmentRows.length}}">
+<view wx:for="{{auditStarterConditionForm.assignmentRows}}" wx:for-item="job" wx:key="key" class="ui-role-tags audit-assignment-row">
+<text>{{job.name}}</text>
+<text wx:for="{{job.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+</view>
+</block>
+<block wx:else>{{auditStarterConditionForm.assignmentNames || scoringExtension.visibilityGroups.chooseAssignments}}</block>
+</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.personHrIds || auditStarterConditionForm.assignmentIds}}" catchtap="onStarterConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+</view>
+</block>
+<block wx:else>
+<view wx:if="{{auditStarterConditionForm.legacyNature}}" class="hint-text">{{relationCopy.legacyScopeHelp}}</view>
+<view class="field identity-relations"><view class="field-label">{{relationCopy.nature}}</view><view class="selection-options-grid"><view wx:for="{{auditStarterConditionForm.natureOptions}}" wx:key="id" class="selection-option-card {{auditStarterConditionForm.natureSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="starter" aria-checked="{{!!auditStarterConditionForm.natureSelection[item.id]}}" catchtap="toggleAuditNature">{{item.name}}</view></view></view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_e8ca7f8024}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.departmentScope === 'all' ? 0 : 1}}" data-field="departmentScope" bindchange="onStarterConditionScopeChange">
+<view class="picker-value">{{auditStarterConditionForm.departmentScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
                 </picker>
-              </view>
-              <view class="field" wx:if="{{auditStarterConditionForm.departmentScope === 'specific'}}">
-                <view class="field-label">{{localeCopy.copy_4d1b131cfb}}</view>
-                <view class="picker-value ui-motion-chip" data-target="specificDepartmentId" data-title="{{localeCopy.copy_7f160b8a66}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.specificDepartmentName || localeCopy.copy_42c145fb7a}}</view>
-                <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificDepartmentId}}" catchtap="onStarterConditionFieldClear" data-field="specificDepartmentId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
-              </view>
-              <view class="field">
-                <view class="field-label">{{localeCopy.copy_3393048ea3}}</view>
-                <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.workGroupScope === 'all' ? 0 : 1}}" data-field="workGroupScope" bindchange="onStarterConditionScopeChange">
-                  <view class="picker-value">{{auditStarterConditionForm.workGroupScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
+</view>
+<view class="field" wx:if="{{auditStarterConditionForm.departmentScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_4d1b131cfb}}</view>
+<view class="picker-value ui-motion-chip" data-target="specificDepartmentId" data-title="{{localeCopy.copy_7f160b8a66}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.specificDepartmentName || localeCopy.copy_42c145fb7a}}</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificDepartmentId}}" catchtap="onStarterConditionFieldClear" data-field="specificDepartmentId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_3393048ea3}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.workGroupScope === 'all' ? 0 : 1}}" data-field="workGroupScope" bindchange="onStarterConditionScopeChange">
+<view class="picker-value">{{auditStarterConditionForm.workGroupScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
                 </picker>
-              </view>
-              <view class="field" wx:if="{{auditStarterConditionForm.workGroupScope === 'specific'}}">
-                <view class="field-label">{{localeCopy.copy_f4a56e89fa}}</view>
-                <view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                    <block wx:if="{{auditStarterConditionForm.selectedGroups.length}}">
-                      <view wx:for="{{auditStarterConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
-                        <text>{{group.name}}</text>
-                        <text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
-                      </view>
-                    </block>
-                    <block wx:else>{{localeCopy.copy_e5b5701d94}}</block>
-                  </view>
-                <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificWorkGroupId}}" catchtap="onStarterConditionFieldClear" data-field="specificWorkGroupId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
-              </view>
-              <view class="field">
-                <view class="field-label">{{localeCopy.copy_4990ecbcc4}}</view>
-                <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.identityScope === 'all' ? 0 : 1}}" data-field="identityScope" bindchange="onStarterConditionScopeChange">
-                  <view class="picker-value">{{auditStarterConditionForm.identityScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
+</view>
+<view class="field" wx:if="{{auditStarterConditionForm.workGroupScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_f4a56e89fa}}</view>
+<view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<block wx:if="{{auditStarterConditionForm.selectedGroups.length}}">
+<view wx:for="{{auditStarterConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
+<text>{{group.name}}</text>
+<text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+</view>
+</block>
+<block wx:else>{{localeCopy.copy_e5b5701d94}}</block>
+</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificWorkGroupId}}" catchtap="onStarterConditionFieldClear" data-field="specificWorkGroupId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_4990ecbcc4}}</view>
+<picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf]}}" value="{{auditStarterConditionForm.identityScope === 'all' ? 0 : 1}}" data-field="identityScope" bindchange="onStarterConditionScopeChange">
+<view class="picker-value">{{auditStarterConditionForm.identityScope === 'all' ? localeCopy.copy_31d4595959 : localeCopy.copy_2aad29e5cf}}</view>
                 </picker>
-              </view>
-              <view class="field" wx:if="{{auditStarterConditionForm.identityScope === 'specific'}}">
-                <view class="field-label">{{localeCopy.copy_5a1d751f54}}</view>
-                <view class="picker-value ui-motion-chip" data-target="specificIdentityId" data-title="{{localeCopy.copy_e8b001bfef}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.specificIdentityName || localeCopy.copy_0cedad90e4}}</view>
-                <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificIdentityId}}" catchtap="onStarterConditionFieldClear" data-field="specificIdentityId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+</view>
+<view class="field" wx:if="{{auditStarterConditionForm.identityScope === 'specific'}}">
+<view class="field-label">{{localeCopy.copy_5a1d751f54}}</view>
+<view class="picker-value ui-motion-chip" data-target="specificIdentityId" data-title="{{localeCopy.copy_e8b001bfef}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.specificIdentityName || localeCopy.copy_0cedad90e4}}</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{auditStarterConditionForm.specificIdentityId}}" catchtap="onStarterConditionFieldClear" data-field="specificIdentityId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
               </view>
             </block>
             </view>
           </scroll-view>
-          <view class="button-row ui-action-pair compact-row ui-dialog-footer">
-            <button class="primary-btn ui-motion-button" catchtap="confirmStarterCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionEditingIndex >= 0 ? localeCopy.copy_764be134e6 : localeCopy.copy_4d3b682ec9}}</button>
-            <button class="secondary-btn ui-motion-button" catchtap="closeStarterConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+<view class="button-row ui-action-pair compact-row ui-dialog-footer">
+<button class="primary-btn ui-motion-button" catchtap="confirmStarterCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionEditingIndex >= 0 ? localeCopy.copy_764be134e6 : localeCopy.copy_4d3b682ec9}}</button>
+<button class="secondary-btn ui-motion-button" catchtap="closeStarterConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           </view>
         </view>
       </view>
@@ -336,92 +336,89 @@
 
     <!-- ══════════════ Audit: Stamps ══════════════ -->
     <view class="section-stack" wx:if="{{activeTab === 'auditStamps'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_82f17ccbef}}</view>
-      </view>
-      <view class="edit-box" wx:if="{{authorizationEnforced ? (stampForm.id ? actionCapabilities['audit.stamps.update'] : actionCapabilities['audit.stamps.create']) : (isSuperAdmin || user.permissions['audit.stamps'])}}">
-        <view class="list-title">{{stampForm.id ? localeCopy.copy_211047f590 : localeCopy.copy_a44e21b978}}</view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_9395b8661f}}</view>
-          <input bindtouchstart="onPageFieldTouch" class="field-input" data-field="name" bindinput="onStampFieldInput" value="{{stampForm.name}}" placeholder="{{localeCopy.copy_e57c8daee6}}" adjust-position="{{false}}" cursor-spacing="24" id="page-stamp-name" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
-        </view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_6eeaccbeca}}</view>
-          <image wx:if="{{stampImagePreview}}" src="{{stampImagePreview}}" mode="widthFix" class="audit-stamp-preview audit-stamp-preview--large" />
-          <button class="secondary-btn ui-motion-button"  disabled="{{stampImageReading || loadingMap.saveStamp}}" bindtap="chooseStampImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{stampImageReading}}" />{{stampImageReading ? stampCopy.imageReading : (stampImagePreview ? localeCopy.copy_cb81018d6d : localeCopy.copy_393f873d06)}}</button>
-          <view class="field-hint stamp-form-error" wx:if="{{stampFormError}}">{{stampFormError}}</view>
-        </view>
-        <view class="button-row ui-action-pair">
-          <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveStamp || stampImageReading}}" bindtap="saveStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveStamp}}" />{{localeCopy.copy_2278d2da18}}</button>
-          <button class="secondary-btn ui-motion-button" bindtap="startCreateStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_21c539e0f9}}</button>
+<view class="edit-box" wx:if="{{authorizationEnforced ? (stampForm.id ? actionCapabilities['audit.stamps.update'] : actionCapabilities['audit.stamps.create']) : (isSuperAdmin || user.permissions['audit.stamps'])}}">
+<view class="list-title">{{stampForm.id ? localeCopy.copy_211047f590 : localeCopy.copy_a44e21b978}}</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_9395b8661f}}</view>
+<input bindtouchstart="onPageFieldTouch" class="field-input" data-field="name" bindinput="onStampFieldInput" value="{{stampForm.name}}" placeholder="{{localeCopy.copy_e57c8daee6}}" adjust-position="{{false}}" cursor-spacing="24" id="page-stamp-name" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
+</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_6eeaccbeca}}</view>
+<image wx:if="{{stampImagePreview}}" src="{{stampImagePreview}}" mode="widthFix" class="audit-stamp-preview audit-stamp-preview--large" />
+<button class="secondary-btn ui-motion-button"  disabled="{{stampImageReading || loadingMap.saveStamp}}" bindtap="chooseStampImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{stampImageReading}}" />{{stampImageReading ? stampCopy.imageReading : (stampImagePreview ? localeCopy.copy_cb81018d6d : localeCopy.copy_393f873d06)}}</button>
+<view class="field-hint stamp-form-error" wx:if="{{stampFormError}}">{{stampFormError}}</view>
+</view>
+<view class="button-row ui-action-pair">
+<button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveStamp || stampImageReading}}" bindtap="saveStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveStamp}}" />{{localeCopy.copy_2278d2da18}}</button>
+<button class="secondary-btn ui-motion-button" bindtap="startCreateStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_21c539e0f9}}</button>
         </view>
       </view>
 
       <view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.stamps.read']}}">
-        <view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
-        <view wx:if="{{stampLoadError}}" class="empty-inline">
-          <view>{{stampLoadError}}</view>
-          <button class="secondary-btn ui-motion-button" bindtap="loadStamps" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{stampCopy.retry}}</button>
-        </view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
-          <view class="card-loading-overlay" wx:if="{{loadingMap.auditStamps}}"><app-loading compact="{{true}}" /></view>
-          <block wx:else>
-          <view class="list-item list-item-stacked audit-stamp-card" wx:for="{{stamps}}" wx:key="id">
-            <view class="list-main">
-              <view class="list-name">{{item.name}}</view>
-              <image wx:if="{{item.imageData}}" src="{{item.imageData}}" mode="widthFix" class="audit-stamp-preview audit-stamp-preview--small" />
-              <view wx:if="{{item.hasAssignedPeople}}" class="list-meta">{{item.assignedPeople.length ? item.authorizationText : stampCopy.empty}}</view>
-              <readonly-person-table wx:if="{{item.hasAssignedPeople && item.assignedPeopleRows.length}}" people="{{item.assignedPeopleRows}}" />
-              <view wx:if="{{item.hasAssignedPeople && item.assignedIdentities && item.assignedIdentities.length && !item.assignedPeople.length}}" class="list-meta">{{stampCopy.legacy}}</view>
-            </view>
-            <view class="card-actions">
-              <text wx:if="{{item.hasAssignedPeople && !stampLoadError && (authorizationEnforced ? (actionCapabilities['audit.stamps.update'] && actionCapabilities['audit.stampCandidates.read']) : (isSuperAdmin || user.permissions['audit.stamps']))}}" class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" bindtap="openStampGrants" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{stampCopy.configure}}</text>
-              <text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.stamps.update'] : (isSuperAdmin || user.permissions['audit.stamps'])}}" bindtap="editStamp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-              <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.stamps.delete'] : (isSuperAdmin || user.permissions['audit.stamps.delete'])}}" bindtap="deleteStamp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
-            </view>
-          </view>
-          <view class="empty-inline" wx:if="{{!stamps.length && !stampLoadError}}">{{localeCopy.copy_0596fc0dc8}}</view>
+<view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
+<view wx:if="{{stampLoadError}}" class="empty-inline">
+<view>{{stampLoadError}}</view>
+<button class="secondary-btn ui-motion-button" bindtap="loadStamps" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{stampCopy.retry}}</button>
+</view>
+<scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+<view class="card-loading-overlay" wx:if="{{loadingMap.auditStamps}}"><app-loading compact="{{true}}" /></view>
+<block wx:else>
+<view class="list-item list-item-stacked audit-stamp-card" wx:for="{{stamps}}" wx:key="id">
+<view class="list-main">
+<view class="list-name">{{item.name}}</view>
+<image wx:if="{{item.imageData}}" src="{{item.imageData}}" mode="widthFix" class="audit-stamp-preview audit-stamp-preview--small" />
+<view wx:if="{{item.hasAssignedPeople}}" class="list-meta">{{item.assignedPeople.length ? item.authorizationText : stampCopy.empty}}</view>
+<readonly-person-table wx:if="{{item.hasAssignedPeople && item.assignedPeopleRows.length}}" people="{{item.assignedPeopleRows}}" />
+<view wx:if="{{item.hasAssignedPeople && item.assignedIdentities && item.assignedIdentities.length && !item.assignedPeople.length}}" class="list-meta">{{stampCopy.legacy}}</view>
+</view>
+<view class="card-actions">
+<text wx:if="{{item.hasAssignedPeople && !stampLoadError && (authorizationEnforced ? (actionCapabilities['audit.stamps.update'] && actionCapabilities['audit.stampCandidates.read']) : (isSuperAdmin || user.permissions['audit.stamps']))}}" class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" bindtap="openStampGrants" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{stampCopy.configure}}</text>
+<text class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.stamps.update'] : (isSuperAdmin || user.permissions['audit.stamps'])}}" bindtap="editStamp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['audit.stamps.delete'] : (isSuperAdmin || user.permissions['audit.stamps.delete'])}}" bindtap="deleteStamp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+</view>
+</view>
+<view class="empty-inline" wx:if="{{!stamps.length && !stampLoadError}}">{{localeCopy.copy_0596fc0dc8}}</view>
           </block>
         </scroll-view>
-      </view>
-      <view class="list-card" wx:elif="{{!actionCapabilities['audit.stamps.create']}}">
-        <view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
-        <view class="empty-inline">{{auditListDenied}}</view>
+</view>
+<view class="list-card" wx:elif="{{!actionCapabilities['audit.stamps.create']}}">
+<view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
+<view class="empty-inline">{{auditListDenied}}</view>
       </view>
     </view>
 
     <!-- ══════════════ Audit: Submissions ══════════════ -->
     <view class="section-stack" wx:if="{{activeTab === 'auditSubmissions'}}">
-      <view class="section-control-card section-control-card--stacked">
-        <view class="section-title">{{localeCopy.copy_be547ba4c7}}</view>
-        <view class="ui-list-filter" wx:if="{{!authorizationEnforced || actionCapabilities['audit.submissions.read']}}">
-          <list-filter-row label="{{localeCopy.copy_bff094c480}}" range="{{[localeCopy.copy_31d4595959,localeCopy.copy_f6afc42806,localeCopy.copy_57b008f8c7,localeCopy.copy_0dc99cac16,localeCopy.copy_5d5af942c5,localeCopy.copy_2220286f1c,localeCopy.copy_282e15e226]}}" value="{{auditSubmissionFilters.status === '' ? 0 : (auditSubmissionFilters.status === 'draft' ? 1 : (auditSubmissionFilters.status === 'pending' ? 2 : (auditSubmissionFilters.status === 'in_progress' ? 3 : (auditSubmissionFilters.status === 'rejected' ? 4 : (auditSubmissionFilters.status === 'approved' ? 5 : 6)))))}}" bindchange="onAuditSubmissionStatusFilter" />
-        </view>
-      </view>
-      <view class="card">
-        <view class="section-title">{{localeCopy.copy_a0f9ac898a}}</view>
-        <view class="empty-inline" wx:if="{{authorizationEnforced && !actionCapabilities['audit.submissions.read']}}">{{auditListDenied}}</view>
-        <scroll-view wx:else enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
-          <view class="card-loading-overlay" wx:if="{{loadingMap.auditSubmissions}}"><app-loading compact="{{true}}" /></view>
-          <block wx:else>
-          <view wx:for="{{auditSubmissions}}" wx:key="id">
-          <view class="audit-submission-admin-item ui-motion-card" data-id="{{item.id}}" bindtap="viewAuditProgress" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-            <view class="audit-submission-admin-main">
-              <view class="audit-submission-admin-title">{{item.title || item.submissionNumber}}</view>
-              <view class="audit-submission-admin-meta">
-                <view class="audit-chip {{item.status === 'approved' ? 'audit-chip-approved' : (item.status === 'rejected' ? 'audit-chip-rejected' : (item.status === 'in_progress' ? 'audit-chip-progress' : (item.status === 'draft' ? 'audit-chip-draft' : (item.status === 'withdrawn' ? 'audit-chip-withdrawn' : 'audit-chip-pending'))))}}">{{item.status === 'draft' ? localeCopy.copy_f6afc42806 : (item.status === 'pending' ? localeCopy.copy_57b008f8c7 : (item.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (item.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (item.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}</view>
-                <view class="audit-submission-admin-sub">{{item.submissionNumber}} · <person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /> · {{item.createdAtText}}</view>
-              </view>
-            </view>
-            <view class="audit-submission-admin-arrow">›</view>
-          </view>
-          <view class="inline-actions list-actions-below card-actions" wx:if="{{canDeleteAuditSubmissions}}">
-            <view class="link danger-link audit-record-action ui-text-action ui-motion-chip ui-action-danger ui-action-compact" role="button" data-id="{{item.id}}" bindtap="deleteAuditSubmission" aria-disabled="{{!!deletingAuditSubmission}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingAuditSubmission === item.id}}" />{{governanceCopy.deleteConfirm}}</view>
-          </view>
-          </view>
-          <view class="audit-empty-state" wx:if="{{!auditSubmissions.length}}">
-            <view class="audit-empty-icon"><ui-icon name="list" tone="muted" size="54" ariaLabel="{{localeCopy.copy_6794fea233}}" /></view>
-            <view class="audit-empty-text">{{localeCopy.copy_6794fea233}}</view>
+<view class="section-control-card section-control-card--stacked" wx:if="{{!authorizationEnforced || actionCapabilities['audit.submissions.read']}}">
+<view class="section-title">{{localeCopy.copy_be547ba4c7}}</view>
+<view class="ui-list-filter">
+<list-filter-row label="{{localeCopy.copy_bff094c480}}" range="{{[localeCopy.copy_31d4595959,localeCopy.copy_f6afc42806,localeCopy.copy_57b008f8c7,localeCopy.copy_0dc99cac16,localeCopy.copy_5d5af942c5,localeCopy.copy_2220286f1c,localeCopy.copy_282e15e226]}}" value="{{auditSubmissionFilters.status === '' ? 0 : (auditSubmissionFilters.status === 'draft' ? 1 : (auditSubmissionFilters.status === 'pending' ? 2 : (auditSubmissionFilters.status === 'in_progress' ? 3 : (auditSubmissionFilters.status === 'rejected' ? 4 : (auditSubmissionFilters.status === 'approved' ? 5 : 6)))))}}" bindchange="onAuditSubmissionStatusFilter" />
+</view>
+</view>
+<view class="card">
+<view class="section-title">{{localeCopy.copy_a0f9ac898a}}</view>
+<view class="empty-inline" wx:if="{{authorizationEnforced && !actionCapabilities['audit.submissions.read']}}">{{auditListDenied}}</view>
+<scroll-view wx:else enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
+<view class="card-loading-overlay" wx:if="{{loadingMap.auditSubmissions}}"><app-loading compact="{{true}}" /></view>
+<block wx:else>
+<view wx:for="{{auditSubmissions}}" wx:key="id">
+<view class="audit-submission-admin-item ui-motion-card" data-id="{{item.id}}" bindtap="viewAuditProgress" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<view class="audit-submission-admin-main">
+<view class="audit-submission-admin-title">{{item.title || item.submissionNumber}}</view>
+<view class="audit-submission-admin-meta">
+<view class="audit-chip {{item.status === 'approved' ? 'audit-chip-approved' : (item.status === 'rejected' ? 'audit-chip-rejected' : (item.status === 'in_progress' ? 'audit-chip-progress' : (item.status === 'draft' ? 'audit-chip-draft' : (item.status === 'withdrawn' ? 'audit-chip-withdrawn' : 'audit-chip-pending'))))}}">{{item.status === 'draft' ? localeCopy.copy_f6afc42806 : (item.status === 'pending' ? localeCopy.copy_57b008f8c7 : (item.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (item.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (item.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}</view>
+<view class="audit-submission-admin-sub">{{item.submissionNumber}} · <person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /> · {{item.createdAtText}}</view>
+</view>
+</view>
+<view class="audit-submission-admin-arrow">›</view>
+</view>
+<view class="inline-actions list-actions-below card-actions" wx:if="{{canDeleteAuditSubmissions}}">
+<view class="link danger-link audit-record-action ui-text-action ui-motion-chip ui-action-danger ui-action-compact" role="button" data-id="{{item.id}}" bindtap="deleteAuditSubmission" aria-disabled="{{!!deletingAuditSubmission}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingAuditSubmission === item.id}}" />{{governanceCopy.deleteConfirm}}</view>
+</view>
+</view>
+<view class="audit-empty-state" wx:if="{{!auditSubmissions.length}}">
+<view class="audit-empty-icon"><ui-icon name="list" tone="muted" size="54" ariaLabel="{{localeCopy.copy_6794fea233}}" /></view>
+<view class="audit-empty-text">{{localeCopy.copy_6794fea233}}</view>
           </view>
           </block>
         </scroll-view>
@@ -429,75 +426,75 @@
 
       <!-- Progress detail popup -->
       <viewport-portal wx:if="{{auditSubmissionDetailVisible}}">
-      <view class="popup-mask ui-overlay" wx:if="{{auditSubmissionDetailVisible}}" bindtap="closeAuditSubmissionDetail">
-        <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-        <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid-body" catchtap="noop">
-          <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_6853ab11f7}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeAuditSubmissionDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-          <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y wx:if="{{auditSubmissionDetail}}">
-            <view class="ui-dialog-scroll-content">
-            <view class="card-loading-overlay" wx:if="{{loadingMap.auditProgress}}"><app-loading compact="{{true}}" /></view>
-            <block wx:else>
+<view class="popup-mask ui-overlay" wx:if="{{auditSubmissionDetailVisible}}" bindtap="closeAuditSubmissionDetail">
+<view class="ui-overlay-blocker" catchtouchmove="noop"></view>
+<view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid-body" catchtap="noop">
+<view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_6853ab11f7}}</view><text class="popup-close ui-motion-chip ui-action-close" catchtap="closeAuditSubmissionDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+<scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y wx:if="{{auditSubmissionDetail}}">
+<view class="ui-dialog-scroll-content">
+<view class="card-loading-overlay" wx:if="{{loadingMap.auditProgress}}"><app-loading compact="{{true}}" /></view>
+<block wx:else>
             <!-- Header -->
             <view class="audit-progress-header ui-dialog-summary">
-              <view class="list-name">{{auditSubmissionDetail.submission.title || auditSubmissionDetail.submission.submissionNumber}}</view>
-              <view class="list-desc">{{auditSubmissionDetail.submission.submissionNumber}} · <person-link name="{{auditSubmissionDetail.submission.submitterName}}" hr-id="{{auditSubmissionDetail.submission.submittedBy}}" /> · {{auditSubmissionDetail.submission.status === 'draft' ? localeCopy.copy_f6afc42806 : (auditSubmissionDetail.submission.status === 'pending' ? localeCopy.copy_57b008f8c7 : (auditSubmissionDetail.submission.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (auditSubmissionDetail.submission.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (auditSubmissionDetail.submission.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}</view>
+<view class="list-name">{{auditSubmissionDetail.submission.title || auditSubmissionDetail.submission.submissionNumber}}</view>
+<view class="list-desc">{{auditSubmissionDetail.submission.submissionNumber}} · <person-link name="{{auditSubmissionDetail.submission.submitterName}}" hr-id="{{auditSubmissionDetail.submission.submittedBy}}" /> · {{auditSubmissionDetail.submission.status === 'draft' ? localeCopy.copy_f6afc42806 : (auditSubmissionDetail.submission.status === 'pending' ? localeCopy.copy_57b008f8c7 : (auditSubmissionDetail.submission.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (auditSubmissionDetail.submission.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (auditSubmissionDetail.submission.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}</view>
             </view>
 
             <!-- Flow visualization -->
             <view class="audit-flow" wx:if="{{auditSubmissionDetail.flowTimeline.length}}">
-              <block wx:for="{{auditSubmissionDetail.flowTimeline}}" wx:key="_key" wx:for-item="node">
+<block wx:for="{{auditSubmissionDetail.flowTimeline}}" wx:key="_key" wx:for-item="node">
 
                 <!-- Lifecycle event -->
                 <view class="flow-node flow-node-lifecycle" wx:if="{{node.type === 'lifecycle'}}">
-                  <view class="flow-left-col">
-                    <view class="flow-dot-lifecycle-icon"><ui-icon name="{{node.iconName || 'clock'}}" tone="primary" size="20" ariaLabel="{{node.label}}" /></view>
-                    <view class="flow-connector flow-connector-lifecycle"></view>
-                  </view>
-                  <view class="flow-info flow-info-lifecycle">
-                    <view class="flow-lifecycle-label">{{node.label}}<text class="flow-lifecycle-round" wx:if="{{node.subLabel}}">{{node.subLabel}}</text></view>
-                    <view class="flow-lifecycle-time" wx:if="{{node.time}}">{{node.time}}</view>
+<view class="flow-left-col">
+<view class="flow-dot-lifecycle-icon"><ui-icon name="{{node.iconName || 'clock'}}" tone="primary" size="20" ariaLabel="{{node.label}}" /></view>
+<view class="flow-connector flow-connector-lifecycle"></view>
+</view>
+<view class="flow-info flow-info-lifecycle">
+<view class="flow-lifecycle-label">{{node.label}}<text class="flow-lifecycle-round" wx:if="{{node.subLabel}}">{{node.subLabel}}</text></view>
+<view class="flow-lifecycle-time" wx:if="{{node.time}}">{{node.time}}</view>
                   </view>
                 </view>
 
                 <!-- Remaining steps separator -->
                 <view class="flow-separator" wx:if="{{node.type === 'separator'}}">
-                  <view class="flow-separator-dash"></view>
-                  <text class="flow-separator-text">{{node.label}}</text>
-                  <view class="flow-separator-dash"></view>
+<view class="flow-separator-dash"></view>
+<text class="flow-separator-text">{{node.label}}</text>
+<view class="flow-separator-dash"></view>
                 </view>
 
                 <!-- Approval step -->
                 <view class="flow-node {{node.flowNodeClass}}" wx:if="{{node.type === 'step'}}">
-                  <view class="flow-left-col">
-                    <view class="flow-dot {{node.flowDotClass}}">
-                      <block wx:if="{{node.flowIcon === 'check'}}">✓</block>
-                      <block wx:elif="{{node.flowIcon === 'cross'}}">✗</block>
-                      <block wx:else>{{node.sortOrder}}</block>
-                    </view>
-                    <view class="flow-connector"></view>
-                  </view>
-                  <view class="flow-info">
-                    <view class="flow-step-label">{{fmt.two(localeCopy.stepWithAction, node.sortOrder, node.actionLabel)}}<text class="flow-round-badge" wx:if="{{node.round > 1}}">{{fmt.one(localeCopy.roundLabel, node.round)}}</text></view>
-                    <approval-conditions value="{{node.conditionView}}" />
-                    <view class="flow-step-status-tag {{node.flowTagClass}}">{{node.flowStatusLabel}}</view>
-                    <view class="flow-step-meta" wx:if="{{node.flowIcon === 'check' || node.flowIcon === 'cross'}}">{{node.processedAtText}}</view>
-                    <view class="flow-step-comment" wx:if="{{node.comment}}">{{node.comment}}</view>
-                    <view class="flow-step-rejection" wx:if="{{node.rejectionReason}}">{{localeCopy.copy_d29a9747eb}}　{{node.rejectionReason}}</view>
+<view class="flow-left-col">
+<view class="flow-dot {{node.flowDotClass}}">
+<block wx:if="{{node.flowIcon === 'check'}}">✓</block>
+<block wx:elif="{{node.flowIcon === 'cross'}}">✗</block>
+<block wx:else>{{node.sortOrder}}</block>
+</view>
+<view class="flow-connector"></view>
+</view>
+<view class="flow-info">
+<view class="flow-step-label">{{fmt.two(localeCopy.stepWithAction, node.sortOrder, node.actionLabel)}}<text class="flow-round-badge" wx:if="{{node.round > 1}}">{{fmt.one(localeCopy.roundLabel, node.round)}}</text></view>
+<approval-conditions value="{{node.conditionView}}" />
+<view class="flow-step-status-tag {{node.flowTagClass}}">{{node.flowStatusLabel}}</view>
+<view class="flow-step-meta" wx:if="{{node.flowIcon === 'check' || node.flowIcon === 'cross'}}">{{node.processedAtText}}</view>
+<view class="flow-step-comment" wx:if="{{node.comment}}">{{node.comment}}</view>
+<view class="flow-step-rejection" wx:if="{{node.rejectionReason}}">{{localeCopy.copy_d29a9747eb}}　{{node.rejectionReason}}</view>
                   </view>
                 </view>
 
               </block>
-            </view>
-            <view wx:if="{{!auditSubmissionDetail.flowTimeline.length}}" class="audit-empty-state">
-              <view class="audit-empty-icon"><ui-icon name="list" tone="muted" size="54" ariaLabel="{{localeCopy.copy_5ffa77253f}}" /></view>
-              <view class="audit-empty-text">{{localeCopy.copy_86accadcca}}</view>
+</view>
+<view wx:if="{{!auditSubmissionDetail.flowTimeline.length}}" class="audit-empty-state">
+<view class="audit-empty-icon"><ui-icon name="list" tone="muted" size="54" ariaLabel="{{localeCopy.copy_5ffa77253f}}" /></view>
+<view class="audit-empty-text">{{localeCopy.copy_86accadcca}}</view>
             </view>
 
             <!-- Files -->
             <view class="list-title audit-file-section-title" wx:if="{{auditSubmissionDetail.files.length}}">{{localeCopy.copy_d036aa723a}}（{{auditSubmissionDetail.files.length}}{{localeCopy.copy_f34e9d1f5c}}</view>
-            <view class="file-attach-item file-attach-item--spaced ui-motion-card" wx:for="{{auditSubmissionDetail.files}}" wx:key="id" data-file-id="{{item.id}}" data-file-name="{{item.fileName}}" catchtap="previewAuditFile" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              <view class="file-attach-icon"><ui-icon name="file" tone="primary" size="24" ariaLabel="{{localeCopy.copy_d036aa723a}}" /></view>
-              <view class="file-attach-name">{{item.fileName}}</view>
+<view class="file-attach-item file-attach-item--spaced ui-motion-card" wx:for="{{auditSubmissionDetail.files}}" wx:key="id" data-file-id="{{item.id}}" data-file-name="{{item.fileName}}" catchtap="previewAuditFile" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+<view class="file-attach-icon"><ui-icon name="file" tone="primary" size="24" ariaLabel="{{localeCopy.copy_d036aa723a}}" /></view>
+<view class="file-attach-name">{{item.fileName}}</view>
             </view>
             </block>
             </view>
@@ -509,65 +506,65 @@
 
     <!-- ══════════════ Audit: Verification ══════════════ -->
     <view class="section-stack audit-verification-section" wx:if="{{activeTab === 'auditVerification'}}">
-      <view class="section-control-card" wx:if="{{!authorizationEnforced}}">
-        <view class="section-title">{{localeCopy.copy_ecfd21fdcd}}</view>
-      </view>
-      <view class="edit-box" wx:if="{{!authorizationEnforced}}">
-        <view class="list-title">{{localeCopy.copy_edef2184fb}}</view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_0afb532e6f}}</view>
-          <app-loading wx:if="{{loadingMap.auditVerificationCandidates}}" compact="{{true}}" />
-          <view class="picker-value ui-motion-chip" data-target="grantHrId" data-label="{{localeCopy.copy_0afb532e6f}}" bindtap="openAuditPersonnelPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{verificationGrantHrName || localeCopy.copy_c03d6853ef}}</view>
-          <text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{verificationGrantHrId}}" data-target="grantHrId" bindtap="clearAuditPersonnel" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
-        </view>
-        <view class="button-row">
-          <button class="primary-btn ui-motion-button" bindtap="grantVerificationPermission" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0d4cc3a70e}}</button>
-        </view>
-      </view>
-      <view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.verification.read']}}">
-        <view class="list-title">{{authorizationEnforced ? localeCopy.legacyGrantTitle : localeCopy.copy_2aaf72c584}}</view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
-          <view class="card-loading-overlay" wx:if="{{loadingMap.auditVerification}}"><app-loading compact="{{true}}" /></view>
-          <block wx:else>
-          <view class="list-item" wx:for="{{verificationPermissions}}" wx:key="id">
-            <view class="list-main"><view class="list-name">{{item.granteeName}}</view></view>
-            <view class="list-actions card-actions card-actions--inline" wx:if="{{!authorizationEnforced}}">
-              <text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-hr-id="{{item.granteeHrId}}" bindtap="revokeVerificationPermission" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3f75d366b0}}</text>
-            </view>
-          </view>
-          <view class="empty-inline" wx:if="{{!verificationPermissions.length}}">{{authorizationEnforced ? localeCopy.legacyGrantEmpty : localeCopy.copy_3239064773}}</view>
+<view class="section-control-card" wx:if="{{!authorizationEnforced}}">
+<view class="section-title">{{localeCopy.copy_ecfd21fdcd}}</view>
+</view>
+<view class="edit-box" wx:if="{{!authorizationEnforced}}">
+<view class="list-title">{{localeCopy.copy_edef2184fb}}</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_0afb532e6f}}</view>
+<app-loading wx:if="{{loadingMap.auditVerificationCandidates}}" compact="{{true}}" />
+<view class="picker-value ui-motion-chip" data-target="grantHrId" data-label="{{localeCopy.copy_0afb532e6f}}" bindtap="openAuditPersonnelPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{verificationGrantHrName || localeCopy.copy_c03d6853ef}}</view>
+<text class="link danger-clear-link ui-motion-chip ui-action-danger ui-action-compact" wx:if="{{verificationGrantHrId}}" data-target="grantHrId" bindtap="clearAuditPersonnel" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+</view>
+<view class="button-row">
+<button class="primary-btn ui-motion-button" bindtap="grantVerificationPermission" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0d4cc3a70e}}</button>
+</view>
+</view>
+<view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.verification.read']}}">
+<view class="list-title">{{authorizationEnforced ? localeCopy.legacyGrantTitle : localeCopy.copy_2aaf72c584}}</view>
+<scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+<view class="card-loading-overlay" wx:if="{{loadingMap.auditVerification}}"><app-loading compact="{{true}}" /></view>
+<block wx:else>
+<view class="list-item" wx:for="{{verificationPermissions}}" wx:key="id">
+<view class="list-main"><view class="list-name">{{item.granteeName}}</view></view>
+<view class="list-actions card-actions card-actions--inline" wx:if="{{!authorizationEnforced}}">
+<text class="link danger-link ui-motion-chip ui-action-danger ui-action-compact" data-hr-id="{{item.granteeHrId}}" bindtap="revokeVerificationPermission" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3f75d366b0}}</text>
+</view>
+</view>
+<view class="empty-inline" wx:if="{{!verificationPermissions.length}}">{{authorizationEnforced ? localeCopy.legacyGrantEmpty : localeCopy.copy_3239064773}}</view>
           </block>
         </scroll-view>
       </view>
 
       <view class="edit-box admin-section--spaced" wx:if="{{!authorizationEnforced || actionCapabilities['audit.verification.verify']}}">
-        <view class="list-title">{{localeCopy.copy_e68b797796}}</view>
-        <view class="field">
-          <view class="field-label">{{localeCopy.copy_2592864779}}</view>
-          <picker range="{{[localeCopy.copy_5d41fef45a,localeCopy.copy_3eb9b187ef]}}" value="{{verificationMode === 'number' ? 0 : 1}}" bindchange="onVerificationModeChange">
-            <view class="picker-value">{{verificationMode === 'number' ? localeCopy.copy_5d41fef45a : localeCopy.copy_3eb9b187ef}}</view>
+<view class="list-title">{{localeCopy.copy_e68b797796}}</view>
+<view class="field">
+<view class="field-label">{{localeCopy.copy_2592864779}}</view>
+<picker range="{{[localeCopy.copy_5d41fef45a,localeCopy.copy_3eb9b187ef]}}" value="{{verificationMode === 'number' ? 0 : 1}}" bindchange="onVerificationModeChange">
+<view class="picker-value">{{verificationMode === 'number' ? localeCopy.copy_5d41fef45a : localeCopy.copy_3eb9b187ef}}</view>
           </picker>
-        </view>
-        <view class="field" wx:if="{{verificationMode === 'number'}}">
-          <view class="field-label">{{localeCopy.copy_1ddd4c9b39}}</view>
-          <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{verificationInputNumber}}" bindinput="onVerificationInputNumber" placeholder="{{localeCopy.verificationNumberPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" id="page-verification-number" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
-        </view>
-        <view class="field" wx:if="{{verificationMode === 'file'}}">
-          <view class="field-label">{{localeCopy.copy_98aea69c53}}</view>
-          <view class="picker-value ui-motion-chip" bindtap="chooseVerifyFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{verificationFileName || localeCopy.copy_fb4bf20470}}</view>
-        </view>
-        <view class="button-row">
-          <button class="primary-btn ui-motion-button" disabled="{{loadingMap.verifyChain || verificationFileReading}}" bindtap="verifySubmissionChain" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.verifyChain || verificationFileReading}}" />{{localeCopy.copy_b49d7af0bd}}</button>
-        </view>
-        <view wx:if="{{verificationResult}}" class="audit-verify-result-card">
-          <audit-verification-matches
+</view>
+<view class="field" wx:if="{{verificationMode === 'number'}}">
+<view class="field-label">{{localeCopy.copy_1ddd4c9b39}}</view>
+<input bindtouchstart="onPageFieldTouch" class="field-input" value="{{verificationInputNumber}}" bindinput="onVerificationInputNumber" placeholder="{{localeCopy.verificationNumberPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" id="page-verification-number" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
+</view>
+<view class="field" wx:if="{{verificationMode === 'file'}}">
+<view class="field-label">{{localeCopy.copy_98aea69c53}}</view>
+<view class="picker-value ui-motion-chip" bindtap="chooseVerifyFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{verificationFileName || localeCopy.copy_fb4bf20470}}</view>
+</view>
+<view class="button-row">
+<button class="primary-btn ui-motion-button" disabled="{{loadingMap.verifyChain || verificationFileReading}}" bindtap="verifySubmissionChain" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.verifyChain || verificationFileReading}}" />{{localeCopy.copy_b49d7af0bd}}</button>
+</view>
+<view wx:if="{{verificationResult}}" class="audit-verify-result-card">
+<audit-verification-matches
             matches="{{verificationResult.matches}}"
             count-text="{{verificationResult.matchCountText}}"
             copy="{{verificationCopy.text}}"
             number-label="{{localeCopy.copy_1ddd4c9b39}}"
             bindselect="selectVerificationMatch"
           />
-          <audit-verification-result result-json="{{verificationResult.componentResultJson}}" />
+<audit-verification-result result-json="{{verificationResult.componentResultJson}}" />
         </view>
       </view>
     </view>

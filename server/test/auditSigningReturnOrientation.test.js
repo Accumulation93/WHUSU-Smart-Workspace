@@ -18,6 +18,7 @@ test('签署草稿失效或步骤变更时只允许返回，读取失败及预�
   require('node:vm').runInNewContext(fs.readFileSync(file, 'utf8'), {
     Page(value) { definition = value; }, console: { warn() {} },
     require(name) {
+      if (name.endsWith('/operationEvents')) return require('../../miniprogram/utils/operationEvents');
       if (name.endsWith('/auditSigning')) return copy;
       if (name.endsWith('/appToast')) return { showModal: options => notices.push(options.content) };
       if (name.endsWith('/orgSession')) return { getSnapshot() {}, consume() {}, isCurrent: () => true };

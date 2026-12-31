@@ -3,8 +3,8 @@
 const appToast = require('../../../../utils/appToast');
 const relations = require('../../../../locales/zh-CN/identityNatureRelations');
 const auth = require('../../../../locales/zh-CN/authorization');
-const pickerList = require('./pickerList');
-const { groupLabels } = require('./workGroupLabels');
+const pickerList = require('../../../../utils/pickerList');
+const { groupLabels } = require('../../../../utils/workGroupLabels');
 const picker = require('../../../../locales/zh-CN/personnelPicker');
 
 function allowed(departmentIds, group) {

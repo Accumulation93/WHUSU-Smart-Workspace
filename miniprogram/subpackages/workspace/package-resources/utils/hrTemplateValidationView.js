@@ -1,18 +1,18 @@
 'use strict';
 
-function describe(issue,submittedFields,copy){
-const value=issue&&typeof issue==='object'?issue:{};
-const fields=Array.isArray(submittedFields)?submittedFields:[];
-const index=Number.isInteger(value.fieldIndex)&&value.fieldIndex>=0&&value.fieldIndex<fields.length?value.fieldIndex:-1;
-const direct=['template_name_required','template_edit_mode_invalid','template_fields_required','field_name_required','field_type_invalid','field_name_duplicate','field_options_required'];
-let reason=direct.indexOf(value.reasonCode)>=0?copy[value.reasonCode]:copy.templateIssueUnknown;
-if(value.reasonCode==='field_hint_too_long'&&Number.isFinite(value.limit)&&value.limit>0)reason=copy.fieldHintTooLong(value.limit);
-if(value.reasonCode==='field_name_duplicate'&&Number.isInteger(value.duplicateOfIndex)&&value.duplicateOfIndex>=0&&value.duplicateOfIndex<fields.length)reason=copy.fieldNameDuplicateAt(value.duplicateOfIndex+1);
-if(value.reasonCode==='field_length_invalid')reason=value.bound==='min'?copy.fieldMinLengthInvalid:value.bound==='max'?copy.fieldMaxLengthInvalid:copy.fieldLengthInvalid;
-if(value.reasonCode==='field_value_invalid')reason=value.bound==='min'?copy.fieldMinValueInvalid:value.bound==='max'?copy.fieldMaxValueInvalid:copy.fieldValueInvalid;
-if(index<0)return{fieldIndex:-1,message:reason};
-const label=String(fields[index]&&fields[index].label||'').trim();
-return{fieldIndex:index,message:label?copy.fieldIssue(index+1,label,reason):copy.unnamedFieldIssue(index+1,reason)};
+function describe(f,g,b){
+const a=f&&typeof f==='object'?f:{};
+const e=Array.isArray(g)?g:[];
+const d=Number.isInteger(a.fieldIndex)&&a.fieldIndex>=0&&a.fieldIndex<e.length?a.fieldIndex:-1;
+const i=['template_name_required','template_edit_mode_invalid','template_fields_required','field_name_required','field_type_invalid','field_name_duplicate','field_options_required'];
+let c=i.indexOf(a.reasonCode)>=0?b[a.reasonCode]:b.templateIssueUnknown;
+if(a.reasonCode==='field_hint_too_long'&&Number.isFinite(a.limit)&&a.limit>0)c=b.fieldHintTooLong(a.limit);
+if(a.reasonCode==='field_name_duplicate'&&Number.isInteger(a.duplicateOfIndex)&&a.duplicateOfIndex>=0&&a.duplicateOfIndex<e.length)c=b.fieldNameDuplicateAt(a.duplicateOfIndex+1);
+if(a.reasonCode==='field_length_invalid')c=a.bound==='min'?b.fieldMinLengthInvalid:a.bound==='max'?b.fieldMaxLengthInvalid:b.fieldLengthInvalid;
+if(a.reasonCode==='field_value_invalid')c=a.bound==='min'?b.fieldMinValueInvalid:a.bound==='max'?b.fieldMaxValueInvalid:b.fieldValueInvalid;
+if(d<0)return{fieldIndex:-1,message:c};
+const h=String(e[d]&&e[d].label||'').trim();
+return{fieldIndex:d,message:h?b.fieldIssue(d+1,h,c):b.unnamedFieldIssue(d+1,c)};
 }
 
 module.exports={describe};

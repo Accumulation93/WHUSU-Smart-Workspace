@@ -1876,3 +1876,72 @@ CREATE TABLE IF NOT EXISTS admin_record_file_cleanup (
   CONSTRAINT fk_record_cleanup_deletion FOREIGN KEY (deletion_id)
     REFERENCES admin_record_deletions(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 仅保存可核对的评分事实。至少保留 7 天，随磁盘余量最长保留 90 天，不能随业务记录、活动或账号级联删除。
+-- 逐题数组的元素依次为 [题号, 分值, 是否不了解]，不含题干、姓名或岗位快照。
+CREATE TABLE IF NOT EXISTS scoring_audit_history (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  created_at DATETIME(3) NOT NULL,
+  trace_id VARCHAR(64) NOT NULL,
+  operation VARCHAR(128) NOT NULL,
+  actor_org_id VARCHAR(64) NULL,
+  actor_account_id VARCHAR(64) NULL,
+  actor_person_id VARCHAR(64) NULL,
+  actor_context_id VARCHAR(64) NULL,
+  actor_assignment_id VARCHAR(64) NULL,
+  actor_role VARCHAR(32) NULL,
+  org_id VARCHAR(64) NOT NULL,
+  activity_id VARCHAR(64) NULL,
+  rule_id VARCHAR(64) NULL,
+  score_kind VARCHAR(16) NOT NULL,
+  event_type VARCHAR(16) NOT NULL,
+  reason_code VARCHAR(64) NULL,
+  record_id VARCHAR(64) NULL,
+  item_id VARCHAR(64) NULL,
+  scorer_id VARCHAR(64) NULL,
+  scorer_person_id VARCHAR(64) NULL,
+  scorer_assignment_id VARCHAR(64) NULL,
+  target_id VARCHAR(64) NULL,
+  target_person_id VARCHAR(64) NULL,
+  target_assignment_id VARCHAR(64) NULL,
+  target_kind VARCHAR(16) NULL,
+  before_revision INT UNSIGNED NULL,
+  after_revision INT UNSIGNED NULL,
+  before_answers JSON NULL,
+  after_answers JSON NULL,
+  before_score DECIMAL(10,3) NULL,
+  after_score DECIMAL(10,3) NULL,
+  before_importer_id VARCHAR(64) NULL,
+  after_importer_id VARCHAR(64) NULL,
+  integrity_hmac CHAR(64) NOT NULL,
+  INDEX idx_scoring_audit_retention (created_at),
+  INDEX idx_scoring_audit_org (org_id, created_at),
+  INDEX idx_scoring_audit_trace (trace_id),
+  INDEX idx_scoring_audit_record (org_id, record_id, created_at),
+  INDEX idx_scoring_audit_target (org_id, activity_id, target_id, created_at),
+  INDEX idx_scoring_audit_scorer (org_id, scorer_person_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 独立操作流水。记录发生时的组织和身份，不随成员、会话或业务记录的变化更新。
+-- UUID 和完整性校验值按原始字节保存。二级索引由 InnoDB 追加自增主键，用于同毫秒翻页。
+CREATE TABLE IF NOT EXISTS operation_ledger (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  trace_id BINARY(16) NOT NULL,
+  kind ENUM('api','critical','ui') NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  org_id VARCHAR(96) NOT NULL,
+  account_id VARCHAR(96) NOT NULL,
+  person_id VARCHAR(96) NOT NULL,
+  context_id VARCHAR(96) NOT NULL,
+  assignment_id VARCHAR(96) NOT NULL,
+  role VARCHAR(96) NOT NULL,
+  operation VARCHAR(128) NOT NULL,
+  http_status SMALLINT UNSIGNED NOT NULL,
+  status VARCHAR(96) NOT NULL,
+  detail JSON NOT NULL,
+  integrity_hmac BINARY(32) NOT NULL,
+  UNIQUE KEY uk_ledger_trace_kind (trace_id, kind),
+  KEY idx_ledger_org_time (org_id, created_at),
+  KEY idx_ledger_person_time (person_id, created_at),
+  KEY idx_ledger_retention (kind, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

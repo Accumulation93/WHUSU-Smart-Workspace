@@ -18,6 +18,7 @@ const API_BASE = 'https://accumulation93.com/api';
 // 客户端版本用于服务端区分小程序包是否已更新到修复版；改动上传、认证等链路时同步递增。
 const CLIENT_VERSION = '1.2.2-security';
 const orgSession = require('./orgSession');
+const operations = require('./operationEvents');
 const dateTime = require('./dateTime');
 const IDEMPOTENT_WRITE_APIS = {
   submitScoreRecord: true,
@@ -66,6 +67,14 @@ function createRequestHeaders(requestId) {
     'X-Response-Format': 'codes-v1',
     'X-Request-Id': requestId || createRequestId()
   };
+}
+
+// 仅共用已认证请求头。不能重放、刷新业务缓存或因轨迹上送失败而重定向。
+function sendOperations(events, complete) {
+  return wx.request({
+    url: API_BASE + '/operationEvents', method: 'POST', header: createRequestHeaders(),
+    timeout: 4000, data: { events }, complete
+  });
 }
 
 function cancelledError(requestId) {
@@ -234,6 +243,7 @@ function requestOnce(name, data, requestId, allowAuthenticationRefresh, timeoutM
   // 卡在请求已返回、Promise 尚未完成的状态。
   const isAuthEntry = Boolean(AUTH_ENTRY_APIS[name]);
   const organizationSnapshot = isAuthEntry ? null : orgSession.getSnapshot();
+  const origin = isAuthEntry ? null : operations.origin();
   return new Promise(function(resolve, reject) {
     wx.request({
       url: API_BASE + '/' + name,
@@ -257,8 +267,12 @@ function requestOnce(name, data, requestId, allowAuthenticationRefresh, timeoutM
           reject(cancelledError(requestId));
           return;
         }
+        if (origin && (res.statusCode !== 200 || !res.data || (res.data.status !== 'success' && res.data.status !== 'ok'))) {
+          operations.signal('requestRejected', null, origin);
+        }
         if (res.statusCode === 200) {
-          if (!isAuthEntry && res.data && (res.data.status === 'success' || res.data.partial)
+          if (!isAuthEntry && name !== 'auth/contexts' && name !== 'auth/security'
+            && res.data && (res.data.status === 'success' || res.data.partial)
             && !/^(get|list|verify|preview|export|parse|build)/.test(name)) {
             require('./messageQueries').invalidate();
           }
@@ -295,6 +309,7 @@ function requestOnce(name, data, requestId, allowAuthenticationRefresh, timeoutM
           reject(cancelledError(requestId));
           return;
         }
+        if (origin) operations.signal('networkFailure', null, origin);
         const requestError = err || { errMsg: 'request:fail unknown' };
         if (/timeout/i.test(requestError.errMsg || '')) requestError.timedOut = true;
         requestError.message = feedbackText(null, { readOnly: isReadOnly(name, data), timedOut: requestError.timedOut });
@@ -432,6 +447,7 @@ function formatAuditDetailTime(raw, reviewStatus) {
 }
 
 module.exports = {
+  sendOperations,
   API_BASE: API_BASE,
   CLIENT_VERSION: CLIENT_VERSION,
   recordMessageRender: recordMessageRender,
