@@ -367,7 +367,7 @@ async function loadTodos() {
     todoTotal.value = Number(result.total ?? todos.value.length);
     todoCounts.value = messageCounts(result, false);
     todoPartial.value = !!result.partial || !!result.failedOrganizations?.length;
-    todoError.value = todoPartial.value ? copy.portal.partialOrganizationLoading : '';
+    todoError.value = todoPartial.value ? copy.messages.view.todosIncomplete : '';
   } catch (error) { if (current()) todoError.value = errorText(error, copy.portal.retryLater); }
   finally { if (current()) todosLoading.value = false; }
 }
@@ -384,7 +384,7 @@ async function loadNotifications() {
     notificationCounts.value = messageCounts(result, true);
     const partial = !!result.partial || !!result.failedOrganizations?.length;
     canViewNotifications.value = notifications.value.length > 0 || result.total > 0 || partial;
-    notificationError.value = partial ? copy.portal.partialOrganizationLoading : '';
+    notificationError.value = partial ? copy.messages.view.notificationsIncomplete : '';
   } catch (error) { if (current()) notificationError.value = errorText(error, copy.portal.retryLater); }
   finally { if (current()) notificationsLoading.value = false; }
 }

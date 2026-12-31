@@ -12,8 +12,6 @@ const common = require('./common');
 const messages = require('./messages');
 
 module.exports = Object.freeze({
-  /* 网页端在门户展示的局部加载提示；小程序门户用同义提示，值保持一致 */
-  partialOrganizationLoading: '部分组织的内容暂未加载，请重试',
   navigationTitle: '应用服务 - WHUSU智慧工作台',
   appName: common.brandName,
   pageName: '应用服务',
@@ -64,7 +62,9 @@ module.exports = Object.freeze({
     organizationName: common.organizationName,
     workContextHint: '工作角色提示',
     loadingHint: '加载提示',
-    partialOrganizationLoading: '部分组织的内容暂未加载，请重试',
+    todosIncomplete: messages.view.todosIncomplete,
+    notificationsIncomplete: messages.view.notificationsIncomplete,
+    messagesIncomplete: '待办和通知列表可能不完整',
     todoTitle: '待办事项',
     viewAll: '查看全部',
     noTodos: '暂无待处理事项',

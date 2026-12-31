@@ -37,6 +37,21 @@ async function http(t, setup) {
   return { post, events };
 }
 
+test('消息部分成功独立记账，正常空列表保持成功，不收集出错组织名称', async t => {
+  const { post } = await http(t, app => {
+    app.post('/api/listTodos', (req, res) => {
+      actor();
+      const partial = req.body.partial === true;
+      res.json({ status: 'success', items: [], partial, failedOrganizations: partial ? [{ organizationName: 'private-name' }] : [] });
+    });
+  });
+  const event = await post('listTodos', { partial: true });
+  assert.equal(event.httpStatus, 200);
+  assert.equal(event.status, 'partial');
+  assert.doesNotMatch(JSON.stringify(event), /private-name/);
+  assert.equal((await post('listTodos', { partial: false })).status, 'success');
+});
+
 test('HTTP 200 与业务结果分开，空列表、敏感字段、匿名拒绝和未知路径可分辨', async t => {
   const { post, events } = await http(t, app => {
     app.post('/api/getScoreResults', (req, res) => {

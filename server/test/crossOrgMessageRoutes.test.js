@@ -41,7 +41,7 @@ const todoService = {
   },
   async listAll(actor, orgId) {
     todoCalls.push({ actorId: actor.id, orgId, activeOrgId: testOrgStorage.getStore() });
-    if (orgId === failTodoOrgId) throw new Error('模拟组织查询失败');
+    if (orgId === failTodoOrgId) throw Object.assign(new Error('模拟组织查询失败'), { code: 'ER_BAD_FIELD_ERROR' });
     return [{
       id: 'todo-' + orgId,
       title: orgId,
@@ -185,7 +185,13 @@ async function testOrganizationFilterAndDenial() {
 
 async function testPartialFailure() {
   failTodoOrgId = 'org-b';
-  const result = await invoke('/listTodos', { limit: 20 });
+  const audit = require('../src/utils/operationContext');
+  const result = await audit.runAudit('/api/listTodos', () => {}, async () => {
+    const response = await invoke('/listTodos', { limit: 20 });
+    assert.strictEqual(audit.currentAudit().reason, 'message_schema');
+    assert.doesNotMatch(JSON.stringify(response), /ER_BAD_FIELD_ERROR|模拟组织查询失败|message_schema/);
+    return response;
+  });
   assert.strictEqual(result.status, 'success');
   assert.strictEqual(result.partial, true);
   assert.strictEqual(result.total, 1);

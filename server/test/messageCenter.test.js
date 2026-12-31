@@ -245,6 +245,7 @@ function testMigrationAndFrontendContract() {
     false
   );
   assert.match(portalView, /portal-organization-meta/);
+  assert.match(portalView, /todoPartial && notificationPartial \? 待办和通知列表可能不完整 : todoPartial \? 待办列表可能不完整 : 通知列表可能不完整/);
   assert.match(portalView, /\{\{messageSwitchTitle\}\}/);
   assert.match(portalView, /切换并查看/);
   assert.doesNotMatch(portalView, /length \* 102/);
@@ -266,8 +267,9 @@ function testMigrationAndFrontendContract() {
   assert.match(messageCenter, /organizationId/);
   assert.match(messageCenterView, /class="organization-picker ui-list-filter ui-list-filter-row"/);
   assert.match(messageCenterView, /bindtap="openOrganizationPicker"[\s\S]*\{\{selectedOrganizationName\}\}/);
-  assert.match(messageCenterView, /部分组织的内容暂未加载，请重试/);
-  assert.match(messageCenterView, /bindtap="retryOverview"/);
+  assert.match(messageCenterView, /activeTab === 'todos' \? 待办列表可能不完整 : 通知列表可能不完整/);
+  assert.match(messageCenterView, /bindtap="retryOverview"[^>]*>\{\{重试\}\}<\/button>/);
+  assert.match(messageCenterView, /notificationPartial \? 通知 : 全部通知/);
   assert.match(messageCenterStyle, /\.message-switch-mask[\s\S]*background:\s*rgba\(15,\s*23,\s*42,\s*0\.34\)/);
   assert.match(messageCenterStyle, /\.message-switch-dialog[\s\S]*background:\s*linear-gradient\(145deg/);
   assert.match(messageCenterStyle, /\.message-switch-dialog[\s\S]*box-shadow:/);

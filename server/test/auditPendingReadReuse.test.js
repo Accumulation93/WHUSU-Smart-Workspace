@@ -5,6 +5,10 @@ const { test, mock } = require('node:test');
 
 const fixtures = new Map();
 const pool = { async query(sql, params) {
+  if (sql.includes('information_schema.COLUMNS')) {
+    assert.deepEqual(params, ['audit_submission_steps']);
+    return [[{ COLUMN_NAME: 'scope_type' }]];
+  }
   const [org, ids] = params;
   const fixture = fixtures.get(org);
   if (sql.includes('FROM audit_submission_steps ass')) {

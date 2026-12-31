@@ -217,6 +217,7 @@ async function loadList(mode = 'first', actionMessage = '', target = activeTab.v
   const refresh = mode === 'refresh';
   if (more && (busy.value || notice.value || !nextCursor.value)) return;
   const list = lists.value[target];
+  const incomplete = target === 'notifications' ? copy.messages.view.notificationsIncomplete : copy.messages.view.todosIncomplete;
   const current = beginRequest(target, list);
   list.reading = mode;
   const org = organizationId.value;
@@ -249,7 +250,7 @@ async function loadList(mode = 'first', actionMessage = '', target = activeTab.v
         return;
       }
       if (isPartial(result) && (refresh || more)) {
-        list.loadNotice = copy.messages.partialOrganizationLoading;
+        list.loadNotice = incomplete;
         return;
       }
       if (target === 'notifications') {
@@ -274,7 +275,7 @@ async function loadList(mode = 'first', actionMessage = '', target = activeTab.v
     }
 
     if (Array.isArray(result.organizations)) organizations.value = result.organizations;
-    list.loadNotice = isPartial(result) ? copy.messages.partialOrganizationLoading : '';
+    list.loadNotice = isPartial(result) ? incomplete : '';
     if (more && !rebuilding) list.items.push(...incoming);
     else if (!refresh || JSON.stringify(list.items) !== JSON.stringify(incoming)) list.items = incoming;
     list.nextCursor = cursor;

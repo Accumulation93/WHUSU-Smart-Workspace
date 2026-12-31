@@ -199,6 +199,22 @@ module.exports = async function auditVerificationAuthorizationCases(pool, orgSto
     assert.equal(portalTodos.status, 'success', JSON.stringify(portalTodos));
     assert.equal(portalTodos.partial, false, JSON.stringify(portalTodos));
     assert.deepEqual(portalTodos.items.map(item => item.targetId), ['audit-hidden']);
+    // 本测试由 auditTemplateSaveIntegration 在独立临时库中运行。历史库不一定有旧范围列。
+    const [[{ schemaName }]] = await pool.query('SELECT DATABASE() AS schemaName');
+    assert.match(schemaName, /^whusu_submit_\d+_\d+$/);
+    await pool.query('ALTER TABLE audit_submission_steps DROP COLUMN scope_type, DROP COLUMN scope_department_id, DROP COLUMN scope_work_group_id');
+    require('../../src/modules/audit/services/auditSchemaCapabilities').clearCache();
+    const refreshed = await post('listTodos', { limit: 6, refresh: true });
+    assert.equal(refreshed.status, 'success');
+    assert.equal(refreshed.partial, false, JSON.stringify(refreshed.failedOrganizations));
+    assert.deepEqual(refreshed.failedOrganizations, []);
+    assert.deepEqual(refreshed.items.map(item => item.targetId), ['audit-hidden']);
+    const count = await post('getTodoCount', { refresh: true });
+    assert.equal(count.partial, false);
+    assert.equal(count.count, 1);
+    const compatible = await readPending(['audit-hidden']);
+    assert.equal(compatible.pending[0].scopeType, '');
+    assert.equal((await post('getUnreadCounts')).pendingCount, 1);
     const filterTodo = require('../../src/modules/audit/models/todoAuthorization').filterAuditSteps;
     const todoEntries = [{ submission_id: 'audit-hidden' }];
     assert.equal((await filterTodo(todoEntries, 'submit-a', reference.contextId, reference)).length, 1);

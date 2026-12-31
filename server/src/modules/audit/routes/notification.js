@@ -10,6 +10,7 @@ const { getAuthenticatedContext } = require('../../../core/services/authenticate
 const messageCache = require('../services/messageCache');
 const messageCopy = require('../../../locales/zh-CN/modules/messagePerformance');
 const { getState } = require('../../../utils/requestWork');
+const { markReason } = require('../../../utils/operationContext');
 const { referenceFromRequest } = require('../../../core/services/authorizationReference');
 
 const AGGREGATION_CONCURRENCY = 4;
@@ -185,6 +186,8 @@ async function settleWithConcurrency(contexts, loader) {
 }
 
 function collectFailures(results) {
+  // 仅记录固定分类，避免把查询内容、组织名或异常原文写入流水。
+  if (results.some(item => item?.error?.code === 'ER_BAD_FIELD_ERROR')) markReason('message_schema');
   return results
     .filter((item) => item && !item.ok)
     .map((item) => ({

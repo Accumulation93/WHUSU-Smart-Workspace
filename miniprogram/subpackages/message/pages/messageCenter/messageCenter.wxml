@@ -22,8 +22,8 @@
 
   <view class="partial-notice" wx:if="{{partial}}">
     <ui-icon name="bell" tone="primary" sizeRole="context-leading" ariaLabel="{{copy.loadingHint}}" />
-    <text>{{copy.partialOrganizationLoading}}</text>
-    <button class="secondary-btn" bindtap="retryOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</button>
+    <text>{{activeTab === 'todos' ? copy.todosIncomplete : copy.notificationsIncomplete}}</text>
+    <button class="secondary-btn" bindtap="retryOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button>
   </view>
 
   <app-loading wx:if="{{!messagePanelReady}}" text="{{copy.loading}}" />
@@ -34,7 +34,7 @@
         <metric-board wx:if="{{todoBoard && !todoError && !todoPartial && !todoLoading}}" model="{{todoBoard}}" />
       </view>
       <view wx:else class="message-card-title">
-        <view wx:if="{{!showMessageTabs || !notificationBoard || notificationError || notificationPartial || notificationLoading}}" class="section-title">{{copy.allNotifications}}</view>
+        <view wx:if="{{!showMessageTabs || !notificationBoard || notificationError || notificationPartial || notificationLoading}}" class="section-title">{{notificationPartial ? copy.notifications : copy.allNotifications}}</view>
         <metric-board wx:if="{{notificationBoard && !notificationError && !notificationPartial && !notificationLoading}}" model="{{notificationBoard}}" />
       </view>
       <view class="message-actions" wx:if="{{activeTab === 'notifications' && notificationTotal && !notificationLoading && !notificationError && !notificationPartial}}">

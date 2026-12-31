@@ -110,13 +110,46 @@ test('a later scope wins over late success and failure; partial results block bu
   }
   partial = true;
   await scope.selectOption('');
-  await expect(notice).toContainText(copy.messages.partialOrganizationLoading);
+  await expect(notice).toContainText(copy.messages.view.notificationsIncomplete);
   await expect(mark).toHaveCount(0);
   await expect(clear).toHaveCount(0);
   await expect(page.locator('.list-row-actions button')).toBeDisabled();
   partial = false;
   await retry.click();
   await expect(clear).toBeEnabled();
+});
+
+test('incomplete lists name the affected panel and preserve rows during a retry', async ({ page }, info) => {
+  await mockApi(page);
+  let todoPartial = true;
+  let notificationPartial = true;
+  await page.route('**/api/listTodos', route => reply(route, {
+    ...list('', [TODO_ITEM]), failedOrganizations: todoPartial ? [{ organizationId: 'org-2' }] : []
+  }));
+  await page.route('**/api/listNotifications', route => reply(route, {
+    ...list(), partial: notificationPartial
+  }));
+  await page.goto('/web/portal');
+  const alerts = page.locator('.stack-tight [role="alert"]');
+  const { todosIncomplete, notificationsIncomplete } = copy.messages.view;
+  await expect(alerts).toHaveText([todosIncomplete, notificationsIncomplete]);
+  await expect(page.locator('.portal-notice')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('portal-both-incomplete.png'), animations: 'disabled', fullPage: true });
+  notificationPartial = false;
+  await page.locator('.stack-tight').filter({ hasText: notificationsIncomplete }).getByRole('button').click();
+  await expect(alerts).toHaveText([todosIncomplete]);
+  await expect(page.locator('.portal-notice')).toHaveCount(1);
+  await alerts.first().evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.screenshot({ path: info.outputPath('portal-todos-incomplete.png'), animations: 'disabled' });
+  await page.goto('/web/messages?tab=todos');
+  const { notice, retry } = buttons(page);
+  await expect(notice).toContainText(todosIncomplete);
+  await expect(page.locator('.message-list')).toContainText(TODO_ITEM.displayFacts.businessTitle);
+  await page.screenshot({ path: info.outputPath('messages-todos-incomplete.png'), animations: 'disabled' });
+  todoPartial = false;
+  await retry.click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator('.message-list')).toContainText(TODO_ITEM.displayFacts.businessTitle);
 });
 
 test('an idle next page is actionable, pending pagination shows loading and ends once', async ({ page }, info) => {

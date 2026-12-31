@@ -13,9 +13,15 @@
     "currentOrganizationLabel": { "module": "zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior.js", "segments": ["systemDefaultOrganization"] }
   },
   "portal.js": {
+    "partialOrganizationLoading": null,
     "totalPrefix": null,
     "itemSuffix": null,
     "scanCopyAction": { "module": "zh-CN/portal.js", "segments": ["view", "scanCopyAction"] }
+  },
+  "messages.js": {
+    "partialOrganizationLoading": null,
+    "todosIncomplete": { "module": "zh-CN/messages.js", "segments": ["view", "todosIncomplete"] },
+    "notificationsIncomplete": { "module": "zh-CN/messages.js", "segments": ["view", "notificationsIncomplete"] }
   },
   "scoring.js": {
     "activityLabel": { "module": "zh-CN/home.js", "segments": ["text", "currentActivity"] }

@@ -161,7 +161,7 @@ test('a partial replacement keeps the original notifications and scope until a u
   await page.locator('.message-scope select').selectOption('org-1');
   await expect(ui.more).toBeEnabled();
   await ui.more.click();
-  await expect(ui.notice).toContainText(copy.messages.partialOrganizationLoading);
+  await expect(ui.notice).toContainText(copy.messages.view.notificationsIncomplete);
   await expect(ui.rows.first()).toContainText('Notice 21');
   await expect(ui.board).toHaveCount(0);
   await ui.notice.getByRole('button').click();

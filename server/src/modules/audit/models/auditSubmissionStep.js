@@ -133,19 +133,24 @@ async function getPendingByApprover(actor, approverOverride, options = {}) {
   const approver = approverOverride || await resolveActorAssignment(actor, orgId);
   if (!approver) return [];
   // 列表、轮询版本和待办使用同一组字段。创建时间沿用步骤值，申请编号和提交人取自原申请。
-  const [pendingRows] = await memo('auditPending:' + orgId, () => pool.query(
-    `SELECT ass.id, ass.submission_id, ass.sort_order, ass.round, ass.action_type, ass.created_at,
-            ass.step_conditions_json, ass.approver_type, ass.approver_identity_id, ass.scope_type, ass.step_name,
-            asub.submission_number, asub.title, asub.submitted_by, asub.submitted_assignment_id, asub.submitted_context_snapshot
-     FROM audit_submission_steps ass
-     JOIN audit_submissions asub ON asub.id = ass.submission_id AND asub.org_id = ass.org_id
-     WHERE ass.status = 'pending' AND asub.status = 'in_progress'
-       AND ass.sort_order = asub.current_step_index AND ass.org_id = ?
-       AND ass.round = (SELECT MAX(newer.round) FROM audit_submission_steps newer
-         WHERE newer.org_id = ass.org_id AND newer.submission_id = ass.submission_id
-           AND newer.sort_order = ass.sort_order)`,
-    [orgId]
-  ));
+  const [pendingRows] = await memo('auditPending:' + orgId, async () => {
+    // 历史库可能没有旧版展示列。审批资格始终由步骤条件快照决定。
+    const columns = await getColumns('audit_submission_steps');
+    const scope = columns.has('scope_type') ? 'ass.scope_type' : 'NULL AS scope_type';
+    return pool.query(
+      `SELECT ass.id, ass.submission_id, ass.sort_order, ass.round, ass.action_type, ass.created_at,
+              ass.step_conditions_json, ass.approver_type, ass.approver_identity_id, ${scope}, ass.step_name,
+              asub.submission_number, asub.title, asub.submitted_by, asub.submitted_assignment_id, asub.submitted_context_snapshot
+       FROM audit_submission_steps ass
+       JOIN audit_submissions asub ON asub.id = ass.submission_id AND asub.org_id = ass.org_id
+       WHERE ass.status = 'pending' AND asub.status = 'in_progress'
+         AND ass.sort_order = asub.current_step_index AND ass.org_id = ?
+         AND ass.round = (SELECT MAX(newer.round) FROM audit_submission_steps newer
+           WHERE newer.org_id = ass.org_id AND newer.submission_id = ass.submission_id
+             AND newer.sort_order = ass.sort_order)`,
+      [orgId]
+    );
+  });
 
   const submitterMap = await memo('auditSubmitterBatch:' + orgId, () => loadPendingSubmitters(orgId, pendingRows));
   let rows = [];

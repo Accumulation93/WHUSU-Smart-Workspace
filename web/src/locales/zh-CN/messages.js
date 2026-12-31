@@ -13,6 +13,7 @@ import src_authPersonnelBehavior from './shared/generated/subpackages/scoring/pa
 import src_home from './shared/home.js';
 import src_login from './shared/login.js';
 import src_main from './shared/main.js';
+import src_messages from './shared/messages.js';
 
 export default Object.freeze({
   navigationTitle: src_main.messageCenter.navigationTitle,
@@ -46,7 +47,6 @@ export default Object.freeze({
   notifications: src_authorization.businessGroups.notifications,
   organizationScope: src_main.messageCenter.view.organizationScope,
   loadingHint: src_main.portal.view.loadingHint,
-  partialOrganizationLoading: src_main.portal.partialOrganizationLoading,
   currentTodos: src_main.messageCenter.view.currentTodos,
   allNotifications: src_main.messageCenter.view.allNotifications,
   markAllRead: src_mySubmissions.copy_6830671a51,
@@ -66,4 +66,6 @@ export default Object.freeze({
   close: src_authorization.close,
   selected: src_identitySwitch.copy_56f0b27402,
   confirm: src_submissionDetail.copy_a58e97a9f8,
+  todosIncomplete: src_messages.view.todosIncomplete,
+  notificationsIncomplete: src_messages.view.notificationsIncomplete,
 });

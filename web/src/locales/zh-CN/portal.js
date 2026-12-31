@@ -17,7 +17,6 @@ import src_main from './shared/main.js';
 import src_portal from './shared/portal.js';
 
 export default Object.freeze({
-  partialOrganizationLoading: src_main.portal.partialOrganizationLoading,
   navigationTitle: src_main.portal.navigationTitle,
   appName: src_authorization.appName,
   pageName: src_main.portal.pageName,

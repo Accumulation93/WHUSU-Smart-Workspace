@@ -16,8 +16,11 @@ const steps = Array.from({ length: 36 }, (_, i) => ({
 }));
 let trace;
 const pool = { async query(sql, args) {
+  if (sql.includes('information_schema.COLUMNS')) return [[{ COLUMN_NAME: 'step_conditions_json' }]];
   if (sql.includes('FROM membership_assignments ma')) return [[head]];
   if (sql.includes('FROM audit_submission_steps ass')) {
+    assert.match(sql, /NULL AS scope_type/);
+    assert.doesNotMatch(sql, /ass\.scope_type/);
     assert.deepEqual(args, [org]);
     trace.audit += steps.length;
     return [steps];

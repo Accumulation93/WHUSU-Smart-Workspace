@@ -28,7 +28,7 @@
 
   <view class="portal-message-partial" wx:if="{{hasUser && messagePartial}}">
     <ui-icon name="bell" tone="primary" sizeRole="context-leading" ariaLabel="{{copy.loadingHint}}" />
-    <text>{{copy.partialOrganizationLoading}}</text>
+    <text>{{todoPartial && notificationPartial ? copy.messagesIncomplete : todoPartial ? copy.todosIncomplete : copy.notificationsIncomplete}}</text>
     <button class="secondary-btn ui-motion-button" disabled="{{todoLoading || notificationLoading}}" bindtap="retryMessageOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.authRetryAction}}</button>
   </view>
 

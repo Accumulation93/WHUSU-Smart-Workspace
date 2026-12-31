@@ -3692,3 +3692,10 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-70-S04　“不了解”整场上限测试只搜索路由是否含有共享锁语句，遗漏了真正锁定活动的实现。检查首交、改分和上限维护在同一活动行上获得独占锁，再检查同一事务重新读取上限和累计答卷的次序。执行 `scoringActivityUnknownRatioPolicy.test.js`、`scoringLockedActor.test.js`、`scoringSubmissionReplayIntegration.test.js`。运行隔离用例前确认测试库可创建触发器且启用锁等待统计，不能把测试基础条件错误归为权限或评分失败。
 
 - CHECK-70-D01　生产稀疏检出清单先列出网页资源脚本时，旧测试把文件名首次出现的位置视为调用位置。执行 `webAssetRetention.test.js` 核对实际命令次序为网页构建、保留旧资源、移除构建依赖、开放目录权限，同时保留 8 轮发布、最多 5 代和拒绝目录越界的验证。
+
+
+### CHECK-79-M01　首页漏掉整组待办，提示无法辨认出错栏目
+
+- 2026-12-31 生产版 `f5175e2c` 把待审查询从整行改为列清单，其中 `ass.scope_type` 只在部分库存在。生产库报 1054，空待审也会失败。角色聚合捕获异常后仍返回 HTTP 200，页面只提示组织内容加载失败。新建测试库有这列，模拟查询的列断言也没有执行真实 SQL。
+- 查询按列是否存在保留旧值或投影空值，资格仍以步骤条件快照核验。消息部分读取失败时操作流水记 `partial`，缺列记固定分类，禁止写入查询原文。首页和消息中心按待办、通知分别提示。
+- 执行 `auditTemplateSaveIntegration.test.js`，在专用临时库先验证有旧列，再移除三列并清除表结构缓存。断言首页 `listTodos` 的 `partial=false`、失败组织为空、待办编号正确，核对计数、审核列表、未读和撤权。执行 `auditPendingReadReuse.test.js`、`todoReadReuse.test.js`、`auditImmutableAuthorization.test.js`、`operationAudit.test.js`、`crossOrgMessageRoutes.test.js`、`messageCenter.test.js`、网页 `message-scope.spec.js` 和 `notification-paging.spec.js`。发布前用生产表结构只读验证查询，发布后复核真实消息读取状态，不能以 HTTP 200 代替完整性检查。

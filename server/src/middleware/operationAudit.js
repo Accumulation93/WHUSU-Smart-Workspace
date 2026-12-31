@@ -130,6 +130,11 @@ function createMiddleware(enqueue) {
         if (!state.ended) {
           state.status = code(body?.status);
           if (state.restricted) return json(body);
+          // 兼容旧端的部分成功响应。只区分消息读取的完整性，不改变返回给客户端的状态。
+          if (state.status === 'success' && body.partial === true &&
+              routes[state.operation]?.module === 'messages' && routes[state.operation].kind === 'read') {
+            state.status = 'partial';
+          }
           state.output = {};
           const result = facts(body);
           const data = facts(body?.data);
